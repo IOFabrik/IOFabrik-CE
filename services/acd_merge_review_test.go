@@ -189,39 +189,49 @@ func TestUnverifiedProjectFilesStayRefused(t *testing.T) {
 	})
 }
 
-func TestMergeReviewWithConflictsPreservesPreviewJobs(t *testing.T) {
+func TestViewingAMergePreservesPreviewJobs(t *testing.T) {
 	state := t.TempDir()
 	previous := previewStateDirectory
 	previewStateDirectory = func() string { return state }
 	t.Cleanup(func() { previewStateDirectory = previous })
-	project := func(speed, level string) map[string]string {
-		return map[string]string{"Tags/Speed.xml": tagXML("Speed", speed), "Tags/Level.xml": tagXML("Level", level)}
-	}
-	repo := newProjectRepo(t, project("1", "1"), project("2", "1"), project("3", "2"))
-	service := newTestIntegrationService(t)
-	files := service.PrepareLocalMergeReview(repo, "feature", "main").Files
-	common, err := gitCommonDirPath(service.git, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := previewMutationID(common)
-	if err != nil {
-		t.Fatal(err)
-	}
-	captured := false
-	for _, file := range files {
-		if file.Conflicted {
-			continue
-		}
-		captured = true
-		if merged := NewGitService().CaptureACDComparison(t.Context(), repo, reviewRequest(file)).NewRevision; merged.Status != ACDPreviewMerged {
-			t.Fatalf("the merged project is not shown: %s %q", merged.Status, merged.Error)
+	project := func(speed, level, date string) map[string]string {
+		return map[string]string{
+			"Tags/Speed.xml": tagXML("Speed", speed), "Tags/Level.xml": tagXML("Level", level),
+			"RSLogix5000Content.xml": "<RSLogix5000Content>\n<Controller Name=\"Line\" ProjectCreationDate=\"" + date + "\">\n</Controller>\n</RSLogix5000Content>\n",
 		}
 	}
-	if !captured {
-		t.Fatal("the review has no merged file")
-	}
-	if after, err := previewMutationID(common); err != nil || after != before {
-		t.Fatalf("viewing a merge invalidated a preview: %q -> %q, %v", before, after, err)
+	for name, versions := range map[string][3]map[string]string{
+		"with an open conflict":       {project("1", "1", "Mon"), project("2", "1", "Mon"), project("3", "2", "Mon")},
+		"with two new creation dates": {project("1", "1", "Mon"), project("2", "1", "Tue"), project("1", "2", "Wed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newProjectRepo(t, versions[0], versions[1], versions[2])
+			service := newTestIntegrationService(t)
+			files := service.PrepareLocalMergeReview(repo, "feature", "main").Files
+			common, err := gitCommonDirPath(service.git, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := previewMutationID(common)
+			if err != nil {
+				t.Fatal(err)
+			}
+			captured := false
+			for _, file := range files {
+				if file.Conflicted {
+					continue
+				}
+				captured = true
+				if merged := NewGitService().CaptureACDComparison(t.Context(), repo, reviewRequest(file)).NewRevision; merged.Status != ACDPreviewMerged {
+					t.Fatalf("the merged project is not shown: %s %q", merged.Status, merged.Error)
+				}
+			}
+			if !captured {
+				t.Fatal("the review has no merged file")
+			}
+			if after, err := previewMutationID(common); err != nil || after != before {
+				t.Fatalf("viewing a merge invalidated a preview: %q -> %q, %v", before, after, err)
+			}
+		})
 	}
 }

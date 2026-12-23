@@ -132,10 +132,10 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		command == "lfs" && len(args) == 2 && (args[1] == "version" || args[1] == "smudge")) {
 		return func() {}, nil
 	}
-	// A merge review combines versions in a private index. The project files,
-	// index and branches stay as they are.
-	if r.localRead && r.reviewIndex && (command == "read-tree" && len(args) == 2 ||
-		command == "update-index" || command == "write-tree") {
+	// A merge review combines versions in a private index and in new objects.
+	// The project files, index and branches stay as they are.
+	if r.localRead && (command == "hash-object" || command == "merge-file" && slices.Contains(args, "-p") ||
+		r.reviewIndex && (command == "read-tree" && len(args) == 2 || command == "update-index" || command == "write-tree")) {
 		return func() {}, nil
 	}
 	switch command {
