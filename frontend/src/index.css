@@ -35,6 +35,13 @@
   .skeleton::after { animation: none; display: none; }
 }
 
+@layer base {
+  /* Hints in every input, including the viewer package's table filters. */
+  ::placeholder {
+    color: var(--color-text-placeholder);
+  }
+}
+
 /* Shared by app checkboxes and the pinned L5X viewer's native controls. */
 input[type="checkbox"] {
   accent-color: var(--color-accent-primary);
@@ -89,6 +96,9 @@ input[type="checkbox"] {
   --color-action-hover: theme(colors.blue.700);
   --color-danger: theme(colors.red.600);
   --color-danger-hover: theme(colors.red.700);
+
+  /* A switch that is off stands out less than one that is on. */
+  --color-switch-off: theme(colors.neutral.500);
 }
 
 .dark {
@@ -116,6 +126,8 @@ input[type="checkbox"] {
   --color-warning-bg: #372D18;
   --color-error: #EF8A82;
   --color-error-bg: #3B2322;
+
+  --color-switch-off: #6A6A6E;
 }
 
 /* Tailwind generates the theme classes, including opacity suffixes, from this
@@ -140,7 +152,6 @@ input[type="checkbox"] {
   --text-color-theme-primary: var(--color-text-primary);
   --text-color-theme-secondary: var(--color-text-secondary);
   --text-color-theme-muted: var(--color-text-muted);
-  --text-color-theme-placeholder: var(--color-text-placeholder);
   --text-color-theme-inverted: var(--color-text-inverted);
   --text-color-theme-accent: var(--color-info);
   --text-color-theme-success: var(--color-success);

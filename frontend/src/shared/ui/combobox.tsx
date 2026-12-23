@@ -85,7 +85,7 @@ function Combobox({
             <Command.Input
               aria-label={placeholder}
               placeholder={placeholder}
-              className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-theme-muted"
+              className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
             />
           </div>
           <Command.List className="max-h-60 overflow-y-auto" aria-busy={busy}>

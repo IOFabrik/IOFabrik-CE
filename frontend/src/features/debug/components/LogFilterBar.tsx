@@ -46,7 +46,7 @@ function LogFilterBar({
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="Search logs..."
           className="w-full h-7 pl-7 pr-7 text-xs bg-theme-surface border border-theme-default rounded
-                     text-theme-primary placeholder:text-theme-muted
+                     text-theme-primary
                      focus:outline-none focus:ring-1 focus:ring-theme-accent focus:border-theme-accent"
         />
         {search && (
