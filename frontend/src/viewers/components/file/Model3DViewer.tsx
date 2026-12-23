@@ -299,7 +299,7 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
       {/* 3D viewer container */}
       <div className="flex-1 relative min-h-0">
         {isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-[rgb(30,30,30)]">
+          <div className="absolute inset-0 flex flex-col items-center justify-center z-10 dark bg-[rgb(30,30,30)]">
             <Loader2 size={ICON_SIZES.lg} className="animate-spin text-theme-secondary" />
             <span className="text-sm text-theme-muted mt-3">Loading {fileName}…</span>
           </div>

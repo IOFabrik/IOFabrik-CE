@@ -55,7 +55,8 @@ input[type="checkbox"] {
 /* App palette. Each status color has one tone for text and marks, and one solid
    fill. Both tones are readable on every surface and on each other.
    In dark, muted text is too faint on the muted background and the status fills.
-   Text there, such as in hovered rows, uses the secondary color. Icons may stay muted. */
+   Text there, such as in hovered rows, uses the secondary color, or the primary color
+   on the info fill. Icons may stay muted. */
 :root {
   /* Native controls follow the resolved app theme, including viewer controls. */
   color-scheme: light;

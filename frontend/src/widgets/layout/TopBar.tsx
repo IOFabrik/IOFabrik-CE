@@ -73,13 +73,13 @@ export function SyncAction({ onClick, description, incoming, outgoing, disabled,
         {!syncing && <RefreshCw style={ICON_STYLES.sm} />}
         <span>{syncing ? 'syncing...' : 'sync'}</span>
         {incoming !== null && incoming > 0 && (
-          <span className="ml-1 inline-flex items-center gap-0.5 text-theme-secondary" aria-label={`${incoming} incoming saved changes`}>
+          <span className="ml-1 inline-flex items-center gap-0.5" aria-label={`${incoming} incoming saved changes`}>
             <ArrowDown style={ICON_STYLES.xs} />
             {incoming}
           </span>
         )}
         {outgoing > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-theme-secondary" aria-label={`${outgoing} outgoing saved changes`}>
+          <span className="inline-flex items-center gap-0.5" aria-label={`${outgoing} outgoing saved changes`}>
             <ArrowUp style={ICON_STYLES.xs} />
             {outgoing}
           </span>

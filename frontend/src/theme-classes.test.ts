@@ -69,6 +69,7 @@ describe('text contrast', () => {
     const pairs = [
       ...['bg-base', 'bg-surface', 'bg-elevated'].map(surface => ['text-muted', surface]),
       ['text-placeholder', 'bg-muted'],
+      ['text-primary', 'info-bg'],
       ...['bg-muted', 'success-bg', 'error-bg', 'warning-bg'].map(surface => ['text-secondary', surface]),
     ];
     expect(pairs.filter(([text, surface]) => contrast(theme, text, surface) < 4.5)).toEqual([]);
