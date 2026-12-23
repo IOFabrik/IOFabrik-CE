@@ -210,8 +210,9 @@ outdated preview can hide changes, so the project is listed as blocked instead.
   part of a conflict that the engineer resolved. The SDK builds an incomplete
   project without reporting an error.
 - The names of deleted items are searched in the remaining files. Matches are
-  listed as a warning only, because a name can match by coincidence. If the
-  search does not finish, the result is **Not fully verified**.
+  listed as a warning only, because a name can match by coincidence. The rebuild
+  window shows the list at every step, also when the new ACD is **Verified**. If
+  the search does not finish, the result is **Not fully verified**.
 
 A failed check names the branch and project, and blocks only the rebuild. The
 message also says how to continue. If an ACD is newer than its preview, the
