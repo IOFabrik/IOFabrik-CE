@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"iofabrik/internal/acdpair"
@@ -86,6 +90,12 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 		if conflicted {
 			kept[source] = p.Conflicts[source].current
 		}
+		main := root + "/" + acdpair.ContentRoot + "/" + acdpair.ContentRoot + ".xml"
+		if bothPresent(main) {
+			if oid := p.mergeWithOneDate(runner, repo, main); oid != "" {
+				kept[main] = localMergeEntry{mode: p.Conflicts[main].current.mode, oid: oid}
+			}
+		}
 	}
 	if len(kept) == 0 {
 		return nil
@@ -97,7 +107,9 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 	}
 	p.Tree = tree
 	settled := func(name string) bool { _, ok := kept[name]; return ok }
-	p.Files = slices.DeleteFunc(p.Files, func(file LocalMergeFile) bool { return settled(file.Path) })
+	p.Files = slices.DeleteFunc(p.Files, func(file LocalMergeFile) bool {
+		return settled(file.Path) && kept[file.Path] == p.Conflicts[file.Path].current
+	})
 	p.Stages = slices.DeleteFunc(p.Stages, func(record string) bool {
 		_, name, _ := strings.Cut(record, "\t")
 		return settled(name)
@@ -107,11 +119,56 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 	}
 	// Automatic results refer to the tree that contains them.
 	for i := range p.Files {
-		if p.Files[i].Merged != nil {
-			p.Files[i].Merged.Ref = tree
+		if file := &p.Files[i]; settled(file.Path) {
+			merged, _ := captureLocalMergeVersion(tree, file.Path, []string{file.Path}, kept)
+			file.Conflicted, file.Merged = false, &merged
+		} else if file.Merged != nil {
+			file.Merged.Ref = tree
 		}
 	}
 	return nil
+}
+
+var creationDate = regexp.MustCompile(`<Controller [^>]*ProjectCreationDate="([^"]*)"`)
+
+// mergeWithOneDate merges a project's main file again with the target's
+// creation date in every version. The SDK gives each new ACD its own date, so
+// two branches with rebuilt ACDs always conflict on that line. It returns no
+// object when the versions also conflict elsewhere.
+func (p *preparedMerge) mergeWithOneDate(runner *CommandRunner, repo, name string) string {
+	unmerged, err := parseUnmergedEntries(p.Stages)
+	i := slices.IndexFunc(unmerged, func(file unmergedPath) bool { return file.path == name })
+	dir, dirErr := os.MkdirTemp("", "iofabrik-merge-file-")
+	if err != nil || i < 0 || dirErr != nil {
+		return ""
+	}
+	defer os.RemoveAll(dir)
+	var date []byte
+	args := []string{"merge-file", "-p"}
+	for _, stage := range []int{conflictStageOurs, conflictStageBase, conflictStageTheirs} {
+		version, found := unmerged[i].stages[stage]
+		if !found {
+			return ""
+		}
+		content, err := runner.RunGitRaw(repo, "cat-file", "blob", version.oid)
+		at := creationDate.FindSubmatchIndex(content)
+		if err != nil || at == nil {
+			return ""
+		}
+		if stage == conflictStageOurs {
+			date = content[at[2]:at[3]]
+		}
+		file := filepath.Join(dir, strconv.Itoa(stage))
+		if os.WriteFile(file, slices.Concat(content[:at[2]], date, content[at[3]:]), 0600) != nil {
+			return ""
+		}
+		args = append(args, file)
+	}
+	merged, err := runner.RunGitRaw(repo, args...)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(runner.RunGitWithStdin(repo, string(merged), "hash-object", "-w", "--no-filters", "--stdin").Stdout)
 }
 
 // projectSides reads both merged versions once. A replayed merge checks only
