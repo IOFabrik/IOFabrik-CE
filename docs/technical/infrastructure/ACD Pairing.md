@@ -195,7 +195,8 @@ After the choices are applied, the merged files decide which ACD is right:
 | Same as the incoming branch | The ACD and manifest from the incoming branch |
 | Different from both branches | A rebuild is needed. Until then, the ACD and manifest from the receiving branch |
 
-In every row, the ACD and the manifest come from the same branch. Git alone can
+The last row also applies if one branch changed only the files and the other only
+the ACD. In every row, the ACD and the manifest come from the same branch. Git alone can
 mix them, or take a new incoming ACD when the receiving branch was merged
 without one. The first two rows require a verified preview on both branches. An
 outdated preview can hide changes, so the project is listed as blocked instead.
@@ -212,10 +213,15 @@ outdated preview can hide changes, so the project is listed as blocked instead.
   listed as a warning only, because a name can match by coincidence.
 
 A failed check names the branch and project, and blocks only the rebuild. The
-message also names the action that makes the branch match. If the project files
-are newer than the ACD, that is **Rebuild ACD**, because **Generate preview**
-would replace them with older content. The merge stays available, in line with
-the optional-preview policy above.
+message also says how to continue. If an ACD is newer than its preview, the
+engineer selects **Generate preview** on that branch. If the project files are
+newer than the ACD, a new preview would replace them with older content. The
+engineer then merges without a new ACD and selects **Rebuild ACD** on the
+receiving branch. This also works in Sync, where the other branch is shared. The
+merge stays available, in line with the optional-preview policy above.
+
+If IOFabrik cannot read a branch for these checks, for example because it has too
+many files, the merge keeps the result that Git prepared.
 
 ### Building and saving the ACD
 
@@ -285,6 +291,10 @@ To check for missing files, IOFabrik finds the commit that last changed the
 project files. A merge commit records both merged versions. A squash merge does
 not, and neither does a merged version that did not match its own ACD. In these
 cases the result is **Not fully verified**.
+
+If the ACD was also saved after its last preview, no project file contains its
+latest changes, and a rebuild cannot add them. The verification screen says so
+before the engineer confirms.
 
 ## Capability and licensing
 

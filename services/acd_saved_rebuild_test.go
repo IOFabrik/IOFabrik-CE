@@ -144,8 +144,9 @@ func TestSavedRebuildKeepsASaveMadeMeanwhile(t *testing.T) {
 	commitFileAt(t, repo, "notes.txt", "from a terminal", "terminal")
 	terminal := revParse(t, repo, "HEAD")
 	git.outOfDate.mu.Unlock()
-	if result := <-saved; result.Success || !strings.Contains(result.Error, "outdated") {
-		t.Fatalf("unexpected result: %+v", result)
+	// The save can also see the terminal's unsaved file first.
+	if result := <-saved; result.Success {
+		t.Fatalf("the rebuild was saved on top of a later save: %+v", result)
 	}
 	if revParse(t, repo, "HEAD") != terminal || strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")) != "" {
 		t.Fatal("the rebuild changed a save made meanwhile")
@@ -162,6 +163,17 @@ func TestSavedRebuildIsNotOfferedWhenItCannotBeSaved(t *testing.T) {
 	git.runner.projectWrite = func(string) (func(), error) { return nil, errors.New("a review is waiting") }
 	if plan := git.PlanSavedRebuild(repo, rebuildACD); plan.Success || plan.Error != "a review is waiting" {
 		t.Fatalf("offered a rebuild during a Sync review: %+v", plan)
+	}
+}
+
+// The ACD was saved in Studio 5000 after the merge, so no project file contains
+// its latest changes.
+func TestSavedRebuildNamesChangesThatOnlyTheACDContains(t *testing.T) {
+	repo, git := mergedWithoutACD(t, false)
+	commitFileAt(t, repo, rebuildACD, "later save", "save the ACD only")
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if !plan.Success || !reflect.DeepEqual(plan.Projects[0].Unchecked, []string{uncheckedNewerACD}) {
+		t.Fatalf("unexpected plan: %+v", plan)
 	}
 }
 

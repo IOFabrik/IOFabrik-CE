@@ -16,7 +16,7 @@ vi.mock('../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
 vi.mock('../../shared/runtime/window', () => ({ isWindowsDesktop: () => true }));
 vi.mock('sonner', () => ({ toast: { success: mocks.success, error: mocks.error } }));
 
-const plan = { success: true, tree: 'merged', projects: [{ project: 'Lines/Filler.ACD', inGit: true, mentions: [], unchecked: ['missingFiles'] }] };
+const plan = { success: true, tree: 'merged', projects: [{ project: 'Lines/Filler.ACD', inGit: true, mentions: [], unchecked: ['missingFiles', 'newerACD'] }] };
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 const verify = async () => {
   await press('Rebuild ACD');
@@ -35,6 +35,7 @@ it('saves the verified ACD and keeps the window open after a failed save', async
   await verify();
   expect(screen.getByText('Not fully verified')).toBeVisible();
   expect(screen.getByText(/cannot prove that no file is missing/)).toBeVisible();
+  expect(screen.getByText(/does not contain its latest changes/)).toBeVisible();
   mocks.save.mockResolvedValueOnce({ success: false, error: 'Close it in Studio 5000, then try again.' });
   await press('Yes, I verified it');
   expect(screen.getByRole('alert')).toHaveTextContent('Close it in Studio 5000');

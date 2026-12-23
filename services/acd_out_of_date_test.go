@@ -81,6 +81,7 @@ func TestOutOfDateMarkNamesEachKindOfDifference(t *testing.T) {
 	runGitCmd(t, repo, "add", "-A")
 	runGitCmd(t, repo, "commit", "-m", "change project files")
 	want := outOfDate("RSLogix5000Content/Tags/Level.xml", "RSLogix5000Content/Tags/New.xml", "RSLogix5000Content/Tags/Speed.xml")
+	want[0].newer = true // The ACD was saved without a preview above.
 	if got := savedMarks(t, git, repo); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
