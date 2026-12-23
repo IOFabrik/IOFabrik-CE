@@ -114,9 +114,9 @@ for replacement. Physical-path, link, containment and regular-file checks still
 protect publication. An ACD inside a preview folder cannot be a generation source.
 
 The helper copies, exports and explodes the ACD in private storage. IOFabrik
-validates compatible results and publishes the output. Signed metadata
-authenticates newly generated artifacts. Users do not need valid metadata to
-save existing files. See [Signed preview format](Signed%20Preview%20Format.md)
+validates compatible results and publishes the output. The manifest
+stores the SHA-256 of the ACD and of every preview file. Users do not need valid metadata to
+save existing files. See [Preview format](Preview%20Format.md)
 and [LDSDK helper protocol](LDSDK%20Helper%20Protocol.md).
 
 ## Publishing the complete folder
@@ -202,7 +202,7 @@ outdated preview can hide changes, so the project is listed as blocked instead.
 
 `services/acd_rebuild.go` checks each project that needs a rebuild:
 
-- Each branch's preview must match its signed manifest and its ACD. If the ACD
+- Each branch's preview must match its manifest and its ACD. If the ACD
   is not saved in Git, only the manifest is checked.
 - The main project file and the export options must be present.
 - Every other file missing from the result must be deleted on one branch or be

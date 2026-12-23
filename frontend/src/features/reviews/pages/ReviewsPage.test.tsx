@@ -944,7 +944,7 @@ describe('ReviewsPage', () => {
     expect(captureACD).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ oldRef: 'tree', newRef: 'tree' }));
   });
 
-  it('uses the captured ACD identity and signed preview without downloading the original', async () => {
+  it('uses the captured ACD identity and preview without downloading the original', async () => {
     const path = 'Mixer.ACD';
     openCapturedReview(path);
     ensureFileContent.mockResolvedValue({ comparable: false, errorCode: 'content_lfs_unavailable' });

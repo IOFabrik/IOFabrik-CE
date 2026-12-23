@@ -210,7 +210,7 @@ func (p *preparedMerge) sides(runner *CommandRunner, repo string) (*projectSides
 	return sides, nil
 }
 
-// verified reports whether a side's preview matches its ACD and its own signed
+// verified reports whether a side's preview matches its ACD and its own
 // record. An ACD outside Git leaves only the record to check. filesNewer means
 // that the project files have changes that the ACD does not contain, so a new
 // preview would replace them.

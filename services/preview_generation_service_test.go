@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 	"iofabrik/internal/ldsdkprotocol"
 )
 
@@ -94,7 +93,6 @@ func previewFakeHelper(t *testing.T, before func(ldsdkprotocol.Request)) func(co
 				manifest.Generator.ConfigurationSHA256 = f.SHA256
 			}
 		}
-		acdpairtest.Sign(&manifest)
 		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID, Success: true, OutputRoot: output,
 			SDKCleanupConfirmed: true, Manifest: &manifest}
 		if err := previewWriteJSON(filepath.Join(work, "result.json"), result); err != nil {
@@ -399,7 +397,6 @@ func TestPreviewInterruptedPublicationRecoversWithoutLaterAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest.Files = previewFixtureInventory(t, output)
-	acdpairtest.Sign(&manifest)
 	if err := previewWriteJSON(filepath.Join(output, acdpair.ManifestName), manifest); err != nil {
 		t.Fatal(err)
 	}

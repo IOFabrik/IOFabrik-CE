@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 const (
@@ -21,7 +20,7 @@ func tagXML(name, value string) string {
 	return `<?xml version="1.0" encoding="utf-8"?><Tag Name="` + name + `" DataType="DINT"><Data>` + value + `</Data></Tag>`
 }
 
-// writeProject writes an ACD with a signed preview of exactly these files.
+// writeProject writes an ACD with a preview of exactly these files.
 func writeProject(t *testing.T, repo, acd string, files map[string]string) {
 	t.Helper()
 	preview := filepath.Join(repo, "Line.preview")
@@ -44,7 +43,6 @@ func writeProject(t *testing.T, repo, acd string, files map[string]string) {
 			manifest.Generator.ConfigurationSHA256 = file.SHA256
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 }
 
@@ -325,7 +323,6 @@ func TestMergeTakesTheACDAndItsRecordFromOneBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest.Generator.HelperVersion = "later"
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, filepath.Dir(record), manifest)
 	runGitCmd(t, repo, "commit", "-am", "generate the preview again")
 	runGitCmd(t, repo, "switch", "feature")

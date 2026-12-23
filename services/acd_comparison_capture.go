@@ -108,8 +108,6 @@ func acdComparisonNotice(status ACDPreviewStatus) string {
 		return "This preview exceeds the comparison size limit. Open the project in its default app to inspect it."
 	case ACDPreviewUnsafe:
 		return "This preview contains unsupported file paths. Check the project folder, then reload."
-	case ACDPreviewUntrusted:
-		return "This preview could not be verified. Generate a new preview, then reload."
 	case ACDPreviewChanged:
 		return acdComparisonRetry
 	default:
@@ -362,8 +360,6 @@ func acdVerificationStatus(err error) ACDPreviewStatus {
 		return ACDPreviewVerified
 	case errors.Is(err, acdpair.ErrSourceMismatch):
 		return ACDPreviewStale
-	case errors.Is(err, acdpair.ErrUntrustedManifest):
-		return ACDPreviewUntrusted
 	default:
 		return ACDPreviewInvalid
 	}

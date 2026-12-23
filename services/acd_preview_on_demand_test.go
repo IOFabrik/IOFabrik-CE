@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 const largeBrowseTag = acdpair.ContentRoot + "/Tags/Large.xml"
@@ -23,7 +22,6 @@ func signedBrowseTag(t *testing.T, preview string, manifest acdpair.Manifest, va
 	manifest.Files = slices.DeleteFunc(previewFixtureInventory(t, preview), func(file acdpair.File) bool {
 		return file.Path == acdpair.ManifestName
 	})
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 }
 
@@ -100,7 +98,6 @@ func TestACDPreviewXMLMetadataSkipsLargeInlineDefaults(t *testing.T) {
 	manifest.Files = slices.DeleteFunc(previewFixtureInventory(t, preview), func(file acdpair.File) bool {
 		return file.Path == acdpair.ManifestName
 	})
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 	svc := NewFileSystemService()
 	snapshot := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
