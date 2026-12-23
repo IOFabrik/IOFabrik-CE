@@ -732,12 +732,7 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
           <div className="relative text-theme-muted">
             <Icon className={`w-10 h-10 ${file.isDirectory ? 'fill-current' : ''}`} />
             {gitStatus && (
-              <div className={`absolute -top-1 -right-1 w-3 h-3 rounded-full ${
-                gitStatus === 'added' ? 'bg-green-500' :
-                gitStatus === 'modified' ? 'bg-yellow-500' :
-                gitStatus === 'deleted' ? 'bg-red-500' :
-                'bg-gray-500'
-              }`} />
+              <div className={`absolute -top-1 -right-1 w-3 h-3 rounded-full bg-current ${GIT_STATUS_COLORS[gitStatus]}`} />
             )}
             {isLfs && !file.isDirectory && (
               <div className="absolute -bottom-1 -right-1 bg-theme-surface rounded-full p-0.5" title="LFS tracked">
@@ -751,7 +746,7 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
           >
             <span className="truncate">{file.name}</span>
             {isLocked && !file.isDirectory && (
-              <Lock className={`w-3 h-3 shrink-0 ${isOwnLock ? 'text-blue-400' : 'text-amber-400'}`} />
+              <Lock className={`w-3 h-3 shrink-0 ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`} />
             )}
           </span>
         </button>
@@ -935,7 +930,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             </span>
             {isLocked && !file.isDirectory && (
               <span
-                className={`ml-2 flex items-center gap-1 text-xs ${isOwnLock ? 'text-blue-400' : 'text-amber-400'}`}
+                className={`ml-2 flex items-center gap-1 text-xs ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`}
                 title={`Locked by ${lockOwner}`}
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -945,7 +940,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             {hasViewer && (
               <button
                 onClick={handlePreviewClick}
-                className="flex items-center gap-1 px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 bg-blue-600 hover:bg-blue-500 text-white transition-all shrink-0 text-xs font-medium"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 bg-theme-action hover:bg-theme-action-hover text-white transition-all shrink-0 text-xs font-medium"
                 title="Preview"
               >
                 <Eye className="w-3.5 h-3.5" />
@@ -1213,12 +1208,12 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
             </span>
           )}
           {isLfs && (
-            <span className="flex items-center gap-1 text-xs mt-1 text-blue-400">
+            <span className="flex items-center gap-1 text-xs mt-1 text-theme-accent">
               <Box className="w-3 h-3" /> LFS Tracked
             </span>
           )}
           {isLocked && (
-            <span className={`flex items-center gap-1 text-xs mt-1 ${isOwnLock ? 'text-blue-400' : 'text-amber-400'}`}>
+            <span className={`flex items-center gap-1 text-xs mt-1 ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`}>
               <Lock className="w-3 h-3" /> Locked by {lockOwner}
             </span>
           )}
@@ -1253,7 +1248,7 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
             {/* Preview - primary style */}
             {hasViewer && (
               <button
-                className="flex items-center gap-2 w-full px-3 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded transition-colors"
+                className="flex items-center gap-2 w-full px-3 py-2 text-sm font-medium text-white bg-theme-action hover:bg-theme-action-hover rounded transition-colors"
                 onClick={handlePreview}
               >
                 <Eye className="w-4 h-4" />

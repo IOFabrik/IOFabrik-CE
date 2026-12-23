@@ -15,7 +15,18 @@ const violations = {
   createPortalOutsideSharedUi: [],
   bespokeModalShellOutsideSharedUi: [],
   workflowImportsInViewers: [],
+  paletteClasses: [],
 };
+
+// Fixed Tailwind colors ignore the app theme. Colors belong in src/index.css.
+const PALETTE_CLASS = /(?<![\w-])(?:(?:[a-z]+(?:-[a-z]+)*|--color)-|colors\.)(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)[-.](?:50|[1-9]00|950)(?![\w-])/g;
+const ALLOWED_PALETTE_CLASSES = {
+  // The legend names the purple that the 3D overlay draws where both models overlap.
+  'src/viewers/components/diff/Model3DDiffViewer.tsx': ['text-purple-600', 'text-purple-400'],
+};
+const unusedExceptions = new Set(
+  Object.entries(ALLOWED_PALETTE_CLASSES).flatMap(([file, names]) => names.map((name) => `${file} ${name}`)),
+);
 
 const normalize = (p) => p.split(path.sep).join('/');
 const isSharedUiFile = (relPath) => relPath.startsWith('src/shared/ui/');
@@ -61,6 +72,15 @@ async function walk(dir) {
           }
         }
       }
+      source.split('\n').forEach((line, index) => {
+        for (const [name] of line.matchAll(PALETTE_CLASS)) {
+          if (relPath.startsWith('src/scripts/') || unusedExceptions.delete(`${relPath} ${name}`)) continue;
+          if (!ALLOWED_PALETTE_CLASSES[relPath]?.includes(name)) {
+            violations.paletteClasses.push(`${relPath}:${index + 1} ${name}`);
+          }
+        }
+      });
+
       const usesCreatePortal = /\bcreatePortal\s*\(|import\s*\{[^}]*\bcreatePortal\b[^}]*\}\s*from\s*['\"]react-dom['\"]/.test(source);
 
       if (
@@ -90,6 +110,9 @@ function printSection(title, values) {
 
 async function main() {
   await walk(srcRoot);
+  for (const exception of unusedExceptions) {
+    violations.paletteClasses.push(`${exception} is no longer used; remove the exception`);
+  }
 
   const hasViolations = Object.values(violations).some(files => files.length > 0);
 
@@ -108,6 +131,10 @@ async function main() {
     printSection(
       'Disallowed bespoke fullscreen modal shells outside src/shared/ui:',
       violations.bespokeModalShellOutsideSharedUi,
+    );
+    printSection(
+      'Fixed palette colors. Use the theme classes from src/index.css, such as text-theme-error:',
+      violations.paletteClasses,
     );
     process.exitCode = 1;
     return;

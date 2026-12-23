@@ -75,16 +75,16 @@ function StepNode({
       {/* Icon */}
       <div className="flex items-center justify-center w-7 h-7">
         {state === 'completed' && (
-          <CheckCircle style={iconStyle} className="text-green-400" />
+          <CheckCircle style={iconStyle} className="text-theme-success" />
         )}
         {state === 'active' && (
-          <Loader2 style={iconStyle} className="text-blue-400 animate-spin" />
+          <Loader2 style={iconStyle} className="text-theme-accent animate-spin" />
         )}
         {state === 'pending' && (
-          <Circle style={iconStyle} className="text-gray-600" />
+          <Circle style={iconStyle} className="text-theme-muted" />
         )}
         {state === 'error' && (
-          <XCircle style={iconStyle} className="text-red-400" />
+          <XCircle style={iconStyle} className="text-theme-error" />
         )}
       </div>
 
@@ -92,12 +92,12 @@ function StepNode({
       <span
         className={`text-xs text-center leading-tight truncate max-w-[6rem] ${
           state === 'completed'
-            ? 'text-green-400'
+            ? 'text-theme-success'
             : state === 'active'
-              ? 'text-blue-400 font-medium'
+              ? 'text-theme-accent font-medium'
               : state === 'error'
-                ? 'text-red-400 font-medium'
-                : 'text-gray-500'
+                ? 'text-theme-error font-medium'
+                : 'text-theme-secondary'
         }`}
       >
         {label}

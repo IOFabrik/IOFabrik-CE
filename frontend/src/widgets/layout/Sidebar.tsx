@@ -119,12 +119,12 @@ export function SidebarPanel({ title, children, keepMounted = false, childScroll
         className="absolute top-0 right-0 w-2 h-full cursor-col-resize group z-10"
       >
         {/* Visible resize bar */}
-        <div className="absolute top-0 right-0 w-px h-full group-hover:bg-blue-500 group-active:bg-blue-400 transition-colors" />
+        <div className="absolute top-0 right-0 w-px h-full group-hover:bg-(--color-accent-primary) group-active:bg-(--color-info) transition-colors" />
         {/* Resize grip dots - visible on hover */}
         <div className="absolute top-1/2 right-0 -translate-y-1/2 w-[3px] h-8 flex flex-col items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          <div className="w-1 h-1 rounded-full bg-blue-400" />
-          <div className="w-1 h-1 rounded-full bg-blue-400" />
-          <div className="w-1 h-1 rounded-full bg-blue-400" />
+          <div className="w-1 h-1 rounded-full bg-(--color-accent-primary)" />
+          <div className="w-1 h-1 rounded-full bg-(--color-accent-primary)" />
+          <div className="w-1 h-1 rounded-full bg-(--color-accent-primary)" />
         </div>
       </div>
     </aside>

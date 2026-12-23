@@ -47,7 +47,7 @@ function LogFilterBar({
           placeholder="Search logs..."
           className="w-full h-7 pl-7 pr-7 text-xs bg-theme-surface border border-theme-default rounded
                      text-theme-primary placeholder:text-theme-muted
-                     focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50"
+                     focus:outline-none focus:ring-1 focus:ring-theme-accent focus:border-theme-accent"
         />
         {search && (
           <button

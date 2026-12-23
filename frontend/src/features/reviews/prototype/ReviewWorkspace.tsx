@@ -426,7 +426,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waitin
             const id = getFileRowId(file.path);
             return <button key={file.id} id={id} type="button" aria-label={file.path} aria-describedby={id + '-status'}
               aria-current={file.path === selectedPath ? 'true' : undefined} onClick={() => onSelect(file.path)}
-              className="flex min-h-8 w-full items-center gap-2 rounded border border-transparent px-2 text-left text-xs hover:bg-theme-muted focus-visible:outline aria-[current=true]:border-current">
+              className="flex min-h-8 w-full items-center gap-2 rounded border border-transparent px-2 text-left text-xs hover:bg-theme-muted focus-visible:outline focus-visible:outline-theme-accent aria-[current=true]:border-current">
               <Icon size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate" title={file.path}>{fileName(file.path)}</span>
               <span id={id + '-status'} className={`flex shrink-0 items-center gap-1 text-[11px] ${tone}`}>

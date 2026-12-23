@@ -9,7 +9,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
       <textarea
         className={cn(
           "flex min-h-[30px] w-full rounded-md border-0 bg-theme-muted px-3 py-2 text-sm text-theme-primary placeholder:text-theme-muted transition-colors",
-          "focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-500",
+          "focus:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent",
           "disabled:cursor-not-allowed disabled:opacity-50",
           "resize-none",
           className

@@ -87,7 +87,7 @@ function PreviewProblem({
     <div className="flex h-full min-h-0 items-center justify-center p-6" data-testid="change-request-preview-problem">
       <section className="w-full max-w-xl border border-theme-default bg-theme-surface p-6">
         <div className="flex items-start gap-3">
-          <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-amber-400" />
+          <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-theme-warning" />
           <div>
             <h2 role="alert" className="text-base font-medium text-theme-primary">{copy.title}</h2>
             <p className="mt-2 text-sm leading-6 text-theme-muted">{copy.detail}</p>

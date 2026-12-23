@@ -140,8 +140,8 @@ function GitHubDeviceFlowModal({
                 <Button variant="secondary" size="sm" onClick={handleCopyCode} className="shrink-0">
                   {copied ? (
                     <>
-                      <Check size={16} className="text-green-400" />
-                      <span className="ml-1 text-green-400">Copied!</span>
+                      <Check size={16} className="text-theme-success" />
+                      <span className="ml-1 text-theme-success">Copied!</span>
                     </>
                   ) : (
                     <>
@@ -161,7 +161,7 @@ function GitHubDeviceFlowModal({
             )}
 
             {error ? (
-              <p role="alert" className="text-sm text-red-400">{error}</p>
+              <p role="alert" className="text-sm text-theme-error">{error}</p>
             ) : (
               <p className="text-sm">
                 {isWaiting

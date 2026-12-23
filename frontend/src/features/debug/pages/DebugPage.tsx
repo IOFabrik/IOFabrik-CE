@@ -308,7 +308,7 @@ function DebugPage(): JSX.Element {
                 onClick={jumpToBottom}
                 className="sticky bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1
                          px-2.5 py-1 rounded-full text-[11px] font-medium
-                         bg-blue-600 text-white shadow-lg hover:bg-blue-500 transition-colors z-10"
+                         bg-theme-action text-white shadow-lg hover:bg-theme-action-hover transition-colors z-10"
               >
                 <ArrowDown size={12} />
                 Jump to latest

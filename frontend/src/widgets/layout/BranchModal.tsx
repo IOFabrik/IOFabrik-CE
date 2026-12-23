@@ -228,7 +228,7 @@ function BranchModal({ open, onOpenChange, initialMode = 'switch' }: BranchModal
           )}
 
           {error && (
-            <p className="mt-3 text-sm text-red-400">{error}</p>
+            <p className="mt-3 text-sm text-theme-error">{error}</p>
           )}
         </div>
 

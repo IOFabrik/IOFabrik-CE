@@ -280,11 +280,11 @@ const CommitHeader = memo(function CommitHeader({
           <span className="text-theme-secondary">
             {commit.stats?.filesChanged || 0} file{commit.stats?.filesChanged !== 1 ? 's' : ''} changed
           </span>
-          <span className="text-green-400 flex items-center gap-1">
+          <span className="text-theme-added flex items-center gap-1">
             <Plus style={iconXsStyle} />
             {commit.stats?.additions || 0}
           </span>
-          <span className="text-red-400 flex items-center gap-1">
+          <span className="text-theme-removed flex items-center gap-1">
             <Minus style={iconXsStyle} />
             {commit.stats?.deletions || 0}
           </span>
@@ -397,8 +397,8 @@ const CommitFileList = memo(function CommitFileList({ files, onFileSelect, onRes
                   <TableCell className="py-2">
                     {showLineStats ? (
                       <span className="text-xs text-theme-muted whitespace-nowrap">
-                        <span className="text-green-600 dark:text-green-400">+{file.additions}</span>{' '}
-                        <span className="text-red-600 dark:text-red-400">-{file.deletions}</span>
+                        <span className="text-theme-added">+{file.additions}</span>{' '}
+                        <span className="text-theme-removed">-{file.deletions}</span>
                       </span>
                     ) : (
                       <span className="text-xs text-theme-muted">Changed</span>

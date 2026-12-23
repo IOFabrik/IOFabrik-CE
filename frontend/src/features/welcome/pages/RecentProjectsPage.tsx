@@ -37,15 +37,15 @@ const STATUS_CONFIG: Record<Exclude<RepoStatus, 'loading'>, {
   className: string; 
   tooltip: string;
 }> = {
-  'remote':     { Icon: GitBranch,  className: 'text-green-400', tooltip: 'Git repo with remote' },
-  'local-only': { Icon: HardDrive,  className: 'text-yellow-400', tooltip: 'Git repo (local only)' },
-  'plain':      { Icon: Folder,     className: 'text-gray-400', tooltip: 'Not a git repository' },
+  'remote':     { Icon: GitBranch,  className: 'text-theme-success', tooltip: 'Git repo with remote' },
+  'local-only': { Icon: HardDrive,  className: 'text-theme-warning', tooltip: 'Git repo (local only)' },
+  'plain':      { Icon: Folder,     className: 'text-theme-secondary', tooltip: 'Not a git repository' },
 };
 
 function StatusIcon({ status }: { status: RepoStatus }): JSX.Element {
   if (status === 'loading') {
     return (
-      <div className="w-4 h-4 rounded-full border-2 border-gray-500 border-t-transparent animate-spin" />
+      <div className="w-4 h-4 rounded-full border-2 border-(--color-text-muted) border-t-transparent animate-spin" />
     );
   }
 
@@ -185,7 +185,7 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
         {/* Loading state */}
         {isLoading && projects.length === 0 && (
           <div className="text-center py-16">
-            <div className="w-6 h-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin mx-auto mb-3" />
+            <div className="w-6 h-6 rounded-full border-2 border-theme-accent border-t-transparent animate-spin mx-auto mb-3" />
             <p className="text-theme-muted text-sm">Loading recent projects...</p>
           </div>
         )}
@@ -293,7 +293,7 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
             <div className="mt-4 flex justify-end">
               <button
                 onClick={handleClearAll}
-                className="flex items-center gap-1.5 text-theme-muted text-xs hover:text-red-400 transition-colors"
+                className="flex items-center gap-1.5 text-theme-muted text-xs hover:text-theme-error transition-colors"
               >
                 <Trash2 style={ICON_STYLES.xs as CSSProperties} />
                 Clear All
@@ -306,15 +306,15 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
         {projects.length > 0 && (
           <div className="mt-6 flex items-center gap-4 text-xs text-theme-muted">
             <span className="flex items-center gap-1.5">
-              <GitBranch style={ICON_STYLES.xs as CSSProperties} className="text-green-400" />
+              <GitBranch style={ICON_STYLES.xs as CSSProperties} className="text-theme-success" />
               Remote repo
             </span>
             <span className="flex items-center gap-1.5">
-              <HardDrive style={ICON_STYLES.xs as CSSProperties} className="text-yellow-400" />
+              <HardDrive style={ICON_STYLES.xs as CSSProperties} className="text-theme-warning" />
               Local only
             </span>
             <span className="flex items-center gap-1.5">
-              <Folder style={ICON_STYLES.xs as CSSProperties} className="text-gray-400" />
+              <Folder style={ICON_STYLES.xs as CSSProperties} className="text-theme-secondary" />
               Plain folder
             </span>
           </div>

@@ -463,9 +463,9 @@ const CommitInfo = memo(function CommitInfo({ defaultBranch, node, x, config, is
             className={`
               w-full h-full flex items-center gap-1.5 text-left text-xs px-1
               transition-colors duration-100
-              focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-500
+              focus:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent
               ${isSelected
-                ? 'text-blue-600 dark:text-blue-300'
+                ? 'text-theme-accent'
                 : 'text-theme-secondary hover:text-theme-primary'
               }
             `}

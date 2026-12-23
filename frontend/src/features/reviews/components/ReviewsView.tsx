@@ -67,7 +67,7 @@ function ReviewsView(): JSX.Element {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-theme-default px-3 py-3">
-        <h3 id="change-request-changed-files" tabIndex={-1} className="rounded text-xs font-medium uppercase tracking-wide text-theme-muted focus-visible:outline-none focus-visible:ring-1">
+        <h3 id="change-request-changed-files" tabIndex={-1} className="rounded text-xs font-medium uppercase tracking-wide text-theme-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent">
           Changed files
         </h3>
         {changeRequestFiles.length > 0 && (
@@ -93,14 +93,14 @@ function ReviewsView(): JSX.Element {
       )}
 
       {changeRequestDetailError && (
-        <p role="alert" className="px-3 py-4 text-sm leading-6 text-red-400">
+        <p role="alert" className="px-3 py-4 text-sm leading-6 text-theme-error">
           {changeRequestErrorCopy(changeRequestDetailError.code).detail}
         </p>
       )}
 
       {isChangeRequestFilesTruncated && (
         <div className="border-b border-theme-default px-3 py-3" data-testid="change-request-truncation-banner">
-          <p className="text-xs leading-5 text-amber-400">
+          <p className="text-xs leading-5 text-theme-warning">
             GitHub returned a partial file list. Review the remaining files on GitHub.
           </p>
           {requestUrl && (
@@ -131,7 +131,7 @@ function ReviewsView(): JSX.Element {
   );
 }
 
-const fileTreeRowClassName = 'flex w-full items-center gap-1.5 border-l-2 border-transparent py-1.5 pr-3 text-left text-sm hover:bg-theme-hover focus-visible:outline-none focus-visible:ring-1';
+const fileTreeRowClassName = 'flex w-full items-center gap-1.5 border-l-2 border-transparent py-1.5 pr-3 text-left text-sm hover:bg-theme-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent';
 
 export function ChangedFileTree({
   node,

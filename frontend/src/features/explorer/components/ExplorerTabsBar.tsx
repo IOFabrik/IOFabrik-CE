@@ -72,24 +72,24 @@ const TabItem = memo(function TabItem({
       {tab.type === 'file' && (
         <Eye
           size={ICON_SIZES.xs}
-          className={isActive ? 'text-blue-400 shrink-0' : 'text-theme-muted shrink-0'}
+          className={isActive ? 'text-theme-accent shrink-0' : 'text-theme-muted shrink-0'}
         />
       )}
       {tab.type === 'diff' && (
         <FileDiff
           size={ICON_SIZES.xs}
-          className={isActive ? 'text-orange-400 shrink-0' : 'text-theme-muted shrink-0'}
+          className={isActive ? 'text-theme-warning shrink-0' : 'text-theme-muted shrink-0'}
         />
       )}
       {tab.type === 'commit' && (
         <GitCommitHorizontal
           size={ICON_SIZES.xs}
-          className={isActive ? 'text-emerald-400 shrink-0' : 'text-theme-muted shrink-0'}
+          className={isActive ? 'text-theme-success shrink-0' : 'text-theme-muted shrink-0'}
         />
       )}
       <Icon 
         size={ICON_SIZES.sm} 
-        className={isActive ? 'text-blue-500 shrink-0' : 'text-theme-secondary shrink-0'} 
+        className={isActive ? 'text-theme-accent shrink-0' : 'text-theme-secondary shrink-0'}
       />
       <span 
         className={`

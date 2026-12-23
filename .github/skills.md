@@ -60,13 +60,15 @@ Every error shown to the user must follow this pattern:
 ### Visual Design Rules
 
 1. **Icons:** Always `lucide-react`. Always use `ICON_SIZES` constant (`xs: 14`, `sm: 16`, `md: 20`, `lg: 28`). Never hardcode pixel values.
-2. **Colors:** Use Tailwind CSS utility classes. Follow the established palette:
-   - Surfaces: `bg-gray-900`, `bg-gray-800/50`, `bg-gray-800`
-   - Text: `text-gray-100` (primary), `text-gray-400` (secondary), `text-gray-500` (muted)
-   - Borders: `border-gray-700/50`
-   - Accent: `text-blue-400`, `bg-blue-600`
-   - Status colors from `FILE_STATUS_COLORS` constant
-3. **Theme classes:** Use `text-theme-primary`, `bg-theme-surface`, etc. for theme-aware elements that need to work in light/dark/system modes.
+2. **Colors:** Use the theme classes defined in `frontend/src/index.css`. `npm run lint` rejects fixed palette classes such as `text-red-400`.
+   - Surfaces: `bg-theme-base`, `bg-theme-surface`, `bg-theme-elevated`, `bg-theme-muted`
+   - Text: `text-theme-primary`, `text-theme-secondary`, `text-theme-muted`
+   - Status text and icons: `text-theme-accent`, `text-theme-success`, `text-theme-warning`, `text-theme-error`
+   - Visible lines between areas: `border-shell-divider`. `border-theme-default` is transparent by design.
+   - Solid buttons: the `Button` component, or `bg-theme-action` and `bg-theme-danger` with `text-white`
+   - Keyboard focus: `ring-theme-accent`
+   - File status colors from `FILE_STATUS_COLORS` constant
+3. **Theme classes:** They follow the light, dark, and system modes, so don't add `dark:` color variants.
 4. **Components:** Always use shadcn-style primitives from `components/ui/`. Never build custom buttons, inputs, selects, or modals from scratch.
 5. **Toasts:** `sonner` only. Use `toast.success()`, `toast.error()`, `toast.info()`. Keep messages under 80 characters.
 6. **Loading states:** Use `Spinner` component for inline loading, `LoadingState` for full-area loading. Always show loading state during async operations — never leave the user staring at a static screen.

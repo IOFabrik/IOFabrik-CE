@@ -51,7 +51,7 @@ function Toaster(props: ToasterProps) {
           toast: "group toast shadow-lg",
           description: "group-[.toast]:text-theme-secondary",
           actionButton:
-            "group-[.toast]:bg-blue-600 group-[.toast]:text-white",
+            "group-[.toast]:bg-theme-action group-[.toast]:text-white",
           cancelButton:
             "group-[.toast]:bg-theme-muted group-[.toast]:text-theme-primary",
           closeButton:

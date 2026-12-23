@@ -924,7 +924,7 @@ describe('Explorer ACD preview', () => {
     const panel = await screen.findByRole('status');
     const generate = within(panel).getByRole('button', { name: 'Generate Preview' });
     const retry = within(panel).getByRole('button', { name: 'Retry' });
-    expect(generate).toHaveClass('bg-blue-600');
+    expect(generate).toHaveClass('bg-theme-action');
     expect(retry).toHaveClass('bg-theme-muted');
     fireEvent.click(generate);
     expect(mocks.generate).toHaveBeenCalledExactlyOnceWith(acdPath);
