@@ -365,6 +365,11 @@ export enum ACDPreviewStatus {
     ACDPreviewChanged = "changed",
     ACDPreviewUnreadable = "unreadable",
     ACDPreviewBusy = "busy",
+
+    /**
+     * Merged files of two verified projects. No ACD contains them yet.
+     */
+    ACDPreviewMerged = "merged",
 };
 
 export class ACDPreviewXMLProjectionRequest {
@@ -1888,6 +1893,12 @@ export class FileComparisonRequest {
     "status": string;
     "oldRef": string;
     "newRef": string;
+
+    /**
+     * MergedFrom is the commit that a Local Merge or Sync review merges into
+     * OldRef. NewRef is then the merge result, which is not saved yet.
+     */
+    "mergedFrom"?: string;
 
     /** Creates a new FileComparisonRequest instance. */
     constructor($$source: Partial<FileComparisonRequest> = {}) {

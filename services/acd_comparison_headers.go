@@ -12,7 +12,7 @@ import (
 func (g *GitService) prepareCapturedACDHeaders(ctx context.Context, capture *ACDComparisonCapture) {
 	previous := make(map[string]*ACDComparisonFile)
 	for _, revision := range []*ACDComparisonRevision{&capture.OldRevision, &capture.NewRevision} {
-		if revision.State != "present" || revision.Status != ACDPreviewVerified {
+		if revision.State != "present" {
 			continue
 		}
 		for i := range revision.Files {
@@ -23,7 +23,7 @@ func (g *GitService) prepareCapturedACDHeaders(ctx context.Context, capture *ACD
 			if !strings.EqualFold(path.Ext(file.Path), ".xml") {
 				continue
 			}
-			// Both revisions were verified independently. Reuse only a successful
+			// Both revisions were captured independently. Reuse only a successful
 			// projection of the same complete XML, including everything after the header.
 			if old := previous[file.Path]; old != nil && old.Size == file.Size && old.ContentBase64 == file.ContentBase64 {
 				file.XMLHeaderEnd = old.XMLHeaderEnd

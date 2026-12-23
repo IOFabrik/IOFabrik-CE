@@ -182,6 +182,25 @@ it.each([
   expect(pairs.map(pair => pair.rawAvailable)).toEqual([readable, readable]);
 });
 
+it.each([
+  ['merge', false, 'source'],
+  ['sync', false, 'source'],
+  ['merge', true, undefined],
+  ['merge-recovery', false, undefined],
+  ['change-request', false, undefined],
+] as const)('identifies an open merge only for its merged result: %s, conflicted=%s', async (kind, conflicted, mergedFrom) => {
+  const capture = vi.mocked(CaptureACDComparison);
+  capture.mockClear();
+  capture.mockImplementation(() => CancellablePromise.resolve(new ACDComparisonCapture()));
+  const path = 'Mixer.preview/RSLogix5000Content/Controller.xml';
+  const version = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path });
+  await captureReviewComparisons('/project', {
+    ...textFile, format: 'acd', path, conflicted, base: version('base'), current: version('target'), incoming: version('source'),
+    merged: conflicted ? undefined : version('result'),
+  }, { ...subject, kind }, new AbortController().signal);
+  expect(capture.mock.calls.map(([, request]) => request.mergedFrom)).toEqual(conflicted ? [undefined, undefined] : [mergedFrom]);
+});
+
 it('keeps both captured L5X conflict panels in the PLC viewer after a file extension change', async () => {
   const version = (ref: string, path: string) => ({ state: 'present' as const, fingerprint: ref, ref, path });
   vi.mocked(CaptureFileComparison).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({

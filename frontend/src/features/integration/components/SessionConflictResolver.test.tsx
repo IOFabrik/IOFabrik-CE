@@ -271,6 +271,22 @@ describe('Session file review', () => {
     expect(screen.getByText(`raw ${xml.path}`)).toBeVisible();
   });
 
+  it.each(['merged', 'verified'])('marks only merged project files that no ACD contains: %s', async status => {
+    const path = 'Pump.preview/RSLogix5000Content/Tags/Speed.xml';
+    snapshot({ ...review, selectedPath: path, files: [{ ...clean, path }] });
+    const preview = { previewPath: 'Pump.preview', state: 'present', status: 'verified', error: '' };
+    const xml = { path, state: 'present' };
+    api.CaptureACDComparison.mockReturnValue({ cancelOn: async () => ({
+      oldRevision: preview, newRevision: { ...preview, status, error: status === 'merged' ? 'Not checked against an ACD yet.' : '' },
+      fileDiffs: [{ file: { path }, oldRevision: xml, newRevision: xml, fileDiff: {} }],
+    }) });
+    display();
+    expect(await screen.findByText(`pretty ${path}`)).toBeVisible();
+    expect(screen.queryAllByText('Not checked against an ACD yet.')).toHaveLength(status === 'merged' ? 1 : 0);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.queryAllByText('Not checked against an ACD yet.')).toHaveLength(status === 'merged' ? 1 : 0);
+  });
+
   it('requires a separate Raw review when refresh switches PLC files', async () => {
     const files = ['A.L5X', 'B.L5X'].map(path => ({ ...shared, path }));
     snapshot({ ...review, selectedPath: 'A.L5X', files });

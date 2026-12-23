@@ -37,6 +37,8 @@ const (
 	ACDPreviewChanged    ACDPreviewStatus = "changed"
 	ACDPreviewUnreadable ACDPreviewStatus = "unreadable"
 	ACDPreviewBusy       ACDPreviewStatus = "busy"
+	// Merged files of two verified projects. No ACD contains them yet.
+	ACDPreviewMerged ACDPreviewStatus = "merged"
 )
 
 type ACDPreviewFile struct {

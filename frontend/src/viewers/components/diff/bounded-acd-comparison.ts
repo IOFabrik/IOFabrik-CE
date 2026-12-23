@@ -6,7 +6,7 @@ import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { plcParserOptions } from '../shared/plc-parser-options';
 import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
 import { acdRawPaths } from './acd-comparison-path';
-import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
+import { capturedACDSource, ComparisonMetadata, hasReadablePreview } from './captured-acd-source';
 import { receiveACDComparison } from './acd-comparison-transfer';
 import { mergeOrganizerOccurrences } from '../shared/merge-organizer-occurrences';
 
@@ -51,7 +51,7 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
   const before = capturedACDSource(capture.oldRevision, signal, readMode, metadata);
   const after = capturedACDSource(capture.newRevision, signal, readMode, metadata);
   const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
-    revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
+    revision.state === 'absent' ? { state: 'absent' } : hasReadablePreview(revision)
       ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
   const entries = capture.fileDiffs.flatMap((record, position) => {
     const paths = acdRawPaths(capture, record);

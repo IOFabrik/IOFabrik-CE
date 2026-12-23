@@ -209,6 +209,41 @@ func (s *projectSides) verified(side int, source string) bool {
 	return err == nil || errors.Is(err, acdpair.ErrSourceMissing) && !tracked
 }
 
+// verified reports whether both merged versions of a project match their ACDs.
+func (p *preparedMerge) verified(runner *CommandRunner, repo, source string) bool {
+	sides, err := p.sides(runner, repo)
+	return err == nil && sides.verified(0, source) && sides.verified(1, source)
+}
+
+func (p *preparedMerge) conflictsIn(root string) bool {
+	for _, conflict := range p.Conflicts {
+		if slices.ContainsFunc(conflict.paths, func(name string) bool { return strings.HasPrefix(name, root+"/") }) {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeInReview repeats the merge that a review shows, so that only its exact
+// result can appear without a matching ACD. It returns the tree to show. Files
+// with a conflict keep the target's version there, because the merge result
+// holds conflict markers. Without that proof, the result stays as requested.
+func mergeInReview(runner *CommandRunner, repo, target, source, result string) (*preparedMerge, string) {
+	p, err := prepareTree(runner, repo, target, source, "")
+	if err != nil || p.Tree != result {
+		return nil, result
+	}
+	choices := make([]LocalMergeChoice, 0, len(p.Conflicts))
+	for name := range p.Conflicts {
+		choices = append(choices, LocalMergeChoice{Path: name, Side: "current"})
+	}
+	tree, failure := p.resolveTree(runner, repo, choices, nil)
+	if failure != "" {
+		return nil, result
+	}
+	return p, tree
+}
+
 // source returns the ACD path recorded in a side's generated manifest.
 func (s *projectSides) source(side int, root string) string {
 	var manifest acdpair.Manifest
@@ -239,7 +274,7 @@ func (p *preparedMerge) followSource(runner *CommandRunner, repo, tree string) (
 		}
 		source := sides.source(1, root)
 		// An unverified side can hold changes that its preview does not show.
-		if !sides.verified(0, source) || !sides.verified(1, source) {
+		if !p.verified(runner, repo, source) {
 			continue
 		}
 		for _, name := range []string{source, root + "/" + acdpair.ManifestName} {

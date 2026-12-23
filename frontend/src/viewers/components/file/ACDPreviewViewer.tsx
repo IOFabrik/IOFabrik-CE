@@ -59,6 +59,7 @@ const captureFailures = {
   changed: 'The ACD or preview changed while it was being read.',
   unreadable: 'The ACD or preview could not be read.',
   busy: 'Too many ACD previews are open. Close a preview and try again.',
+  merged: 'The preview files are not checked against an ACD.',
   '': 'The ACD or preview could not be read.',
 } satisfies Record<Exclude<ACDPreviewStatus, ACDPreviewStatus.ACDPreviewVerified>, string>;
 

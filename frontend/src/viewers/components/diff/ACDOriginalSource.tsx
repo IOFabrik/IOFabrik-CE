@@ -3,6 +3,7 @@ import { CapturedRawFiles, OriginalDownload, capturedRawStatusLabel } from '../s
 import TextDiffViewer from './TextDiffViewer';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { capturedOriginal, type CapturedACDComparison, type CapturedACDSubject, type CapturedACDContextSource } from './acd-comparison';
+import { hasReadablePreview } from './captured-acd-source';
 
 const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
 
@@ -82,9 +83,8 @@ export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, s
   const files = useMemo(() => [...comparison.rawSubjects.map(subject => ({ id: subject.id, path: physicalPath(subject), status: subject.record.file.status })),
     ...source && contextId ? [{ id: contextId, path: source.path }] : []], [comparison, source, contextId]);
   const selected = contextSubject || comparison.rawSubjects.find(subject => subject.id === selectedId) || comparison.rawSubjects[0];
-  const unavailable = comparison.previous.metadata.state === 'unavailable' || comparison.current.metadata.state === 'unavailable'
-    || comparison.previous.metadata.status !== 'verified' && comparison.previous.metadata.state !== 'absent'
-    || comparison.current.metadata.status !== 'verified' && comparison.current.metadata.state !== 'absent';
+  const unavailable = [comparison.previous, comparison.current]
+    .some(({ metadata }) => metadata.state !== 'absent' && !hasReadablePreview(metadata));
   if (!selected && !source) return <div role="status" className="flex h-full items-center justify-center p-6 text-center text-sm text-theme-secondary">
     {unavailable ? 'Captured preview files are unavailable. Refresh after the project files are available.' : 'No changed preview files were captured for this project.'}
   </div>;

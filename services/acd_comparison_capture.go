@@ -112,6 +112,8 @@ func acdComparisonNotice(status ACDPreviewStatus) string {
 		return "This preview could not be verified. Generate a new preview, then reload."
 	case ACDPreviewChanged:
 		return acdComparisonRetry
+	case ACDPreviewMerged:
+		return "These merged files are not checked against an ACD yet."
 	default:
 		return "This preview could not be read completely. Generate a new preview, then reload."
 	}
@@ -122,15 +124,16 @@ func newACDComparisonSide(source, revision string) acdComparisonSide {
 		PreviewPath: acdpair.Preview(source), Status: ACDPreviewMissing, Files: []ACDComparisonFile{}}, bytes: map[string][]byte{}, entries: map[string]acdpair.Entry{}}
 }
 func (s *acdComparisonSide) finish(status ACDPreviewStatus, digest acdpair.Digest) {
+	readable := status == ACDPreviewVerified || status == ACDPreviewMerged
 	s.revision.Status = status
 	s.revision.Error = acdComparisonNotice(status)
-	if s.revision.Revision != "working" && status != ACDPreviewVerified {
+	if s.revision.Revision != "working" && !readable {
 		s.revision.Error = "This saved preview is unavailable. Use Raw to inspect the captured source files."
 	}
 	if s.revision.State == "absent" {
 		s.revision.Error = ""
 	}
-	if status == ACDPreviewVerified {
+	if readable {
 		s.revision.State = "present"
 	}
 	s.revision.SourceSHA256 = digest.SHA256
@@ -217,7 +220,9 @@ func resolveACDComparisonSources(files []FileStatus, previous, current string, c
 	return previous, current, false, false
 }
 
-func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnapshot, source, revision string) acdComparisonSide {
+// captureHistoricalACD reads one saved project. merge is set only for a merge
+// result that is not saved yet.
+func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnapshot, source, revision string, merge *preparedMerge) acdComparisonSide {
 	result := newACDComparisonSide(source, revision)
 	if tree == nil {
 		result.revision.State = "absent"
@@ -350,9 +355,15 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 			snapshot := capturedPreview{source: source, sourceDigest: digest, entries: tree.files, files: result.bytes}
 			_, err = acdpair.ValidateGroup(snapshot, source)
 			status = acdVerificationStatus(err)
+			if status != ACDPreviewVerified && merge != nil && merge.verified(g.runner, tree.repo, source) {
+				status = ACDPreviewMerged
+			}
 		}
 	}
 	result.finish(status, digest)
+	if status == ACDPreviewMerged && merge.conflictsIn(result.revision.PreviewPath) {
+		result.revision.Error += " Files with a conflict are shown without the incoming changes."
+	}
 	return result
 }
 
@@ -574,6 +585,10 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
+	var merge *preparedMerge
+	if request.Kind == "local-merge" && request.MergedFrom != "" {
+		merge, request.NewRef = mergeInReview(g.runner, repo, request.OldRef, request.MergedFrom, request.NewRef)
+	}
 	read, readErr := g.forLocalRead(ctx, repo)
 	if readErr != nil {
 		return fail()
@@ -658,7 +673,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if oldUnknown {
 		previousSide = unavailableACDPhysicalContext(repo, old, previous, oldTree, false)
 	} else {
-		previousSide = g.captureHistoricalACD(ctx, oldTree, oldSource, old)
+		previousSide = g.captureHistoricalACD(ctx, oldTree, oldSource, old, nil)
 	}
 	var currentSide acdComparisonSide
 	if newUnknown {
@@ -673,7 +688,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	} else if request.Kind == "working" {
 		currentSide = g.captureCurrentACD(ctx, repo, newSource)
 	} else {
-		currentSide = g.captureHistoricalACD(ctx, currentTree, newSource, current)
+		currentSide = g.captureHistoricalACD(ctx, currentTree, newSource, current, merge)
 	}
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
@@ -884,7 +899,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 }
 
 func verifiedACDOriginals(revision ACDComparisonRevision) map[string]string {
-	if revision.State != "present" || revision.Status != ACDPreviewVerified {
+	if revision.State != "present" {
 		return nil
 	}
 	originals := make(map[string]string, len(revision.Files))

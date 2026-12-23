@@ -370,6 +370,18 @@ describe('bounded captured ACD comparison', () => {
     expect(bridge.other).not.toHaveBeenCalled();
   });
 
+  it.each(['merged', 'invalid', 'stale', 'untrusted'])('opens Pretty for merged files and refuses other unverified files: %s', async status => {
+    const pair = ACDComparisonCapture.createFrom(capture(revision(1), { ...revision(2), status }, [stPath]));
+    open({ ...working(), repoPath: null, capture: { kind: 'acd', value: pair } });
+    if (status === 'merged') {
+      expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
+    } else {
+      expect(await screen.findByRole('button', { name: 'View Raw Diff' })).toBeVisible();
+      expect(screen.getByText(/^Current version:/)).toBeVisible();
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    }
+  });
+
   it('keeps missing historical context unavailable without opening an invented empty preview', async () => {
     const pair = capture(); pair.oldRevision = { ...pair.oldRevision, state: 'unavailable', status: 'missing', files: [], error: 'private raw backend diagnostic' };
     bridge.capture.mockResolvedValueOnce(pair);

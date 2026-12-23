@@ -15,6 +15,7 @@ import PlcModeViewer from '../shared/PlcModeViewer';
 import { fileComparisonRequest } from './comparison-request';
 import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison, type BoundedCapturedComparison } from './bounded-acd-comparison';
 import { ACDParserStatus } from './ACDParserStatus';
+import { hasReadablePreview } from './captured-acd-source';
 import { ACDPrettyComparison, type ACDPrettyHandle } from './ACDPrettyComparison';
 import { ACDOriginalSource } from './ACDOriginalSource';
 import type { ACDRawSelection } from './acd-comparison';
@@ -120,7 +121,7 @@ function ACDDiffPresentation({ request, review, working, generation }: {
     const label = side === 'previous' ? 'Previous version' : 'Current version';
     const indexed = comparison.bounded[side];
     if (revision.state === 'absent') return [];
-    if (revision.state === 'present' && revision.status === 'verified') return indexed.state === 'unavailable'
+    if (hasReadablePreview(revision)) return indexed.state === 'unavailable'
       ? [<ACDParserStatus key={side} label={label} diagnostics={indexed.diagnostics} />] : [];
     const message = request.capture && revision.error ? revision.error
       : failures[revision.status] ?? 'The project context is unavailable. Use Raw to inspect captured files.';

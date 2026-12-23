@@ -125,6 +125,10 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       {previewConflicts === 1 ? 'Preview available for this file. 1 other file has a conflict.'
         : `Preview available for this file. ${previewConflicts} other files have conflicts.`}
     </p>}
+    {capture?.kind === 'acd' && capture.value.newRevision.status === 'merged' && <p role="status" className="flex shrink-0 items-center gap-2 border-b border-shell-divider bg-viewer-header px-4 py-2 text-xs text-theme-secondary">
+      <Info size={ICON_SIZES.sm} aria-hidden="true" />
+      {capture.value.newRevision.error}
+    </p>}
     {isPlc && !pairedPlc && <div className="flex shrink-0 justify-end border-b border-theme-default bg-viewer-header px-4 py-1">
       <PlcModeActions mode={view.mode} onChange={onChangeMode} />
     </div>}

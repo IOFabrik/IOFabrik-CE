@@ -212,6 +212,25 @@ preview can hide changes, so the project is listed as blocked instead.
 A failed check names the branch and project, and blocks only the rebuild. The
 merge stays available, in line with the optional-preview policy above.
 
+### Reviewing the merged files
+
+The merged files match no signed manifest until the ACD is rebuilt. Local Merge
+and Sync still show them in **Pretty**, with a notice that they are not checked
+against an ACD yet. The review sends the incoming commit as `mergedFrom`, and
+`CaptureACDComparison` returns the status `merged` only if:
+
+- Merging the two commits again gives exactly the requested tree.
+- The preview on each branch matches its signed manifest and its ACD.
+
+If either check fails, the preview is refused like any other unverified preview,
+and **Raw** stays available. Change Requests, Restore, History, working changes
+and ordinary previews never send `mergedFrom`, so they still refuse these files.
+
+The comparison shows a file with a conflict as it is on the receiving branch,
+because the merge result holds conflict markers. The notice says so. The conflict
+itself is reviewed in its own comparison. If the merged files are exactly the
+incoming project, the comparison uses the ACD from that branch and shows no notice.
+
 ### Building and saving the ACD
 
 `PreviewGenerationService.BuildACD` builds one project from the files of a Git
