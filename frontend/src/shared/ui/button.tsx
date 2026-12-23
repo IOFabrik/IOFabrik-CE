@@ -4,15 +4,15 @@ import { Loader2 } from "lucide-react";
 import { cn } from "../utils/misc";
 
 const buttonVariants = cva(
-  "inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-500 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
+  "inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       variant: {
-        default: "bg-blue-600 text-white hover:bg-blue-500",
+        default: "bg-theme-action text-white hover:bg-theme-action-hover",
         secondary: "bg-theme-muted text-theme-primary hover:opacity-80",
-        ghost: "text-theme-secondary hover-bg-theme-interactive hover:text-theme-primary",
-        destructive: "bg-red-600 text-white hover:bg-red-500",
-        outline: "bg-theme-subtle text-theme-primary hover-bg-theme-interactive",
+        ghost: "text-theme-secondary hover:bg-theme-hover hover:text-theme-primary",
+        destructive: "bg-theme-danger text-white hover:bg-theme-danger-hover",
+        outline: "bg-theme-elevated text-theme-primary hover:bg-theme-hover",
       },
       size: {
         default: "h-8 px-3 py-1.5",

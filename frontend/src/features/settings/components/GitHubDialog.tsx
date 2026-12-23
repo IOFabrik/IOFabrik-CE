@@ -81,7 +81,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
         <DialogHeader>
           <DialogTitle id="github-title">GitHub</DialogTitle>
           <DialogDescription className="break-words">{status}</DialogDescription>
-          {!account && error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+          {!account && error && <p role="alert" className="text-sm text-theme-error">{error}</p>}
         </DialogHeader>
         <DialogFooter>
           <Button variant="secondary" onClick={close}>Close</Button>

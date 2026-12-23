@@ -132,7 +132,7 @@ function GitHubDeviceFlowModal({
           <AlertDialogDescription className="space-y-4 pt-2">
             <p>Copy this code and enter it on GitHub:</p>
             
-            <div className="bg-gray-900 rounded-lg p-4 border border-theme-default">
+            <div className="bg-theme-elevated rounded-lg p-4 border border-theme-default">
               <div className="flex items-center justify-between gap-3">
                 <code className="text-2xl font-bold text-theme-primary tracking-widest">
                   {userCode}
@@ -140,8 +140,8 @@ function GitHubDeviceFlowModal({
                 <Button variant="secondary" size="sm" onClick={handleCopyCode} className="shrink-0">
                   {copied ? (
                     <>
-                      <Check size={16} className="text-green-400" />
-                      <span className="ml-1 text-green-400">Copied!</span>
+                      <Check size={16} className="text-theme-success" />
+                      <span className="ml-1 text-theme-success">Copied!</span>
                     </>
                   ) : (
                     <>
@@ -154,14 +154,14 @@ function GitHubDeviceFlowModal({
             </div>
 
             {isWaiting && (
-              <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-3 flex items-center gap-2">
-                <Loader2 className="text-blue-400 shrink-0 animate-spin" size={16} />
-                <span className="text-blue-400 text-sm">Waiting for authentication...</span>
+              <div className="border border-theme-default bg-theme-elevated rounded-lg p-3 flex items-center gap-2">
+                <Loader2 className="text-theme-accent shrink-0 animate-spin" size={16} />
+                <span className="text-theme-primary text-sm">Waiting for authentication...</span>
               </div>
             )}
 
             {error ? (
-              <p role="alert" className="text-sm text-red-400">{error}</p>
+              <p role="alert" className="text-sm text-theme-error">{error}</p>
             ) : (
               <p className="text-sm">
                 {isWaiting

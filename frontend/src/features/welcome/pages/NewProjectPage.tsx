@@ -120,21 +120,21 @@ function FolderValidationBanner({ validation }: { validation: FolderValidation }
       return null;
     case 'nested-repo':
       return (
-        <div className="flex items-center gap-2 text-yellow-400 text-xs mt-2">
+        <div className="flex items-center gap-2 text-theme-warning text-xs mt-2">
           <AlertTriangle size={14} />
           <span>This folder is inside another git repository. This may cause issues.</span>
         </div>
       );
     case 'not-found':
       return (
-        <div className="flex items-center gap-2 text-red-400 text-xs mt-2">
+        <div className="flex items-center gap-2 text-theme-error text-xs mt-2">
           <AlertCircle size={14} />
           <span>Folder not found</span>
         </div>
       );
     case 'error':
       return (
-        <div className="flex items-center gap-2 text-red-400 text-xs mt-2">
+        <div className="flex items-center gap-2 text-theme-error text-xs mt-2">
           <AlertCircle size={14} />
           <span>{validation.message}</span>
         </div>
@@ -570,9 +570,9 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
 
         {/* Error banner */}
         {error && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 flex items-start gap-3 mb-6">
-            <AlertCircle className="text-red-400 shrink-0 mt-0.5" size={16} />
-            <span className="text-red-400 text-sm">{error}</span>
+          <div className="border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated rounded-lg p-4 flex items-start gap-3 mb-6">
+            <AlertCircle className="text-theme-error shrink-0 mt-0.5" size={16} />
+            <span className="text-theme-primary text-sm">{error}</span>
           </div>
         )}
 
@@ -725,7 +725,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                           <Loader2 className="animate-spin text-theme-muted" size={14} />
                         )}
                         {nameCheckStatus === 'taken' && (
-                          <AlertCircle size={14} className="text-red-400" />
+                          <AlertCircle size={14} className="text-theme-error" />
                         )}
                       </div>
                     </div>
@@ -733,10 +733,10 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                       <p className="text-theme-muted text-xs mt-1">No accessible repository found. GitHub checks the name when you create the project.</p>
                     )}
                     {nameCheckStatus === 'taken' && (
-                      <p className="text-red-400 text-xs mt-1">Repository already exists</p>
+                      <p className="text-theme-error text-xs mt-1">Repository already exists</p>
                     )}
                     {nameCheckStatus === 'error' && (
-                      <p className="text-yellow-400 text-xs mt-1">Could not check the repository name. Check your GitHub connection and access.</p>
+                      <p className="text-theme-warning text-xs mt-1">Could not check the repository name. Check your GitHub connection and access.</p>
                     )}
                   </div>
 

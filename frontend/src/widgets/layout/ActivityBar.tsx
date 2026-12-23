@@ -80,17 +80,17 @@ function NavButton({ item, isActive, onClick, disabled, showNotificationDot = fa
       className={`
         w-10 h-10 flex items-center justify-center rounded transition-colors relative
         ${disabled 
-          ? 'text-gray-500/60 dark:text-gray-500/60 cursor-not-allowed bg-theme-muted/20' 
+          ? 'text-theme-muted/60 cursor-not-allowed bg-theme-muted/20'
           : isActive 
-            ? 'bg-theme-muted text-blue-500 dark:text-blue-400' 
-            : 'text-theme-muted hover:text-theme-secondary hover-bg-theme-interactive'
+            ? 'bg-theme-muted text-theme-accent'
+            : 'text-theme-muted hover:text-theme-secondary hover:bg-theme-hover'
         }
       `}
     >
       <Icon style={iconStyle} aria-hidden={item.id === VIEWS.REVIEWS || undefined} />
       {showNotificationDot && (
         <span
-          className="absolute top-1 right-1 w-2 h-2 rounded-full bg-yellow-400 animate-pulse"
+          className="absolute top-1 right-1 w-2 h-2 rounded-full bg-(--color-warning) animate-pulse"
           aria-hidden="true"
         />
       )}
@@ -165,7 +165,7 @@ export function ActivityBarNavigation({ isGitRepo, hasUncommittedChanges = false
           onClick={() => setResourcesModalOpen(true)}
           title="Resources"
           aria-label="Resources"
-          className="w-10 h-10 flex items-center justify-center rounded transition-colors text-theme-muted hover:text-theme-secondary hover-bg-theme-interactive"
+          className="w-10 h-10 flex items-center justify-center rounded transition-colors text-theme-muted hover:text-theme-secondary hover:bg-theme-hover"
         >
           <BookOpen style={{ width: ICON_SIZES.lg * 0.7, height: ICON_SIZES.lg * 0.7 }} />
         </button>}

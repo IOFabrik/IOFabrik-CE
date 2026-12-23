@@ -64,7 +64,7 @@ function ThemeToggle() {
           <button
             type="button"
             onClick={cycleTheme}
-            className="rounded-full p-2 text-theme-muted hover:text-theme-primary hover-bg-theme-interactive transition-colors"
+            className="rounded-full p-2 text-theme-muted hover:text-theme-primary hover:bg-theme-hover transition-colors"
             aria-label={THEME_LABELS[theme]}
           >
             <Icon size={16} />
@@ -122,8 +122,8 @@ function LoginCard({
 
       <CardContent>
         {displayError && isAuthAvailable && (
-          <div className="mb-4 flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-600 dark:text-red-400 animate-fade-in">
-            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+          <div className="mb-4 flex items-start gap-2 rounded-md border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated px-3 py-2.5 text-sm text-theme-primary animate-fade-in">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-theme-error" />
             <span>{displayError}</span>
           </div>
         )}
@@ -181,7 +181,7 @@ function LoginCard({
                   type="button"
                   tabIndex={-1}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-theme-muted hover:text-theme-primary transition-colors select-none"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-theme-secondary hover:text-theme-primary transition-colors select-none"
                 >
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
@@ -201,7 +201,7 @@ function LoginCard({
         )}
       </CardContent>
 
-      <CardFooter className="justify-center border-t border-theme-muted pt-4">
+      <CardFooter className="justify-center border-t border-theme-default pt-4">
         {footer}
       </CardFooter>
     </Card>
@@ -237,7 +237,7 @@ function LoginView({
         href="https://iofabrik.com"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-blue-500 hover:text-blue-400 transition-colors"
+        className="text-theme-accent hover:text-theme-primary transition-colors"
       >
         Request access
       </a>
@@ -297,16 +297,6 @@ function LoginView({
   /* ---- Full-screen wrapper ---- */
   return (
     <div className="relative h-screen w-screen flex items-center justify-center bg-theme-base text-theme-primary overflow-hidden">
-      {/* Decorative background blobs */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-blue-500/10 blur-3xl"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-blue-500/5 blur-3xl"
-      />
-
       {/* Theme toggle – top-right corner */}
       <div className="absolute top-4 right-4 z-10">
         <ThemeToggle />
@@ -319,7 +309,7 @@ function LoginView({
           <img src={iofabrikMark} alt="" className="h-12 w-12 dark:invert" />
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-theme-primary">
-              IO<span className="text-blue-500">Fabrik</span>
+              IO<span className="text-theme-accent">Fabrik</span>
             </h1>
             <p className="mt-1 text-xs text-theme-muted">
               Version control for industrial automation

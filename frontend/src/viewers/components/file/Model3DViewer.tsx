@@ -267,7 +267,7 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-theme-secondary gap-3">
-        <AlertCircle size={ICON_SIZES.lg} className="text-red-400" />
+        <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
         <div className="text-center max-w-md">
           <p className="text-theme-primary font-medium mb-1">Cannot display 3D model</p>
           <p className="text-sm">{error}</p>
@@ -292,14 +292,15 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
             <Box size={ICON_SIZES.xs} />
             <span>{metaParts.join('  •  ')}</span>
           </span>
-          <span className="text-theme-muted/60">Orbit: drag • Zoom: scroll • Pan: right-drag</span>
+          <span className="text-theme-secondary">Orbit: drag • Zoom: scroll • Pan: right-drag</span>
         </div>
       )}
 
       {/* 3D viewer container */}
       <div className="flex-1 relative min-h-0">
+        {/* The 3D view is dark in both themes, so its loading area uses the dark theme colors. */}
         {isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-[rgb(30,30,30)]">
+          <div className="absolute inset-0 flex flex-col items-center justify-center z-10 dark bg-[rgb(30,30,30)]">
             <Loader2 size={ICON_SIZES.lg} className="animate-spin text-theme-secondary" />
             <span className="text-sm text-theme-muted mt-3">Loading {fileName}…</span>
           </div>

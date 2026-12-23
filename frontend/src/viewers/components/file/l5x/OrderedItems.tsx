@@ -24,7 +24,7 @@ function OrderedItems<T>({ items, label, summary, summaryHeader = 'Entry', colum
     {items.length === 0 && <p className="px-3 py-2 text-xs text-theme-secondary">None</p>}
     <div className="overflow-hidden rounded-md border border-theme-default">
     <Table aria-label={label} className={`table-grid table-fixed text-xs ${columns.length >= 3 ? 'min-w-[30rem]' : ''}`}>
-      <TableHeader className="bg-theme-elevated"><TableRow>
+      <TableHeader className="bg-theme-elevated"><TableRow className="hover:bg-transparent">
         <TableHead scope="col" className={`h-auto py-2 ${columns.length ? 'w-2/5' : ''}`}>{summaryHeader}</TableHead>
         {columns.map(column => <TableHead key={column.header} scope="col" className={`h-auto break-words py-2 ${column.className ?? ''}`}>{column.header}</TableHead>)}
       </TableRow></TableHeader>
@@ -39,7 +39,7 @@ function OrderedItems<T>({ items, label, summary, summaryHeader = 'Entry', colum
         </>;
         return <Fragment key={index}><TableRow>
           <TableCell className="p-0 align-top">
-          {children ? <Button variant="ghost" size="sm" className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2 text-left text-xs"
+          {children ? <Button variant="ghost" size="sm" className="h-auto w-full justify-start gap-2 rounded-none px-3 py-2 text-left text-xs hover:bg-transparent"
             aria-expanded={open} aria-controls={`${id}-${index}`}
             onClick={() => setState({ items, page, expanded: open ? -1 : index })}>
             <Icon size={ICON_SIZES.xs} className="shrink-0" />

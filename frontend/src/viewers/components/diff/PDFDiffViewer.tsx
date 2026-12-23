@@ -126,7 +126,7 @@ function ToolbarBtn({ active, onClick, title, children }: ToolbarBtnProps) {
       title={title}
       className={`p-1.5 rounded transition-colors ${
         active
-          ? 'bg-theme-accent/20 text-theme-accent'
+          ? 'bg-theme-muted text-theme-accent'
           : 'text-theme-muted hover:text-theme-primary hover:bg-theme-elevated'
       }`}
     >
@@ -250,7 +250,7 @@ const SideBySideView = memo(function SideBySideView({
       </div>
 
       {/* Divider */}
-      <div className="w-px bg-theme-default shrink-0" />
+      <div className="w-px bg-(--color-shell-divider) shrink-0" />
 
       {/* New page */}
       <div className="flex-1 flex flex-col items-center gap-2 min-w-0">
@@ -996,10 +996,10 @@ function PDFDiffViewer({
 
             let dotColor = 'bg-theme-muted/30'; // unknown
             if (cached) {
-              if (pageNum > pdfPair.oldPageCount) dotColor = 'bg-theme-added'; // added
-              else if (pageNum > pdfPair.newPageCount) dotColor = 'bg-theme-removed'; // removed
+              if (pageNum > pdfPair.oldPageCount) dotColor = 'bg-(--color-success)'; // added
+              else if (pageNum > pdfPair.newPageCount) dotColor = 'bg-(--color-error)'; // removed
               else if (cached.isEqual) dotColor = 'bg-theme-muted/50'; // unchanged
-              else dotColor = 'bg-theme-modified'; // changed
+              else dotColor = 'bg-(--color-warning)'; // changed
             }
 
             return (
@@ -1009,7 +1009,7 @@ function PDFDiffViewer({
                 onClick={() => setCurrentPage(pageNum)}
                 className={`w-6 h-6 rounded text-[10px] font-medium transition-all ${
                   isActive
-                    ? 'bg-theme-accent/20 text-theme-accent shadow-sm'
+                    ? 'bg-theme-muted text-theme-accent shadow-sm'
                     : 'hover:bg-theme-elevated text-theme-muted'
                 }`}
                 title={`Page ${pageNum}`}

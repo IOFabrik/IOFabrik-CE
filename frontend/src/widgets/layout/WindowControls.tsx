@@ -72,7 +72,7 @@ function WindowControls(): JSX.Element {
       </Button>
       <Button
         variant="ghost"
-        className={`${captionClass} hover:bg-red-600 hover:text-white`}
+        className={`${captionClass} hover:bg-theme-danger hover:text-white`}
         onClick={close}
         aria-label="Close window"
         title="Close window"

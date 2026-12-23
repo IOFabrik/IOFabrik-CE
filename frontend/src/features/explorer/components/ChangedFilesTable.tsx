@@ -69,7 +69,7 @@ const ChangedFileRow = memo(function ChangedFileRow({
           onClick={open}
           title={`View changes: ${relativePath}`}
           aria-label={`View changes: ${relativePath}`}
-          className={`h-12 w-full min-w-0 justify-start text-left font-normal ${isPreview ? 'pl-7 pr-2' : 'px-2'}`}
+          className={`h-12 w-full min-w-0 justify-start text-left font-normal hover:bg-transparent ${isPreview ? 'pl-7 pr-2' : 'px-2'}`}
         >
           <span className="min-w-0">
             <span className="block truncate text-sm text-theme-primary">{name}</span>
@@ -79,17 +79,14 @@ const ChangedFileRow = memo(function ChangedFileRow({
           </span>
         </Button>
       </TableCell>
-      <TableCell
-        data-status={file.status}
-        className="px-1 py-0 text-xs text-theme-muted data-[status=added]:text-theme-added data-[status=deleted]:text-theme-removed data-[status=modified]:text-theme-modified data-[status=renamed]:text-theme-modified"
-      >
+      <TableCell className={`px-1 py-0 text-xs ${config.className}`}>
         <span title={config.label}>{config.label}</span>
       </TableCell>
       <TableCell className="p-0">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-theme-error disabled:opacity-40"
+          className="h-7 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-theme-hover hover:text-theme-error disabled:opacity-40"
           onClick={discard}
           disabled={disabled}
           aria-label={`Discard changes: ${relativePath}`}
@@ -205,7 +202,7 @@ function ChangedFilesTable({
             <col style={{ width: 32 }} />
           </colgroup>
           <TableHeader className="sticky top-0 z-10 bg-theme-surface">
-            <TableRow className="border-0">
+            <TableRow className="border-0 hover:bg-transparent">
               {onToggleFile && <TableHead className="h-7 px-2 text-xs"><span className="sr-only">Include in Save</span></TableHead>}
               <TableHead className="h-7 px-2 text-xs">File</TableHead>
               <TableHead className="h-7 px-1 text-xs">Change</TableHead>

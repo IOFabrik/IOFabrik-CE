@@ -72,7 +72,7 @@ function HistoryTimeline({
                 onClick={() => setViewMode('list')}
                 className={`p-1 rounded transition-colors ${
                   viewMode === 'list'
-                    ? 'bg-blue-600/20 text-blue-500 dark:text-blue-400'
+                    ? 'bg-theme-muted text-theme-accent'
                     : 'text-theme-secondary hover:text-theme-primary hover:bg-theme-muted'
                 }`}
                 aria-label="Compact list view"
@@ -90,7 +90,7 @@ function HistoryTimeline({
                 onClick={() => setViewMode('graph')}
                 className={`p-1 rounded transition-colors ${
                   viewMode === 'graph'
-                    ? 'bg-blue-600/20 text-blue-500 dark:text-blue-400'
+                    ? 'bg-theme-muted text-theme-accent'
                     : 'text-theme-secondary hover:text-theme-primary hover:bg-theme-muted'
                 }`}
                 aria-label="Git graph view"

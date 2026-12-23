@@ -175,7 +175,7 @@ function CreateChangeRequestDialog({
             </div>
           </div>
 
-          {targetsError && <p role="alert" className="text-sm text-red-400">{targetsError}</p>}
+          {targetsError && <p role="alert" className="text-sm text-theme-error">{targetsError}</p>}
           <Button variant="ghost" size="sm" onClick={() => void loadTargets()} disabled={isLoadingTargets || isCreatingChangeRequest}>Refresh branches</Button>
         </div>
 
