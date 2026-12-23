@@ -69,7 +69,7 @@ Every error shown to the user must follow this pattern:
    - Solid buttons: the `Button` component, or `bg-theme-action` and `bg-theme-danger` with `text-white`
    - Keyboard focus: `ring-theme-accent`
    - File status colors from `FILE_STATUS_COLORS` constant
-3. **Theme classes:** They follow the light, dark, and system modes, so don't add `dark:` color variants.
+3. **Theme classes:** They follow the light, dark, and system modes, so don't add `dark:` color variants. An area that is dark in both themes, such as the 3D view, gets the `dark` class.
 4. **Components:** Always use shadcn-style primitives from `components/ui/`. Never build custom buttons, inputs, selects, or modals from scratch.
 5. **Toasts:** `sonner` only. Use `toast.success()`, `toast.error()`, `toast.info()`. Keep messages under 80 characters.
 6. **Loading states:** Use `Spinner` component for inline loading, `LoadingState` for full-area loading. Always show loading state during async operations — never leave the user staring at a static screen.

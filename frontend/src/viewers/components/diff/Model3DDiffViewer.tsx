@@ -269,6 +269,7 @@ const SideBySideView = memo(function SideBySideView({ oldFile, newFile }: SideBy
           Before
         </div>
         <div className="flex-1 relative min-h-0">
+          {/* The 3D view is dark in both themes, so its loading area uses the dark theme colors. */}
           {oldLoading && (
             <div className="absolute inset-0 flex items-center justify-center z-10 dark bg-[rgb(30,30,30)]">
               <Loader2 size={ICON_SIZES.md} className="animate-spin text-theme-secondary" />

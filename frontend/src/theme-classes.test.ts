@@ -43,7 +43,7 @@ describe('theme classes', () => {
 });
 
 describe('text contrast', () => {
-  const css = readFileSync(join(SOURCE, 'index.css'), 'utf8');
+  const css = readFileSync(join(SOURCE, 'index.css'), 'utf8').replace(/\r\n/g, '\n');
   const palette = readFileSync(createRequire(import.meta.url).resolve('tailwindcss/theme.css'), 'utf8');
 
   // Follows var() and Tailwind neutral references, and returns the relative luminance of a gray or hex color.
