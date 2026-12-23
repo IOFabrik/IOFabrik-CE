@@ -27,6 +27,9 @@ type ACDRebuild struct {
 	// Mentions lists deleted items whose names still occur in the merged files.
 	// A name can match by coincidence, so this never blocks a rebuild.
 	Mentions []DeletedItem `json:"mentions"`
+	// Unchecked names what IOFabrik cannot prove about the merged files before
+	// it builds the ACD.
+	Unchecked []string `json:"unchecked"`
 }
 
 // ACDRebuildPlan lists the projects in one merge result that need a new ACD.
@@ -227,7 +230,7 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 		if !inGit && (onCurrent || onIncoming) {
 			continue // The merge deletes this ACD.
 		}
-		project := ACDRebuild{Project: source, InGit: inGit, Mentions: []DeletedItem{}}
+		project := ACDRebuild{Project: source, InGit: inGit, Mentions: []DeletedItem{}, Unchecked: []string{}}
 		for side := range names {
 			if project.Blocked == "" && !sides.verified(side, source) {
 				project.Blocked = fmt.Sprintf("The preview of %s on %s does not match its ACD. Generate a new preview on %s, save it, then start the merge again.",

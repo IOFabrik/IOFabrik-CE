@@ -108,6 +108,8 @@ single-file action that leaves the restored file in the working copy for Save.
 | `DiffMergeReviewFileRaw(repoPath, targetBranch, sourceBranch, filePath)` | Read a file diff for merge review |
 | `ReadFileAtRevision(repoPath, filePath, revision)` | Read text at a revision |
 | `GetFileAtRevisionBase64(repoPath, filePath, revision)` | Read binary contents at a revision |
+| `PlanSavedRebuild(repoPath, project)` | Describe the rebuild of an out-of-date ACD without changing files |
+| `SaveRebuiltACD(repoPath, tree, project)` | Save the confirmed ACD and its preview as one new commit |
 | `GetOutOfDateACDs(repoPath)` | List ACD files that do not contain the saved project files. See [ACD pairing](../../infrastructure/ACD%20Pairing.md#out-of-date-acd-files) |
 
 #### Captured Working Changes semantics

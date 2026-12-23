@@ -12,7 +12,10 @@ import {
 
 const fileName = (path: string): string => path.split('/').pop() || path;
 const contentName = (path: string): string => path.replace(/^RSLogix5000Content\//, '');
-const uncheckedName = (item: string): string => item === 'safetyLock' ? 'Safety lock and safety signature' : contentName(item);
+const uncheckedNames: Record<string, string> = {
+  safetyLock: 'Safety lock and safety signature',
+  missingFiles: 'Missing files. The Git history does not record both merged versions, so IOFabrik cannot prove that no file is missing.',
+};
 
 type Stage =
   | { name: 'offer' }
@@ -71,7 +74,7 @@ export function RebuildACDDialog({
       unsubscribe();
     }
     if (operation.current !== operationId) return;
-    setStage(result.success ? { name: 'built', unchecked: result.unchecked ?? [], opened: false }
+    setStage(result.success ? { name: 'built', unchecked: [...project.unchecked, ...result.unchecked ?? []], opened: false }
       : { name: 'failed', message: result.error || 'The ACD could not be rebuilt.', differences: result.differences ?? [] });
   };
 
@@ -140,7 +143,7 @@ export function RebuildACDDialog({
               : 'IOFabrik compared the new ACD with the merged files and found no differences.'}</p>
           </div>
           {stage.unchecked.length > 0 && <ul className="list-disc pl-5">
-            {stage.unchecked.map(item => <li key={item} className="break-words">{uncheckedName(item)}</li>)}
+            {stage.unchecked.map(item => <li key={item} className="break-words">{uncheckedNames[item] ?? contentName(item)}</li>)}
           </ul>}
           {stage.openError && <p role="alert" className="text-theme-error">{stage.openError}</p>}
         </>}

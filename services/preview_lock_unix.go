@@ -36,6 +36,9 @@ func previewFileIdentity(path string) (string, error) {
 	return fmt.Sprintf("%x:%x", info.Dev, info.Ino), nil
 }
 
+// fileInUse matters only on Windows, where Git cannot replace an open file.
+func fileInUse(string) bool { return false }
+
 func setPreviewHidden(string) error { return nil }
 
 func previewPlatformReady() error    { return fmt.Errorf("Windows x64 is required") }

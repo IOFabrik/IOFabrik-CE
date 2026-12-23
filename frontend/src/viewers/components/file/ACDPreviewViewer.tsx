@@ -176,7 +176,7 @@ function CheckingPreview({ showProgress }: { showProgress: boolean }) {
   return <div className="flex h-full"><LoadingState message="Checking preview…" showProgress={showProgress} /></div>;
 }
 
-function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate, regenerating, generate, retry, capturedMode, onDisplayModeChange, routineSelection }: {
+function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate, regenerating, generate, rebuild, retry, capturedMode, onDisplayModeChange, routineSelection }: {
   filePath: string;
   revisionKey: string;
   content?: PreviewContent;
@@ -184,6 +184,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
   canRegenerate: boolean;
   regenerating: boolean;
   generate: () => void;
+  rebuild?: () => void;
   retry: () => void;
   capturedMode?: PlcDisplayMode;
   onDisplayModeChange?: (mode: PlcDisplayMode) => void;
@@ -242,7 +243,8 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
   const reason = eligible ? content?.reason : captureFailures.unsafe;
   const recoveryActions = (
     <div className="flex flex-wrap justify-center gap-2 pt-2">
-      {canRegenerate && <Button onClick={generate} disabled={regenerating}>Generate Preview</Button>}
+      {rebuild && <Button onClick={rebuild} disabled={regenerating}>Rebuild ACD</Button>}
+      {canRegenerate && <Button variant={rebuild ? 'secondary' : 'default'} onClick={generate} disabled={regenerating}>Generate Preview</Button>}
       {eligible && <Button variant="secondary" onClick={retry}>Retry</Button>}
     </div>
   );
@@ -347,9 +349,9 @@ export function CapturedACDPreview({ filePath, revision, mode, onDisplayModeChan
 }
 
 function ACDPreviewViewer({ filePath }: ViewerProps) {
-  const { repoPath, ldsdkEnabled, operationInProgress, generatePreview, previewNotification, outOfDateACDs } = useRepo();
+  const { repoPath, ldsdkEnabled, operationInProgress, generatePreview, previewNotification, outOfDateACDs, rebuildACD } = useRepo();
   const acdPath = getACDPreviewSourcePath(filePath, repoPath);
-  const outOfDate = Boolean(findOutOfDateACD(outOfDateACDs, filePath, repoPath));
+  const outOfDate = findOutOfDateACD(outOfDateACDs, filePath, repoPath);
   const absolutePath = normalizeWindowsPath(filePath);
   const previewPath = absolutePath.replace(/\.acd$/, '.preview');
   const [refresh, setRefresh] = useState(0);
@@ -462,7 +464,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
     content={outOfDate && content?.reason === captureFailures.invalid ? { ...content, reason: outOfDateReason, recovery: undefined } : content}
     eligible={!!acdPath} canRegenerate={!!(ldsdkEnabled && acdPath)}
     regenerating={operationInProgress || previewNotification?.status === 'running'}
-    generate={() => void generatePreview(filePath)} retry={invalidate} />;
+    generate={() => void generatePreview(filePath)} rebuild={outOfDate && (() => rebuildACD(outOfDate.project))} retry={invalidate} />;
 }
 
 export default memo(ACDPreviewViewer);

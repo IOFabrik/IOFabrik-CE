@@ -37,6 +37,7 @@ import {
   Download,
   Share2,
   FolderOpen,
+  Hammer,
   Link,
   Copy,
   Info,
@@ -686,6 +687,17 @@ const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, on
   );
 });
 
+function RebuildACDMenuItem({ file }: { file: FileEntry }): JSX.Element | null {
+  const { operationInProgress: busy, repoPath, outOfDateACDs, rebuildACD } = useRepo();
+  const operationInProgress = useIntegrationSession().isSaveBlocked || busy;
+  const acd = findOutOfDateACD(outOfDateACDs, file.path, repoPath);
+  if (!acd) return null;
+  return <ContextMenuItem disabled={operationInProgress} onSelect={() => rebuildACD(acd.project)}>
+    <Hammer size={ICON_SIZES.sm} className="mr-2" />
+    <span>Rebuild ACD</span>
+  </ContextMenuItem>;
+}
+
 function OutOfDateMark({ file }: { file: FileEntry }): JSX.Element | null {
   const { outOfDateACDs, repoPath } = useRepo();
   if (file.isDirectory || !findOutOfDateACD(outOfDateACDs, file.path, repoPath)) return null;
@@ -785,6 +797,7 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
             <ContextMenuShortcut>␣</ContextMenuShortcut>
           </ContextMenuItem>
         )}
+        {!file.isDirectory && <RebuildACDMenuItem file={file} />}
         {!file.isDirectory && <GeneratePreviewMenuItem file={file} onGenerate={() => onContextAction?.('generate-preview', file)} />}
         <ContextMenuSeparator />
         <ContextMenuItem
@@ -1010,6 +1023,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             <ContextMenuShortcut>␣</ContextMenuShortcut>
           </ContextMenuItem>
         )}
+        {!file.isDirectory && <RebuildACDMenuItem file={file} />}
         {!file.isDirectory && <GeneratePreviewMenuItem file={file} onGenerate={() => onContextAction?.('generate-preview', file)} />}
         <ContextMenuSeparator />
         <ContextMenuItem

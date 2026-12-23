@@ -12,6 +12,7 @@ import fbdContext from './__fixtures__/acd-fbd-context.json';
 
 const mocks = vi.hoisted(() => ({
   outOfDate: [] as Array<{ project: string; files: string[] }>,
+  rebuild: vi.fn(),
   read: vi.fn(),
   file: vi.fn(),
   header: vi.fn(),
@@ -84,6 +85,7 @@ vi.mock('../../../context', async () => {
       generatePreview: mocks.generate,
       previewNotification: useSyncExternalStore(subscribe, () => mocks.notification),
       outOfDateACDs: mocks.outOfDate,
+      rebuildACD: mocks.rebuild,
     }),
   };
 });
@@ -924,6 +926,8 @@ describe('Explorer ACD preview', () => {
       mocks.read.mockResolvedValue(capture({ status: 'invalid', revision: 'first', files: [original('manifest.json', '{}')] }));
       render(<ACDPreviewViewer filePath={acdPath} />);
       expect(await screen.findByText(/^Out of date: rebuild needed\./)).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Rebuild ACD' }));
+      expect(mocks.rebuild).toHaveBeenCalledExactlyOnceWith('Controls/Fixture.ACD');
     } finally {
       mocks.outOfDate = [];
     }

@@ -1,0 +1,65 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { SavedRebuildDialog } from './SavedRebuildDialog';
+
+const mocks = vi.hoisted(() => ({
+  plan: vi.fn(), save: vi.fn(), success: vi.fn(), error: vi.fn(),
+  repo: { repoPath: '/project', rebuildingACD: 'Lines/Filler.ACD' as string | null, repoStatus: {}, ldsdkEnabled: true, rebuildACD: vi.fn(), refreshAll: vi.fn() },
+}));
+vi.mock('../../../bindings/iofabrik/services/gitservice', () => ({ PlanSavedRebuild: mocks.plan, SaveRebuiltACD: mocks.save }));
+vi.mock('../../../bindings/iofabrik/services/previewgenerationservice', () => ({
+  BuildACD: async () => ({ success: true, unchecked: [] }), OpenBuiltACD: async () => ({ success: true }),
+}));
+vi.mock('../../context', () => ({ useRepo: () => mocks.repo }));
+vi.mock('../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
+vi.mock('../../shared/runtime/window', () => ({ isWindowsDesktop: () => true }));
+vi.mock('sonner', () => ({ toast: { success: mocks.success, error: mocks.error } }));
+
+const plan = { success: true, tree: 'merged', projects: [{ project: 'Lines/Filler.ACD', inGit: true, mentions: [], unchecked: ['missingFiles'] }] };
+const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+const verify = async () => {
+  await press('Rebuild ACD');
+  await press('Open copy in Studio 5000');
+};
+
+beforeEach(() => {
+  mocks.plan.mockReset().mockResolvedValue(plan);
+  mocks.save.mockReset();
+  mocks.repo.rebuildACD.mockReset();
+  mocks.repo.repoStatus = {};
+});
+
+it('saves the verified ACD and keeps the window open after a failed save', async () => {
+  await act(async () => { render(<SavedRebuildDialog />); });
+  await verify();
+  expect(screen.getByText('Not fully verified')).toBeVisible();
+  expect(screen.getByText(/cannot prove that no file is missing/)).toBeVisible();
+  mocks.save.mockResolvedValueOnce({ success: false, error: 'Close it in Studio 5000, then try again.' });
+  await press('Yes, I verified it');
+  expect(screen.getByRole('alert')).toHaveTextContent('Close it in Studio 5000');
+  expect(mocks.repo.rebuildACD).not.toHaveBeenCalled();
+  mocks.save.mockResolvedValueOnce({ success: true, message: 'Rebuilt Filler.ACD saved.' });
+  await press('Yes, I verified it');
+  expect(mocks.save).toHaveBeenLastCalledWith('/project', 'merged', 'Lines/Filler.ACD');
+  expect(mocks.success).toHaveBeenCalledWith('Rebuilt Filler.ACD saved.');
+  expect(mocks.repo.rebuildACD).toHaveBeenCalledWith(null);
+});
+
+it('marks the built ACD as outdated when the project changes', async () => {
+  const view = render(<SavedRebuildDialog />);
+  await act(async () => {});
+  await verify();
+  mocks.plan.mockResolvedValue({ ...plan, tree: 'changed' });
+  mocks.repo.repoStatus = {};
+  await act(async () => { view.rerender(<SavedRebuildDialog />); });
+  expect(screen.getByText(/this ACD is outdated/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Yes, I verified it' })).toBeDisabled();
+});
+
+it('explains why a rebuild cannot start', async () => {
+  mocks.plan.mockResolvedValue({ success: false, error: 'Save or discard your changes.' });
+  await act(async () => { render(<SavedRebuildDialog />); });
+  expect(mocks.error).toHaveBeenCalledWith('Save or discard your changes.');
+  expect(mocks.repo.rebuildACD).toHaveBeenCalledWith(null);
+});

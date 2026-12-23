@@ -244,6 +244,19 @@ change, so each check reads only blobs that it has not seen before.
 **Generate preview** on a marked ACD names the project files that would be
 replaced, and changes nothing until the engineer confirms.
 
+**Rebuild ACD** on a marked ACD builds from the current commit and uses the same
+helper, checks and verification screen as Local Merge. `PlanSavedRebuild`
+returns the tree to build from. The screen plans again after each status
+refresh, and a different tree makes the built ACD outdated. `SaveRebuiltACD`
+requires a project without unsaved changes and an ACD that no program has open.
+It then saves the ACD and its preview as one new commit on top of the merge. If
+Git stops while it replaces files, IOFabrik restores the last save.
+
+To check for missing files, IOFabrik finds the commit that last changed the
+project files. A merge commit records both merged versions. A squash merge does
+not, and neither does a merged version that did not match its own ACD. In these
+cases the result is **Not fully verified**.
+
 ## Capability and licensing
 
 `SettingsService.GetFeatures().ldsdk.enabled` controls generation availability.

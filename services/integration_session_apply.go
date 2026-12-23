@@ -88,6 +88,10 @@ func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
 		if record[0] == ":120000" || record[1] == "120000" {
 			return fmt.Errorf("This update changes a symbolic link. Complete it in Git before trying again.")
 		}
+		// Git would replace only part of the project if it finds this out later.
+		if record[4] != "D" && strings.EqualFold(filepath.Ext(file), ".acd") && fileInUse(filepath.Join(repo, file)) {
+			return fmt.Errorf("%s is open in another program. Close it in Studio 5000, then try again.", filepath.Base(file))
+		}
 		switch record[4] {
 		case "A":
 			removed[file] = true

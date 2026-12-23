@@ -1,0 +1,141 @@
+package services
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"iofabrik/internal/acdpair"
+)
+
+// mergedWithoutACD saves the merge of both branches on main with main's ACD. A
+// merge commit records both versions, as GitHub does; a squash records one.
+func mergedWithoutACD(t *testing.T, squash bool) (string, *GitService) {
+	t.Helper()
+	repo, s := changedOnBoth(t), newTestIntegrationService(t)
+	target := revParse(t, repo, "main")
+	review, _ := planRebuild(t, s, repo)
+	if result := s.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
+		t.Fatal(result)
+	}
+	if !squash {
+		runGitCmd(t, repo, "update-ref", "refs/heads/main", strings.TrimSpace(
+			runGitOutput(t, repo, "commit-tree", "main^{tree}", "-p", target, "-p", "feature", "-m", "Merge change request")))
+	}
+	runGitCmd(t, repo, "switch", "main")
+	return repo, NewGitService()
+}
+
+func TestSavedRebuildIsOneNewCommitAfterTheMerge(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		squash    bool
+		unchecked []string
+	}{
+		{"merge commit", false, []string{}},
+		{"squash", true, []string{uncheckedMissingFiles}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			builder := rebuildTestService(t)
+			repo, git := mergedWithoutACD(t, test.squash)
+			merge := revParse(t, repo, "HEAD")
+			plan := git.PlanSavedRebuild(repo, rebuildACD)
+			if !plan.Success || len(plan.Projects) != 1 || plan.Projects[0].Blocked != "" || !reflect.DeepEqual(plan.Projects[0].Unchecked, test.unchecked) {
+				t.Fatalf("unexpected plan: %+v", plan)
+			}
+			if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); result.Success || revParse(t, repo, "HEAD") != merge {
+				t.Fatalf("saved an ACD that was never built: %+v", result)
+			}
+			if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+				t.Fatal(built)
+			}
+			if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); !result.Success {
+				t.Fatal(result)
+			}
+			if revParse(t, repo, "HEAD~1") != merge || strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")) != "" {
+				t.Fatal("the rebuild is not one clean commit after the merge")
+			}
+			manifest := requireSavedPair(t, repo, "HEAD")
+			if data, err := os.ReadFile(filepath.Join(repo, rebuildACD)); err != nil || acdpair.HashBytes(data) != manifest.Source.Digest {
+				t.Fatalf("the open project does not contain the new ACD: %v", err)
+			}
+			if marked := git.GetOutOfDateACDs(repo); len(marked) != 0 {
+				t.Fatalf("the rebuilt ACD is still marked: %+v", marked)
+			}
+			if again := git.PlanSavedRebuild(repo, rebuildACD); again.Success {
+				t.Fatal("offered to rebuild an ACD that matches")
+			}
+		})
+	}
+}
+
+func TestSavedRebuildStopsBeforeItReplacesFiles(t *testing.T) {
+	builder := rebuildTestService(t)
+	repo, git := mergedWithoutACD(t, false)
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	refuse := func(reason string) {
+		t.Helper()
+		head := revParse(t, repo, "HEAD")
+		if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); result.Success || !strings.Contains(result.Error, reason) || revParse(t, repo, "HEAD") != head {
+			t.Fatalf("expected %q, got %+v", reason, result)
+		}
+	}
+	saved, err := os.ReadFile(filepath.Join(repo, rebuildACD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, repo, rebuildACD, []byte("not saved"))
+	refuse("Save or discard your changes")
+	if data, err := os.ReadFile(filepath.Join(repo, rebuildACD)); err != nil || string(data) != "not saved" {
+		t.Fatal("unsaved work was replaced")
+	}
+	writeActionFile(t, repo, rebuildACD, saved)
+	if runtime.GOOS == "windows" {
+		open, err := os.Open(filepath.Join(repo, rebuildACD))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refuse("is open in another program")
+		_ = open.Close()
+	} else {
+		// Git replaces the ACD first, then fails on the preview.
+		content := filepath.Join(repo, "Line.preview")
+		if err := os.Chmod(content, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(content, 0700) })
+		refuse("was not replaced")
+		if data, err := os.ReadFile(filepath.Join(repo, rebuildACD)); err != nil || string(data) != string(saved) {
+			t.Fatal("a failed save replaced only part of the project")
+		}
+		if err := os.Chmod(content, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "3"), "change the project")
+	refuse("outdated")
+	if changed := git.PlanSavedRebuild(repo, rebuildACD); !changed.Success || changed.Tree == plan.Tree {
+		t.Fatalf("the plan does not show that the project changed: %+v", changed)
+	} else if !reflect.DeepEqual(changed.Projects[0].Unchecked, []string{uncheckedMissingFiles}) {
+		t.Fatal("an edited project was reported as complete")
+	}
+}
+
+func TestSavedRebuildFindsAFileThatTheMergeLost(t *testing.T) {
+	repo, git := mergedWithoutACD(t, false)
+	runGitCmd(t, repo, "rm", "-q", rebuildContent+"Tags/Level.xml")
+	runGitCmd(t, repo, "commit", "--amend", "-m", "merge that lost a file")
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if !plan.Success || !strings.HasPrefix(plan.Projects[0].Blocked, "Tags/Level.xml is missing") {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); result.Success {
+		t.Fatal("saved an ACD for an incomplete project")
+	}
+}

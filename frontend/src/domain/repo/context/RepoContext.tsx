@@ -492,7 +492,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   }, [refreshStatus, refreshCommits, refreshProjectDefaultBranch]);
 
   const { previewNotification, dismissPreviewNotification, generatePreview, previewWarning } = usePreviewGeneration(repoPath, refreshAll);
-  const outOfDateACDs = useOutOfDateACDs(repoPath, repoStatus);
+  const { outOfDateACDs, rebuildingACD, rebuildACD } = useOutOfDateACDs(repoPath, repoStatus);
 
   // Check if repository has remotes configured
   const refreshRemotes = useCallback(async (): Promise<boolean> => {
@@ -2210,6 +2210,8 @@ const generateOperationId = useCallback((): string => {
     dismissPreviewNotification,
     previewWarning,
     outOfDateACDs,
+    rebuildingACD,
+    rebuildACD,
     dismissSyncProgress,
     
     // Feedback
@@ -2308,7 +2310,7 @@ const generateOperationId = useCallback((): string => {
     operationInProgress, operationLabel,
     hasRemote, refreshRemotes,
     projectDefaultState,
-    progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification, previewWarning, outOfDateACDs,
+    progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification, previewWarning, outOfDateACDs, rebuildingACD, rebuildACD,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
     gitIdentityPrompt, gitIdentityRevision, saveGitIdentity, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,

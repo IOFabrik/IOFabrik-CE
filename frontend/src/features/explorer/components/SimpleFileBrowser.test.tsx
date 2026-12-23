@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   previewNotification: null as PreviewNotificationState | null,
   ldsdkEnabled: true,
   outOfDateACDs: [] as Array<{ project: string; files: string[] }>,
+  rebuildACD: vi.fn(),
   repoPath: '/projects/Line.1',
   initialProjectData: null as InitialProjectData | null,
   projectWatcherReady: false,
@@ -65,7 +66,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ isSaveBlocked: mocks.reviewPending }) }));
 const IdentityRevision = createContext(0);
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ gitIdentityRevision: useContext(IdentityRevision), repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs }),
+  useRepo: () => ({ gitIdentityRevision: useContext(IdentityRevision), repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs, rebuildACD: mocks.rebuildACD }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -283,6 +284,11 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
       await renderBrowser(layout, [fileEntry('Controller.ACD'), fileEntry('Other.ACD')]);
       const mark = await screen.findByText('Out of date: rebuild needed');
       expect(mark.closest(layout === 'grid' ? 'button' : '[role="row"]')).toHaveTextContent('Controller.ACD');
+      await openFileMenu(layout, 'Controller.ACD');
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rebuild ACD' }));
+      expect(mocks.rebuildACD).toHaveBeenLastCalledWith('Controller.ACD');
+      await openFileMenu(layout, 'Other.ACD');
+      expect(screen.queryByRole('menuitem', { name: 'Rebuild ACD' })).not.toBeInTheDocument();
     } finally {
       mocks.outOfDateACDs = [];
     }
