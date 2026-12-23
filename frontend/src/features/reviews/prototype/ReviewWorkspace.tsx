@@ -369,7 +369,7 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
           ? <RebuildACDDialog key={plan.tree} repoPath={session.evidence.repoPath} plan={plan}
             reason="Both branches changed this project, so neither ACD contains all of the merged changes. IOFabrik can build a new ACD from the merged files. Nothing is saved yet."
             skip={{ label: 'Merge without ACD', note: project => project.inGit
-              ? `If you merge without a new ACD, ${review.currentBranch} keeps its current ACD. That ACD does not contain the changes from ${review.incomingBranch}.`
+              ? `If you merge without a new ACD, the ACD on ${review.currentBranch} does not contain all of the merged changes.`
               : 'If you merge without a new ACD, only the project files are merged.' }}
             closeLabel="Back to review" saving={applying} blockedReason={blockedReason} error={applyError}
             onSave={verified => void apply(verified)} onClose={() => setConfirmation(undefined)} />
