@@ -484,8 +484,10 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	} else if session.isRestore() {
 		return s.closeLocalReview(session, "Restore saved on this computer.")
 	} else {
+		// A new file before the commit would look like an edit of the review.
 		// Recovery saves these files if the app stops before the next store.save.
-		message += savedOutsideGit(repo, session.OutsideACDs)
+		saved, _ := saveOutsideGit(repo, session.OutsideACDs)
+		message += saved
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {

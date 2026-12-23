@@ -78,8 +78,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   }
 
   async function save(): Promise<void> {
-    // Only merged preview files can need a new ACD.
-    if (restore || !review?.files.some(item => item.path.includes('.preview/'))) return finish();
+    if (restore) return finish();
     setError('');
     setPlanning(true);
     const plan = await planRebuild(...decisions);
