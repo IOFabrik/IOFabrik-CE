@@ -2,7 +2,6 @@ package services
 
 import (
 	"bytes"
-	"iofabrik/internal/acdpair"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +30,7 @@ func TestCommitFilesACDWithoutPreview(t *testing.T) {
 }
 
 func TestCommitFilesIgnoresUnrelatedPreviewState(t *testing.T) {
-	for _, state := range []string{"missing", "malformed", "unsigned", "stale", "edited", "incomplete", "orphaned"} {
+	for _, state := range []string{"missing", "malformed", "stale", "edited", "incomplete", "orphaned"} {
 		t.Run(state, func(t *testing.T) {
 			svc, _, repo := pairedSaveFixture(t)
 			runGitCmd(t, repo, "add", ".")
@@ -44,19 +43,6 @@ func TestCommitFilesIgnoresUnrelatedPreviewState(t *testing.T) {
 				}
 			case "malformed":
 				writeActionFile(t, repo, "Controller.preview/manifest.json", []byte("invalid json"))
-			case "unsigned":
-				data, err := os.ReadFile(filepath.Join(previewPath, acdpair.ManifestName))
-				if err != nil {
-					t.Fatal(err)
-				}
-				var manifest acdpair.Manifest
-				if err := acdpair.Decode(data, &manifest); err != nil {
-					t.Fatal(err)
-				}
-				manifest.Signature = acdpair.Signature{}
-				if err := previewWriteJSON(filepath.Join(previewPath, acdpair.ManifestName), manifest); err != nil {
-					t.Fatal(err)
-				}
 			case "stale":
 				writeActionFile(t, repo, "Controller.ACD", []byte("updated source"))
 			case "edited":

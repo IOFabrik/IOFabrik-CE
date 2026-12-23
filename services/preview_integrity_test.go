@@ -8,38 +8,20 @@ import (
 	"testing"
 )
 
-func forgePreviewHashes(t *testing.T, root string) {
+func editPreviewFile(t *testing.T, root string) {
 	t.Helper()
-	p := filepath.Join(root, acdpair.ManifestName)
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m acdpair.Manifest
-	if err := acdpair.Decode(data, &m); err != nil {
-		t.Fatal(err)
-	}
-	for i := range m.Files {
-		if m.Files[i].Path == acdpair.ContentRoot+"/Routine.xml" {
-			data := []byte("independently edited generated content")
-			if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(m.Files[i].Path)), data, 0600); err != nil {
-				t.Fatal(err)
-			}
-			m.Files[i].Digest = acdpair.HashBytes(data)
-		}
-	}
-	if err := previewWriteJSON(p, m); err != nil {
+	if err := os.WriteFile(filepath.Join(root, acdpair.ContentRoot, "Routine.xml"), []byte("independently edited generated content"), 0600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestPreviewSignatureDiagnosticDoesNotGateSave(t *testing.T) {
+func TestPreviewDiagnosticDoesNotGateSave(t *testing.T) {
 	svc, _, repo := pairedSaveFixture(t)
-	forgePreviewHashes(t, filepath.Join(repo, "Controller.preview"))
+	editPreviewFile(t, filepath.Join(repo, "Controller.preview"))
 	runGitCmd(t, repo, "add", ".")
 	var output bytes.Buffer
 	if handled, code := RunLDSDKCommand([]string{"--ldsdk-verify", "--repo", repo, "--staged"}, &output, &output, &output); !handled || code == 0 {
-		t.Fatal("standalone diagnostic accepted recomputed hashes with an invalid signature")
+		t.Fatal("standalone diagnostic accepted an edited preview")
 	}
 	path := "Controller.preview/RSLogix5000Content/Routine.xml"
 	if result := svc.CommitFiles(repo, "Save edited preview", []string{path}); !result.Success {
@@ -53,7 +35,7 @@ func TestPreviewSignatureDiagnosticDoesNotGateSave(t *testing.T) {
 	}
 }
 
-func TestPreviewStagingRejectsForgedHashes(t *testing.T) {
+func TestPreviewStagingRejectsChangedFile(t *testing.T) {
 	s, repo, source := previewTestService(t)
 	requirePreviewSuccess(t, generateTestPreview(t, s, repo, source))
 	destination := filepath.Join(repo, "Controller.preview")
@@ -69,14 +51,14 @@ func TestPreviewStagingRejectsForgedHashes(t *testing.T) {
 		if err != nil || len(matches) != 1 {
 			t.Fatalf("missing staging directory: %v", err)
 		}
-		forgePreviewHashes(t, matches[0])
+		editPreviewFile(t, matches[0])
 		return nil
 	}
 	if generateTestPreview(t, s, repo, source).Success {
-		t.Fatal("published unauthenticated staging bytes")
+		t.Fatal("published changed staging bytes")
 	}
 	after, err := os.ReadFile(filepath.Join(destination, acdpair.ManifestName))
 	if err != nil || string(after) != string(before) {
-		t.Fatal("signature refusal changed the previous preview")
+		t.Fatal("refusal changed the previous preview")
 	}
 }

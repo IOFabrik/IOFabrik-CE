@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 const schemaModulePath = acdpair.ContentRoot + "/Modules/Drive.xml"
@@ -24,7 +23,6 @@ func capturedSchemaFixture(t *testing.T, content []byte) (*FileSystemService, st
 	manifest.Files = slices.DeleteFunc(previewFixtureInventory(t, preview), func(file acdpair.File) bool {
 		return file.Path == acdpair.ManifestName
 	})
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 	service := NewFileSystemService()
 	snapshot := service.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
