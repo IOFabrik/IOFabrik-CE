@@ -206,15 +206,16 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
+		saved, undo := saveOutsideGit(draft.repoPath, outside)
 		if !draft.advanceTarget(runner, message, result) {
+			undo()
 			if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 				return status
 			}
 			return localMergeStatus("blocked", "ref_locked", "The target branch is busy. Wait for the other operation to finish, then try again.")
 		}
-		status = localMergeStatus("applied", "", fmt.Sprintf("Merge saved on %s.", draft.review.TargetBranch))
+		status = localMergeStatus("applied", "", fmt.Sprintf("Merge saved on %s.", draft.review.TargetBranch)+saved)
 		status.ResultRevision = result
-		status.Message += savedOutsideGit(draft.repoPath, outside)
 		s.publishMutation(draft.repoPath)
 	}
 	s.mu.Lock()
@@ -590,7 +591,7 @@ func (p *preparedMerge) resolveTree(runner *CommandRunner, repo string, choices 
 		return "", invalid
 	}
 	if len(choices) == 0 {
-		return p.followSource(runner, repo, p.Tree)
+		return p.pairACDs(runner, repo, p.Tree)
 	}
 	seen := make(map[string]bool, len(choices))
 	expected := make(map[string]localMergeEntry)
@@ -632,7 +633,7 @@ func (p *preparedMerge) resolveTree(runner *CommandRunner, repo string, choices 
 	if failure != "" {
 		return "", failure
 	}
-	return p.followSource(runner, repo, tree)
+	return p.pairACDs(runner, repo, tree)
 }
 
 func writeReviewedTree(runner *CommandRunner, repo, original string, expected map[string]localMergeEntry) (string, string) {

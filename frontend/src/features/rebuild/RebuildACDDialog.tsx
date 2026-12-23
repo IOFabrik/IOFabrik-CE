@@ -15,6 +15,8 @@ const contentName = (path: string): string => path.replace(/^RSLogix5000Content\
 const uncheckedNames: Record<string, string> = {
   safetyLock: 'Safety lock and safety signature',
   missingFiles: 'Missing files. The Git history does not record both merged versions, so IOFabrik cannot prove that no file is missing.',
+  deletedNames: 'Names of deleted items. The search for them in the merged files did not finish.',
+  newerACD: 'Changes in the current ACD. It was saved after its last preview, so the new ACD does not contain its latest changes. You can still find the current ACD in History.',
 };
 
 type Stage =

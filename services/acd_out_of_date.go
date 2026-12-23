@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,9 @@ type OutOfDateACD struct {
 	Project string `json:"project"`
 	// Files names the saved project files that the ACD does not contain.
 	Files []string `json:"files"`
+	// newer means that the ACD was also saved after its last preview, or that
+	// this could not be checked.
+	newer bool
 }
 
 // outOfDateCheck keeps the last result, because every status refresh asks for it.
@@ -28,20 +32,16 @@ type outOfDateCheck struct {
 // GetOutOfDateACDs compares the saved project files with their signed records.
 // It reads only the current commit, so every computer shows the same result.
 // Whether the ACD itself matches its record does not matter here: an ACD saved
-// without a new preview is newer than the project files, not older.
-func (g *GitService) GetOutOfDateACDs(repoPath string) []OutOfDateACD {
-	projects, err := g.outOfDateACDs(repoPath)
-	if err != nil {
-		GetDebugLogger().Log(LogLevelError, LogCategoryError, "GitService.GetOutOfDateACDs", "Could not compare ACD files with their previews.", LogDetails{Error: err.Error()}, 0)
-	}
-	return append([]OutOfDateACD{}, projects...)
-}
-
-func (g *GitService) outOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
+// without a new preview is newer than the project files, not older. An error
+// means that the answer is unknown, never that every ACD matches.
+func (g *GitService) GetOutOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
 	runner := g.runner.forMergeRead()
 	tree := localMergeRevision(runner, repoPath, "HEAD", "tree")
 	if tree == "" {
-		return nil, nil // Nothing is saved yet.
+		if runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", "HEAD").ExitCode == 1 {
+			return []OutOfDateACD{}, nil // Nothing is saved yet.
+		}
+		return nil, errors.New("the last save cannot be read")
 	}
 	last := g.outOfDate
 	last.mu.Lock()
@@ -116,10 +116,25 @@ func (g *GitService) outOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
 		}
 		if len(files) != 0 {
 			slices.Sort(files)
-			projects = append(projects, OutOfDateACD{Project: manifest.Source.Path, Files: files})
+			projects = append(projects, OutOfDateACD{Project: manifest.Source.Path, Files: files, newer: snapshot.newerACD(manifest.Source)})
 		}
 	}
 	slices.SortFunc(projects, func(a, b OutOfDateACD) int { return strings.Compare(a.Project, b.Project) })
 	last.key, last.projects, last.digests = key, projects, digests
 	return projects, nil
+}
+
+// newerACD reports whether the saved ACD is not the one that its preview was
+// generated from. An ACD outside Git stays where it is, so nothing is lost.
+func (s *gitACDSnapshot) newerACD(recorded acdpair.File) bool {
+	oid, inGit := s.objects[recorded.Path]
+	if !inGit {
+		return false
+	}
+	// Hash only this file, not every ACD in the repository.
+	ctx, cancel := context.WithTimeout(s.ctx, s.runner.Timeout)
+	defer cancel()
+	s.digests, _ = s.hashBlobs(ctx, map[string]int64{oid: s.files[recorded.Path].Size}, nil)
+	saved, err := acdpair.SourceDigest(s, recorded.Path)
+	return err != nil || saved != recorded.Digest
 }

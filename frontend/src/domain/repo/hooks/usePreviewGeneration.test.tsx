@@ -81,4 +81,29 @@ describe('preview generation lifecycle', () => {
     await act(async () => { result.current.previewWarning?.answer(true); expect(await task).toBe(true); });
     expect(mocks.generate).toHaveBeenCalledExactlyOnceWith('C:\\Project', file, expect.any(String));
   });
+
+  it('starts nothing for a project that was closed during the check', async () => {
+    const check = deferred<object[]>();
+    mocks.outOfDate.mockReturnValueOnce(check.promise);
+    mocks.generate.mockResolvedValue({ success: true });
+    const { result, rerender } = renderHook(({ project }) => usePreviewGeneration(project, async () => {}), { initialProps: { project: '/Project' } });
+    let task!: Promise<boolean>;
+    await act(async () => { task = result.current.generatePreview('/Project/Controller.ACD'); });
+    rerender({ project: '/Other' });
+    await act(async () => { expect(await task).toBe(false); });
+    await act(async () => { check.resolve([{ project: 'Controller.ACD', files: [] }]); });
+    expect(result.current.previewWarning).toBeNull();
+    expect(mocks.generate).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.generatePreview('/Other/Controller.ACD')).toBe(true); });
+  });
+
+  it('asks before it replaces files that could not be checked', async () => {
+    mocks.outOfDate.mockRejectedValue(new Error('timed out'));
+    const { result } = renderHook(() => usePreviewGeneration('/Project', async () => {}));
+    let task!: Promise<boolean>;
+    await act(async () => { task = result.current.generatePreview('/Project/Controller.ACD'); });
+    expect(result.current.previewWarning?.acd).toBeNull();
+    await act(async () => { result.current.previewWarning?.answer(false); expect(await task).toBe(false); });
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
 });

@@ -16,7 +16,8 @@ export interface PreviewNotificationState {
 
 /** Asks before the older content of an ACD replaces saved project files. */
 export interface PreviewWarning {
-  acd: OutOfDateACD;
+  /** Null when the check failed, so the ACD can be out of date. */
+  acd: OutOfDateACD | null;
   answer: (confirmed: boolean) => void;
 }
 
@@ -33,19 +34,21 @@ export function usePreviewGeneration(repoPath: string | null, refreshAll: () => 
   const generatePreview = useCallback(async (filePath: string): Promise<boolean> => {
     if (!repoPath || previewRunningRef.current) return false;
     previewRunningRef.current = true;
-    // Ask the backend now, because the displayed mark can be older than the last save.
-    const acd = findOutOfDateACD(await GetOutOfDateACDs(repoPath).catch(() => []), filePath, repoPath);
-    if (acd) {
-      const confirmed = await new Promise<boolean>(resolve => {
-        pendingAnswer.current = resolve;
-        setPreviewWarning({ acd, answer: resolve });
+    // Closing the project answers no, also while the check still runs.
+    const confirmed = await new Promise<boolean>(resolve => {
+      pendingAnswer.current = resolve;
+      // Ask the backend now, because the displayed mark can be older than the last save.
+      void GetOutOfDateACDs(repoPath).then(acds => findOutOfDateACD(acds, filePath, repoPath), () => null).then(acd => {
+        if (pendingAnswer.current !== resolve) return;
+        if (acd === undefined) resolve(true);
+        else setPreviewWarning({ acd, answer: resolve });
       });
-      pendingAnswer.current = undefined;
-      setPreviewWarning(null);
-      if (!confirmed) {
-        previewRunningRef.current = false;
-        return false;
-      }
+    });
+    pendingAnswer.current = undefined;
+    setPreviewWarning(null);
+    if (!confirmed) {
+      previewRunningRef.current = false;
+      return false;
     }
     const operationId = crypto.randomUUID();
     const initial: PreviewNotificationState = {

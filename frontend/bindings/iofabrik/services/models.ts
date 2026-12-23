@@ -418,8 +418,8 @@ export class ACDPreviewXMLProjectionRequest {
 }
 
 /**
- * ACDRebuild describes a project that both sides of a merge changed. Its merged
- * files match neither side, so no existing ACD contains them.
+ * ACDRebuild describes a project that both sides of a merge changed, so no
+ * existing ACD contains the merged project.
  */
 export class ACDRebuild {
     "project": string;

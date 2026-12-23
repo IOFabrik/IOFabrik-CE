@@ -16,7 +16,7 @@ vi.mock('../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
 vi.mock('../../shared/runtime/window', () => ({ isWindowsDesktop: () => true }));
 vi.mock('sonner', () => ({ toast: { success: mocks.success, error: mocks.error } }));
 
-const plan = { success: true, tree: 'merged', projects: [{ project: 'Lines/Filler.ACD', inGit: true, mentions: [], unchecked: ['missingFiles'] }] };
+const plan = { success: true, tree: 'merged', projects: [{ project: 'Lines/Filler.ACD', inGit: true, mentions: [], unchecked: ['missingFiles', 'newerACD'] }] };
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
 const verify = async () => {
   await press('Rebuild ACD');
@@ -35,6 +35,7 @@ it('saves the verified ACD and keeps the window open after a failed save', async
   await verify();
   expect(screen.getByText('Not fully verified')).toBeVisible();
   expect(screen.getByText(/cannot prove that no file is missing/)).toBeVisible();
+  expect(screen.getByText(/does not contain its latest changes/)).toBeVisible();
   mocks.save.mockResolvedValueOnce({ success: false, error: 'Close it in Studio 5000, then try again.' });
   await press('Yes, I verified it');
   expect(screen.getByRole('alert')).toHaveTextContent('Close it in Studio 5000');
@@ -55,6 +56,23 @@ it('marks the built ACD as outdated when the project changes', async () => {
   await act(async () => { view.rerender(<SavedRebuildDialog />); });
   expect(screen.getByText(/this ACD is outdated/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Yes, I verified it' })).toBeDisabled();
+});
+
+it('opens although the project refreshes during the check', async () => {
+  const answers: Array<(value: object) => void> = [];
+  mocks.plan.mockImplementation(() => new Promise(resolve => { answers.push(resolve); }));
+  const view = render(<SavedRebuildDialog />);
+  const refresh = () => { mocks.repo.repoStatus = {}; return act(async () => { view.rerender(<SavedRebuildDialog />); }); };
+  await refresh();
+  await refresh();
+  expect(answers).toHaveLength(1);
+  await act(async () => { answers[0](plan); });
+  expect(screen.getByRole('button', { name: 'Rebuild ACD' })).toBeVisible();
+  // The refreshes during the first check still need one more check.
+  expect(answers).toHaveLength(2);
+  await act(async () => { answers[1]({ ...plan, tree: 'changed' }); });
+  expect(screen.getByText(/this ACD is outdated/)).toBeVisible();
+  expect(answers).toHaveLength(2);
 });
 
 it('explains why a rebuild cannot start', async () => {

@@ -125,7 +125,7 @@ func TestRebuildWindowsSDKIntegration(t *testing.T) {
 	// A new download gets the ACD from Git LFS and shows no mark.
 	clone := filepath.Join(t.TempDir(), "teammate")
 	runGitCmd(t, repo, "clone", "--quiet", remote, clone)
-	if marked := NewGitService().GetOutOfDateACDs(clone); len(marked) != 0 {
+	if marked := savedMarks(t, NewGitService(), clone); len(marked) != 0 {
 		t.Fatalf("a teammate sees an out-of-date ACD: %+v", marked)
 	}
 }

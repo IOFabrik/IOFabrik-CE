@@ -21,6 +21,13 @@ it('names the files that the older ACD would replace', () => {
   expect(answer).toHaveBeenLastCalledWith(true);
 });
 
+it('says so when the ACD could not be checked', () => {
+  repo.previewWarning = { acd: null, answer };
+  render(<PreviewWarningModal />);
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('could not check whether this ACD is older');
+  expect(screen.queryByRole('list')).toBeNull();
+});
+
 it('stays hidden without a warning', () => {
   repo.previewWarning = null;
   render(<PreviewWarningModal />);

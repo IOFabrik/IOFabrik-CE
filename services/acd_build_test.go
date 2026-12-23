@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -253,6 +255,37 @@ func TestBlockedProjectCannotSaveABuiltACD(t *testing.T) {
 	}
 }
 
+// refuseCommitAndListACDs plants a hook that refuses the next commit. The result
+// checks that the new ACD was in the project folder before the commit, so a
+// crash cannot lose it, and that the refused commit left no file behind.
+func refuseCommitAndListACDs(t *testing.T, repo string) (check func()) {
+	t.Helper()
+	list := filepath.ToSlash(filepath.Join(t.TempDir(), "list"))
+	hook := filepath.Join(repo, ".git", "hooks", "reference-transaction")
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\nls '%s' > '%s'\nexit 1\n", filepath.ToSlash(repo), list)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(hook), 0755), os.WriteFile(hook, []byte(script), 0755)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := filepath.Glob(filepath.Join(repo, "*.ACD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		during, readErr := os.ReadFile(list)
+		after, err := filepath.Glob(filepath.Join(repo, "*.ACD"))
+		if err := errors.Join(readErr, err, os.Remove(hook)); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(during), ".ACD") != len(before)+1 {
+			t.Fatalf("the new ACD was not saved before the commit: %s", during)
+		}
+		if !slices.Equal(before, after) {
+			t.Fatalf("a refused commit left another ACD: %v", after)
+		}
+	}
+}
+
 func TestLocalMergeSavesAnUntrackedACDBesideTheOriginal(t *testing.T) {
 	builder, repo := rebuildTestService(t), newFeatureBranchRepo(t)
 	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
@@ -269,6 +302,11 @@ func TestLocalMergeSavesAnUntrackedACDBesideTheOriginal(t *testing.T) {
 	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
 		t.Fatal(built)
 	}
+	saved := refuseCommitAndListACDs(t, repo)
+	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.State == "applied" {
+		t.Fatal("the hook did not refuse the commit")
+	}
+	saved()
 	result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD)
 	if result.State != "applied" || !strings.Contains(result.Message, "Line-rebuilt-2.ACD") {
 		t.Fatalf("unexpected result: %+v", result)
@@ -309,6 +347,13 @@ func TestStudioCopyCannotChangeTheSavedACD(t *testing.T) {
 	if err := os.WriteFile(opened, []byte("changed in Studio 5000"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The engineer verifies what IOFabrik saves, not an earlier edited copy.
+	if result := builder.OpenBuiltACD(repo, plan.Tree, rebuildACD); !result.Success || filepath.Base(opened) != rebuildACD {
+		t.Fatalf("copy was not opened again: %+v, %q", result, opened)
+	}
+	if data, err := os.ReadFile(opened); err != nil || !strings.HasPrefix(string(data), "built from ") {
+		t.Fatalf("an edited copy was opened again: %q, %v", data, err)
+	}
 	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.State != "applied" {
 		t.Fatal(result)
 	}
@@ -337,5 +382,46 @@ func TestOldBuiltACDsAreRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(folder, "recent")); err != nil {
 		t.Fatal("a recent build was removed")
+	}
+}
+
+func TestDamagedBuiltACDIsBuiltAgain(t *testing.T) {
+	builder, repo := rebuildTestService(t), changedOnBoth(t)
+	s := newTestIntegrationService(t)
+	review, plan := planRebuild(t, s, repo)
+	dir, err := builtDirectory(builder.runner, repo, plan.Tree, rebuildACD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builder.openFile = func(string) error { return nil }
+	builds := 0
+	builder.onProgress = func(p ProgressUpdate) {
+		if p.Phase == "build" {
+			builds++
+		}
+	}
+	build := func() {
+		t.Helper()
+		if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+			t.Fatal(built)
+		}
+	}
+	build()
+	for i, name := range []string{ldsdkprotocol.RebuiltACD, "output/" + acdpair.ContentRoot + "/Tags/Speed.xml", "output/" + acdpair.ManifestName} {
+		if err := os.Truncate(filepath.Join(dir, filepath.FromSlash(name)), 1); err != nil {
+			t.Fatal(err)
+		}
+		if result := builder.OpenBuiltACD(repo, plan.Tree, rebuildACD); result.Success {
+			t.Fatalf("opened a build with a damaged %s", name)
+		}
+		if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.Reason != "acd_unavailable" {
+			t.Fatalf("saved a build with a damaged %s: %+v", name, result)
+		}
+		if build(); builds != i+2 {
+			t.Fatalf("a build with a damaged %s was used again", name)
+		}
+	}
+	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.State != "applied" {
+		t.Fatal(result)
 	}
 }

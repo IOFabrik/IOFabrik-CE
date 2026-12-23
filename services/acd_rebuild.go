@@ -19,8 +19,8 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
-// ACDRebuild describes a project that both sides of a merge changed. Its merged
-// files match neither side, so no existing ACD contains them.
+// ACDRebuild describes a project that both sides of a merge changed, so no
+// existing ACD contains the merged project.
 type ACDRebuild struct {
 	Project string `json:"project"`
 	// InGit is false when the project saves only its preview files.
@@ -61,10 +61,29 @@ func projectContent(entries map[string]localMergeEntry, root string) map[string]
 	return content
 }
 
+// projectACDs maps each preview folder to the ACD beside it.
+func projectACDs(entries map[string]localMergeEntry) map[string]string {
+	acds := make(map[string]string)
+	for name := range entries {
+		if acdpair.Eligible(path.Base(name)) {
+			acds[acdpair.Preview(name)] = name
+		}
+	}
+	return acds
+}
+
+// sameProject reports whether a merge result holds exactly one side's project:
+// its files and its ACD. An ACD that is not in the result cannot belong to the
+// wrong side.
+func sameProject(result, side map[string]localMergeEntry, root, acd string) bool {
+	return maps.Equal(projectContent(result, root), projectContent(side, root)) && (acd == "" || result[acd] == side[acd])
+}
+
 // keepTargetProjects settles the files that conflict whenever both branches
 // generate a preview. Neither version describes the merged project, so there is
 // nothing to choose. Keeping one branch's ACD and manifest together leaves a
-// saved record of which files that ACD contains.
+// saved record of which files that ACD contains. If the branches cannot be
+// read, these files keep their whole-file choice.
 func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) error {
 	bothPresent := func(name string) bool {
 		conflict, found := p.Conflicts[name]
@@ -79,7 +98,7 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 		}
 		sides, err := p.sides(runner, repo)
 		if err != nil {
-			return errMergePreparation
+			return nil
 		}
 		source := sides.source(0, root)
 		_, conflicted := p.Conflicts[source]
@@ -90,8 +109,9 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 		}
 		p.Kept = append(p.Kept, root)
 		kept[name] = p.Conflicts[name].current
-		if conflicted {
-			kept[source] = p.Conflicts[source].current
+		current, onCurrent := sides.entries[0][source]
+		if _, onIncoming := sides.entries[1][source]; onCurrent && onIncoming {
+			kept[source] = current
 		}
 		main := root + "/" + acdpair.ContentRoot + "/" + acdpair.ContentRoot + ".xml"
 		if bothPresent(main) {
@@ -111,7 +131,7 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 	p.Tree = tree
 	settled := func(name string) bool { _, ok := kept[name]; return ok }
 	p.Files = slices.DeleteFunc(p.Files, func(file LocalMergeFile) bool {
-		return settled(file.Path) && kept[file.Path] == p.Conflicts[file.Path].current
+		return settled(file.Path) && kept[file.Path] == p.projects.entries[0][file.Path]
 	})
 	p.Stages = slices.DeleteFunc(p.Stages, func(record string) bool {
 		_, name, _ := strings.Cut(record, "\t")
@@ -202,17 +222,28 @@ func (p *preparedMerge) sides(runner *CommandRunner, repo string) (*projectSides
 }
 
 // verified reports whether a side's preview matches its ACD and its own signed
-// record. An ACD outside Git leaves only the record to check.
-func (s *projectSides) verified(side int, source string) bool {
-	_, err := acdpair.ValidateGroup(s.trees[side], source)
+// record. An ACD outside Git leaves only the record to check. filesNewer means
+// that the project files have changes that the ACD does not contain, so a new
+// preview would replace them.
+func (s *projectSides) verified(side int, source string) (ok, filesNewer bool) {
+	manifest, err := acdpair.ValidateGroup(s.trees[side], source)
 	_, tracked := s.entries[1-side][source]
-	return err == nil || errors.Is(err, acdpair.ErrSourceMissing) && !tracked
+	missing := errors.Is(err, acdpair.ErrSourceMissing)
+	if err == nil || missing && !tracked {
+		return true, false
+	}
+	return false, !missing && !errors.Is(err, acdpair.ErrSourceMismatch) && acdpair.VerifyManifest(manifest) == nil
 }
 
 // verified reports whether both merged versions of a project match their ACDs.
 func (p *preparedMerge) verified(runner *CommandRunner, repo, source string) bool {
 	sides, err := p.sides(runner, repo)
-	return err == nil && sides.verified(0, source) && sides.verified(1, source)
+	if err != nil {
+		return false
+	}
+	currentOK, _ := sides.verified(0, source)
+	incomingOK, _ := sides.verified(1, source)
+	return currentOK && incomingOK
 }
 
 func (p *preparedMerge) conflictsIn(root string) bool {
@@ -255,32 +286,56 @@ func (s *projectSides) source(side int, root string) string {
 	return manifest.Source.Path
 }
 
-// followSource uses the incoming ACD when the merged files are exactly that
-// branch's project. keepTargetProjects already covers the opposite case.
-func (p *preparedMerge) followSource(runner *CommandRunner, repo, tree string) (string, string) {
-	if len(p.Kept) == 0 {
+// pairACDs takes the ACD and manifest of each merged project from one branch.
+// The incoming pair is right when the merged files are exactly that branch's
+// project. A project that matches neither branch keeps the target's pair, even
+// if only the incoming branch saved a new ACD. If the branches cannot be read,
+// the merge keeps Git's result, because it must work without this check.
+func (p *preparedMerge) pairACDs(runner *CommandRunner, repo, tree string) (string, string) {
+	if p.Undo {
 		return tree, ""
 	}
 	entries, ok := readLocalMergeTree(runner, repo, tree)
-	sides, err := p.sides(runner, repo)
-	if !ok || err != nil {
+	if !ok {
 		return "", unreadableACD
 	}
-	expected := make(map[string]localMergeEntry)
-	for _, root := range p.Kept {
+	acds, expected := projectACDs(entries), make(map[string]localMergeEntry)
+	for manifest := range entries {
+		root, isManifest := strings.CutSuffix(manifest, "/"+acdpair.ManifestName)
+		if _, chosen := p.Conflicts[manifest]; chosen || !isManifest || !strings.HasSuffix(root, ".preview") {
+			continue
+		}
+		sides, err := p.sides(runner, repo)
+		if err != nil {
+			return tree, ""
+		}
+		if !slices.Contains(p.Kept, root) && (sameProject(entries, sides.entries[0], root, acds[root]) || sameProject(entries, sides.entries[1], root, acds[root])) {
+			continue // Only one branch changed the project.
+		}
+		source := sides.source(0, root)
+		if source == "" || source != sides.source(1, root) {
+			continue // Its ACD moved.
+		}
 		content := projectContent(entries, root)
-		if maps.Equal(content, projectContent(sides.entries[0], root)) || !maps.Equal(content, projectContent(sides.entries[1], root)) {
-			continue
-		}
-		source := sides.source(1, root)
-		// An unverified side can hold changes that its preview does not show.
-		if !p.verified(runner, repo, source) {
-			continue
-		}
-		for _, name := range []string{source, root + "/" + acdpair.ManifestName} {
-			if entry, found := sides.entries[1][name]; found {
-				expected[name] = entry
+		current, incoming := maps.Equal(content, projectContent(sides.entries[0], root)), maps.Equal(content, projectContent(sides.entries[1], root))
+		acd, inGit := entries[source]
+		_, onCurrent := sides.entries[0][source]
+		theirs, onIncoming := sides.entries[1][source]
+		side := 0
+		if _, chosen := p.Conflicts[source]; chosen || onCurrent != onIncoming {
+			if inGit && acd == theirs {
+				side = 1 // The record follows the only ACD, or the one that the engineer chose.
 			}
+		} else if incoming && !current {
+			// An unverified side can hold changes that its preview does not show.
+			currentOK, _ := sides.verified(0, source)
+			if incomingOK, _ := sides.verified(1, source); currentOK && incomingOK {
+				side = 1
+			}
+		}
+		expected[manifest] = sides.entries[side][manifest]
+		if inGit {
+			expected[source] = sides.entries[side][source]
 		}
 	}
 	if len(expected) == 0 {
@@ -290,13 +345,15 @@ func (p *preparedMerge) followSource(runner *CommandRunner, repo, tree string) (
 }
 
 // rebuilds lists the projects in a resolved tree that need a new ACD. The names
-// identify the target and source branches in messages.
+// identify the target and source branches in messages. Only plan searches for
+// deleted names, because that can take long and decides nothing.
 func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names [2]string) ([]ACDRebuild, error) {
 	entries, ok := readLocalMergeTree(runner, repo, tree)
-	if !ok {
+	prepared, preparedOK := readLocalMergeTree(runner, repo, p.Tree)
+	if !ok || !preparedOK {
 		return nil, errMergePreparation
 	}
-	projects := []ACDRebuild{}
+	acds, projects := projectACDs(entries), []ACDRebuild{}
 	for name := range entries {
 		root, isManifest := strings.CutSuffix(name, "/"+acdpair.ManifestName)
 		if !isManifest || !strings.HasSuffix(root, ".preview") {
@@ -308,8 +365,11 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 		}
 		content := projectContent(entries, root)
 		current, incoming := projectContent(sides.entries[0], root), projectContent(sides.entries[1], root)
-		oneSided := maps.Equal(content, current) || maps.Equal(content, incoming)
-		if oneSided && !slices.Contains(p.Kept, root) {
+		oneSided := sameProject(entries, sides.entries[0], root, acds[root]) || sameProject(entries, sides.entries[1], root, acds[root])
+		// pairACDs replaced this ACD, so the other branch changed the project too.
+		_, chosen := p.Conflicts[acds[root]]
+		replaced := !chosen && prepared[acds[root]] != entries[acds[root]]
+		if oneSided && !replaced && !slices.Contains(p.Kept, root) {
 			continue
 		}
 		source := cmp.Or(sides.source(0, root), sides.source(1, root))
@@ -323,11 +383,17 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 			continue // The merge deletes this ACD.
 		}
 		project := ACDRebuild{Project: source, InGit: inGit, Mentions: []DeletedItem{}, Unchecked: []string{}}
-		for side := range names {
-			if project.Blocked == "" && !sides.verified(side, source) {
-				project.Blocked = fmt.Sprintf("The preview of %s on %s does not match its ACD. Generate a new preview on %s, save it, then start the merge again.",
-					path.Base(source), names[side], names[side])
+		for side, name := range names {
+			verified, filesNewer := sides.verified(side, source)
+			if verified || filesNewer && project.Blocked != "" {
+				continue // A new preview comes first, or a rebuild loses what only that ACD contains.
 			}
+			// Only the merged branch is sure to be on this computer.
+			advice := fmt.Sprintf("Merge without a new ACD, then select Rebuild ACD on %s.", names[0])
+			if !filesNewer {
+				advice = fmt.Sprintf("Select Generate preview on %s, save the result, then start the merge again.", name)
+			}
+			project.Blocked = fmt.Sprintf("%s on %s does not match its project files. %s", path.Base(source), name, advice)
 		}
 		if project.Blocked == "" {
 			missing, err := p.missingFile(runner, repo, root, content, current, incoming)
@@ -341,9 +407,6 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 		if oneSided && project.Blocked == "" {
 			continue
 		}
-		if project.Mentions, err = deletedMentions(runner, repo, tree, root, sides, content, current, incoming); err != nil {
-			return nil, err
-		}
 		projects = append(projects, project)
 	}
 	slices.SortFunc(projects, func(a, b ACDRebuild) int { return strings.Compare(a.Project, b.Project) })
@@ -352,8 +415,12 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 
 func (p *preparedMerge) plan(runner *CommandRunner, repo, tree string, names [2]string) ACDRebuildPlan {
 	projects, err := p.rebuilds(runner, repo, tree, names)
-	if err != nil {
+	entries, ok := readLocalMergeTree(runner, repo, tree)
+	if err != nil || !ok {
 		return ACDRebuildPlan{OperationResult: failedOp(unreadableACD)}
+	}
+	for i := range projects {
+		projects[i].searchDeletedNames(runner, repo, tree, p.projects, entries)
 	}
 	return ACDRebuildPlan{OperationResult: successOp(""), Tree: tree, Projects: projects}
 }
@@ -364,12 +431,12 @@ func (p *preparedMerge) addVerified(runner *CommandRunner, repo, tree string, ve
 	if len(verified) == 0 {
 		return tree, nil, ""
 	}
-	plan := p.plan(runner, repo, tree, names)
-	if !plan.Success {
-		return "", nil, plan.Error
+	projects, err := p.rebuilds(runner, repo, tree, names)
+	if err != nil {
+		return "", nil, unreadableACD
 	}
 	for _, project := range verified {
-		if !slices.ContainsFunc(plan.Projects, func(planned ACDRebuild) bool { return planned.Project == project && planned.Blocked == "" }) {
+		if !slices.ContainsFunc(projects, func(planned ACDRebuild) bool { return planned.Project == project && planned.Blocked == "" }) {
 			return "", nil, "The merged project changed. Go back to the review and select Rebuild ACD again."
 		}
 	}
@@ -424,16 +491,51 @@ func deletedFiles(content, current, incoming map[string]localMergeEntry) []strin
 	return deleted
 }
 
-func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *projectSides, content, current, incoming map[string]localMergeEntry) ([]DeletedItem, error) {
-	items := []DeletedItem{}
-	index := make(map[string]int)
-	var patterns strings.Builder
-	for _, name := range deletedFiles(content, current, incoming) {
+// searchDeletedNames fills Mentions. An unfinished search is listed in
+// Unchecked, because it must not stop a merge or look like a finished one.
+func (project *ACDRebuild) searchDeletedNames(runner *CommandRunner, repo, tree string, sides *projectSides, entries map[string]localMergeEntry) {
+	root := acdpair.Preview(project.Project)
+	current, incoming := projectContent(sides.entries[0], root), projectContent(sides.entries[1], root)
+	mentions, complete := deletedMentions(runner, repo, tree, root, sides, projectContent(entries, root), current, incoming)
+	project.Mentions = mentions
+	if !complete {
+		project.Unchecked = append(project.Unchecked, uncheckedDeletedNames)
+	}
+}
+
+func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *projectSides, content, current, incoming map[string]localMergeEntry) (items []DeletedItem, complete bool) {
+	items, complete = []DeletedItem{}, true
+	deleted := deletedFiles(content, current, incoming)
+	objects := make(map[string]string)
+	sizes, captured := make(map[string]int64), make(map[string][]byte)
+	for _, name := range deleted {
 		snapshot := sides.trees[0]
 		if _, found := current[name]; !found {
 			snapshot = sides.trees[1]
 		}
-		item := componentName(snapshot, name)
+		if !strings.HasSuffix(name, ".xml") {
+			continue
+		}
+		size, oid := snapshot.files[name].Size, snapshot.objects[name]
+		if size < 0 || size > acdpair.MaxManifestBytes {
+			complete = false
+			continue
+		}
+		objects[name], sizes[oid], captured[oid] = oid, size, nil
+	}
+	if len(objects) == 0 {
+		return items, complete
+	}
+	// Read all files in one Git process, because a branch can delete thousands.
+	ctx, cancel := context.WithTimeout(context.Background(), runner.Timeout)
+	defer cancel()
+	if _, err := sides.trees[0].hashBlobs(ctx, sizes, captured); err != nil {
+		complete = false
+	}
+	index := make(map[string]int)
+	var patterns strings.Builder
+	for _, name := range deleted {
+		item := componentName(captured[objects[name]])
 		if key := strings.ToLower(item); item != "" && !strings.ContainsAny(item, "\r\n") {
 			if _, found := index[key]; !found {
 				index[key] = len(items)
@@ -443,14 +545,15 @@ func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *proj
 		}
 	}
 	if len(items) == 0 {
-		return items, nil
+		return items, complete
 	}
 	// Studio 5000 names ignore letter case.
 	found := runner.RunGitWithStdin(repo, patterns.String(), "--no-replace-objects", "--literal-pathspecs", "grep", "--text", "--only-matching",
 		"--ignore-case", "--word-regexp", "--fixed-strings", "--no-color", "--no-line-number", "--no-column", "--full-name", "-z", "-f", "-",
 		tree, "--", root+"/"+acdpair.ContentRoot)
-	if !found.Success && found.ExitCode != 1 {
-		return nil, errMergePreparation
+	// Git reports a file that it cannot read only as text, and goes on.
+	if !found.Success && found.ExitCode != 1 || found.Stderr != "" {
+		complete = false
 	}
 	for _, line := range strings.Split(found.Stdout, "\n") {
 		file, match, ok := strings.Cut(line, "\x00")
@@ -460,16 +563,12 @@ func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *proj
 			items[i].Files = append(items[i].Files, file)
 		}
 	}
-	return slices.DeleteFunc(items, func(item DeletedItem) bool { return len(item.Files) == 0 }), nil
+	return slices.DeleteFunc(items, func(item DeletedItem) bool { return len(item.Files) == 0 }), complete
 }
 
 // componentName reads the item name from a generated file. File names can be
 // changed to suit the file system.
-func componentName(snapshot *gitACDSnapshot, name string) string {
-	data, err := snapshot.Read(name)
-	if err != nil || !strings.HasSuffix(name, ".xml") {
-		return ""
-	}
+func componentName(data []byte) string {
 	decoder := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))))
 	for {
 		token, err := decoder.Token()

@@ -45,8 +45,8 @@ export function GeneratePreview(repoPath: string, sourcePath: string, operationI
 }
 
 /**
- * OpenBuiltACD opens a copy, so nothing saved in Studio 5000 can change the ACD
- * that IOFabrik checked.
+ * OpenBuiltACD opens a new copy each time. Nothing saved in Studio 5000 can
+ * change the ACD that IOFabrik checked, or be mistaken for it later.
  */
 export function OpenBuiltACD(repoPath: string, tree: string, project: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1412993342, repoPath, tree, project).then(($result: any) => {

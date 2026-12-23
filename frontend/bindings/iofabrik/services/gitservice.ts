@@ -360,7 +360,8 @@ export function GetMergeState(repoPath: string): $CancellablePromise<$models.Mer
  * GetOutOfDateACDs compares the saved project files with their signed records.
  * It reads only the current commit, so every computer shows the same result.
  * Whether the ACD itself matches its record does not matter here: an ACD saved
- * without a new preview is newer than the project files, not older.
+ * without a new preview is newer than the project files, not older. An error
+ * means that the answer is unknown, never that every ACD matches.
  */
 export function GetOutOfDateACDs(repoPath: string): $CancellablePromise<$models.OutOfDateACD[]> {
     return $Call.ByID(2177139204, repoPath).then(($result: any) => {
@@ -457,8 +458,9 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
 
 /**
  * PlanSavedRebuild describes the rebuild of a saved project whose ACD is out of
- * date. It changes nothing. A different tree in a later plan means that the
- * project changed, so an ACD built from the first plan is outdated.
+ * date. It changes nothing, and refuses a project that cannot be saved now. A
+ * different tree in a later plan means that the project changed, so an ACD built
+ * from the first plan is outdated.
  */
 export function PlanSavedRebuild(repoPath: string, project: string): $CancellablePromise<$models.ACDRebuildPlan> {
     return $Call.ByID(3855128085, repoPath, project).then(($result: any) => {
