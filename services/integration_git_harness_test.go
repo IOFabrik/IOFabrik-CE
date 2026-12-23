@@ -137,7 +137,7 @@ func plantFailingHooks(t *testing.T, repoPath string, markerDir string, names ..
 		t.Fatalf("create hooks directory: %v", err)
 	}
 	for _, name := range names {
-		script := "#!/bin/sh\ntouch " + filepath.Join(markerDir, name) + "\nexit 1\n"
+		script := "#!/bin/sh\ntouch '" + filepath.ToSlash(filepath.Join(markerDir, name)) + "'\nexit 1\n"
 		if err := os.WriteFile(filepath.Join(hooksDir, name), []byte(script), 0o755); err != nil {
 			t.Fatalf("write %s hook: %v", name, err)
 		}
