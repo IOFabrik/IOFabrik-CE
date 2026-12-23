@@ -210,7 +210,8 @@ outdated preview can hide changes, so the project is listed as blocked instead.
   part of a conflict that the engineer resolved. The SDK builds an incomplete
   project without reporting an error.
 - The names of deleted items are searched in the remaining files. Matches are
-  listed as a warning only, because a name can match by coincidence.
+  listed as a warning only, because a name can match by coincidence. If the
+  search does not finish, the result is **Not fully verified**.
 
 A failed check names the branch and project, and blocks only the rebuild. The
 message also says how to continue. If an ACD is newer than its preview, the
@@ -243,7 +244,8 @@ Git LFS.
 
 If Git does not track the ACD, the commit contains only the merged files and
 preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
-replaces an existing file.
+replaces an existing file. It writes this file before the commit and removes it
+if the commit is refused, so a saved preview always has its ACD.
 
 ### Sync
 

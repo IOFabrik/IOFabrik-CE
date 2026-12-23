@@ -153,6 +153,37 @@ func TestSavedRebuildKeepsASaveMadeMeanwhile(t *testing.T) {
 	}
 }
 
+func TestSavedRebuildKeepsAnACDOutsideGitBesideTheOriginal(t *testing.T) {
+	builder, repo, git := rebuildTestService(t), newFeatureBranchRepo(t), NewGitService()
+	writeActionFile(t, repo, ".gitignore", []byte("*.ACD\n"))
+	saveProject(t, repo, "only ACD", map[string]string{"Tags/Speed.xml": tagXML("Speed", "1")})
+	commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "merge without a new ACD")
+	merge := revParse(t, repo, "HEAD")
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if !plan.Success || plan.Projects[0].InGit {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	saved := refuseCommitAndListACDs(t, repo)
+	if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); result.Success || revParse(t, repo, "HEAD") != merge {
+		t.Fatalf("the hook did not refuse the commit: %+v", result)
+	}
+	saved()
+	if status := runGitOutput(t, repo, "status", "--porcelain"); strings.TrimSpace(status) != "" {
+		t.Fatalf("a refused save left changes: %s", status)
+	}
+	if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); !result.Success || !strings.Contains(result.Message, "Line-rebuilt.ACD") {
+		t.Fatal(result)
+	}
+	for name, prefix := range map[string]string{rebuildACD: "only ACD", "Line-rebuilt.ACD": "built from "} {
+		if data, err := os.ReadFile(filepath.Join(repo, name)); err != nil || !strings.HasPrefix(string(data), prefix) {
+			t.Fatalf("%s = %q, %v", name, data, err)
+		}
+	}
+}
+
 func TestSavedRebuildIsNotOfferedWhenItCannotBeSaved(t *testing.T) {
 	repo, git := mergedWithoutACD(t, false)
 	runGitCmd(t, repo, "switch", "--detach", "--quiet")
