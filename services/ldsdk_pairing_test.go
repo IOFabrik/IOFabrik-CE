@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +25,6 @@ func TestMain(m *testing.M) {
 		_, code := RunGitHubCredentialCommand(os.Args[1:], os.Stdin, os.Stdout)
 		os.Exit(code)
 	}
-	acdpairtest.Install()
 	if handled, code := RunSaveHookCommand(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}

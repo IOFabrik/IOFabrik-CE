@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 func acdSourceLessFixture(t *testing.T) (repo, selected, oldOID string) {
@@ -92,7 +91,6 @@ func resignPhysicalPreview(t *testing.T, repo, source string) {
 			manifest.Files = append(manifest.Files, file)
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, directory, manifest)
 }
 

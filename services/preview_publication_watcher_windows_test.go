@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 	"iofabrik/internal/ldsdkprotocol"
 )
 
@@ -40,7 +39,6 @@ func TestPreviewWindowsPublicationWatcherBoundary(t *testing.T) {
 					manifest.Generator.ConfigurationSHA256 = file.SHA256
 				}
 			}
-			acdpairtest.Sign(&manifest)
 			if err := previewWriteJSON(filepath.Join(output, acdpair.ManifestName), manifest); err != nil {
 				t.Fatal(err)
 			}

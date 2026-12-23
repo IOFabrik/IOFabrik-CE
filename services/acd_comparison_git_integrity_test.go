@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 func acdGitIntegrityFixture(t *testing.T, format string) (string, string) {
@@ -214,7 +213,7 @@ func TestCaptureACDComparisonPreservesEffectiveBlobReplacementIdentity(t *testin
 			var manifest acdpair.Manifest
 			data, err := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
 			if err != nil || json.Unmarshal(data, &manifest) != nil {
-				t.Fatal("read controlled signed manifest")
+				t.Fatal("read controlled manifest")
 			}
 			manifest.Files = nil
 			for _, file := range previewFixtureInventory(t, preview) {
@@ -222,7 +221,6 @@ func TestCaptureACDComparisonPreservesEffectiveBlobReplacementIdentity(t *testin
 					manifest.Files = append(manifest.Files, file)
 				}
 			}
-			acdpairtest.Sign(&manifest)
 			writeBrowseManifest(t, preview, manifest)
 			newRoutine := strings.TrimSpace(actionGit(t, repo, "hash-object", "-w", "--no-filters", routinePath))
 			newManifest := strings.TrimSpace(actionGit(t, repo, "hash-object", "-w", "--no-filters", manifestPath))
