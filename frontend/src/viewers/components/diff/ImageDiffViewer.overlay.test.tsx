@@ -36,16 +36,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Returns the topmost image that is not clipped away at `percent` from the left. */
-function imageAt(container: HTMLElement, percent: number): HTMLImageElement {
-  const visible = Array.from(container.querySelectorAll('img')).filter(image => {
+/** Returns the images that are not clipped away at `percent` from the left. */
+function imagesAt(container: HTMLElement, percent: number): string[][] {
+  return Array.from(container.querySelectorAll('img')).filter(image => {
     const clip = image.style.clipPath;
-    if (!clip) return true;
-    const inset = /^inset\(0(?:px)? ([\d.]+)% 0(?:px)? 0(?:px)?\)$/.exec(clip);
+    const inset = /^inset\(0(?:px)? ([\d.]+)(?:%|px)? 0(?:px)? ([\d.]+)(?:%|px)?\)$/.exec(clip);
     if (!inset) throw new Error(`Unexpected clip path: ${clip}`);
-    return percent < 100 - Number(inset[1]);
-  });
-  return visible[visible.length - 1];
+    return percent > Number(inset[2]) && percent < 100 - Number(inset[1]);
+  }).map(image => [image.src, image.alt]);
 }
 
 function dragTo(container: HTMLElement, percent: number) {
@@ -60,7 +58,7 @@ function dragTo(container: HTMLElement, percent: number) {
   fireEvent.pointerUp(area);
 }
 
-it.each([10, 50, 90])('shows the old image left of the slider and the new image right of it at %s percent', async position => {
+it.each([10, 50, 90])('shows only the old image left of the slider and only the new image right of it at %s percent', async position => {
   const side = (ref: string) => ({ kind: 'ref', ref, path: 'panel.png' }) as const;
   const { container } = render(
     <ImageDiffViewer repoPath="/repo" filePath="panel.png" oldSide={side('a')} newSide={side('b')} cacheContents={false} />,
@@ -70,8 +68,7 @@ it.each([10, 50, 90])('shows the old image left of the slider and the new image 
   dragTo(container, position);
 
   expect(container.querySelector<HTMLElement>('.cursor-col-resize')!.style.left).toBe(`${position}%`);
-  const left = imageAt(container, position - 5);
-  const right = imageAt(container, position + 5);
-  expect([left.src, left.alt]).toEqual([oldUrl, 'Before']);
-  expect([right.src, right.alt]).toEqual([newUrl, 'After']);
+  // Exactly one image per side: a second one would show through transparent areas.
+  expect(imagesAt(container, position - 5)).toEqual([[oldUrl, 'Before']]);
+  expect(imagesAt(container, position + 5)).toEqual([[newUrl, 'After']]);
 });
