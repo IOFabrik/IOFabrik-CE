@@ -193,10 +193,12 @@ After the choices are applied, the merged files decide which ACD is right:
 |---|---|
 | Same as the receiving branch | The ACD from that branch |
 | Same as the incoming branch | The ACD and manifest from the incoming branch |
-| Different from both branches | A rebuild is needed |
+| Different from both branches | A rebuild is needed. Until then, the ACD and manifest from the receiving branch |
 
-The first two rows require a verified preview on both branches. An outdated
-preview can hide changes, so the project is listed as blocked instead.
+In every row, the ACD and the manifest come from the same branch. Git alone can
+mix them, or take a new incoming ACD when the receiving branch was merged
+without one. The first two rows require a verified preview on both branches. An
+outdated preview can hide changes, so the project is listed as blocked instead.
 
 `services/acd_rebuild.go` checks each project that needs a rebuild:
 
@@ -210,7 +212,10 @@ preview can hide changes, so the project is listed as blocked instead.
   listed as a warning only, because a name can match by coincidence.
 
 A failed check names the branch and project, and blocks only the rebuild. The
-merge stays available, in line with the optional-preview policy above.
+message also names the action that makes the branch match. If the project files
+are newer than the ACD, that is **Rebuild ACD**, because **Generate preview**
+would replace them with older content. The merge stays available, in line with
+the optional-preview policy above.
 
 ### Building and saving the ACD
 
@@ -220,10 +225,11 @@ files. The app keeps the ACD and its preview under
 `%LOCALAPPDATA%\IOFabrik\LDSDK\rebuilt\<key>`. The key includes the repository,
 the tree and the project, so a changed branch or choice never selects an earlier
 build. A build survives an app restart. The next build removes folders that are
-older than seven days.
+older than seven days. IOFabrik checks a kept build against its signed manifest
+before each use, and builds it again if a file is missing or damaged.
 
-`OpenBuiltACD` opens a copy in Studio 5000. Changes saved in that copy never
-reach the commit. After the engineer selects **Yes, I verified it**, the merge
+`OpenBuiltACD` opens a new copy in Studio 5000 each time. Changes saved in a copy
+never reach the commit or a later copy. After the engineer selects **Yes, I verified it**, the merge
 adds the ACD and its preview to the resolved tree and checks the stored objects
 with `acdpair.ValidateGroup`. One commit then contains the merged files, the
 ACD and the matching preview. An ACD that the branch stores in Git LFS stays in
@@ -260,15 +266,18 @@ without a new preview is newer than the project files. Object contents never
 change, so each check reads only blobs that it has not seen before.
 
 **Generate preview** on a marked ACD names the project files that would be
-replaced, and changes nothing until the engineer confirms.
+replaced, and changes nothing until the engineer confirms. If the check fails,
+Explorer keeps the last mark and **Generate preview** also asks first.
 
 **Rebuild ACD** on a marked ACD builds from the current commit and uses the same
 helper, checks and verification screen as Local Merge. `PlanSavedRebuild`
-returns the tree to build from. The screen plans again after each status
-refresh, and a different tree makes the built ACD outdated. `SaveRebuiltACD`
-requires a project without unsaved changes and an ACD that no program has open.
-It then saves the ACD and its preview as one new commit on top of the merge. If
-Git stops while it replaces files, IOFabrik restores the last save.
+returns the tree to build from. It refuses a project that cannot be saved now,
+for example without a branch or during a Sync review. The screen plans again
+after each status refresh, and a different tree makes the built ACD outdated.
+`SaveRebuiltACD` requires a project without unsaved changes and an ACD that no
+program has open. It then saves the ACD and its preview as one new commit on top
+of the commit that it checked. A save made meanwhile stops it. If Git stops while
+it replaces files, IOFabrik restores the last save.
 
 To check for missing files, IOFabrik finds the commit that last changed the
 project files. A merge commit records both merged versions. A squash merge does

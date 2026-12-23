@@ -90,8 +90,9 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 		}
 		p.Kept = append(p.Kept, root)
 		kept[name] = p.Conflicts[name].current
-		if conflicted {
-			kept[source] = p.Conflicts[source].current
+		current, onCurrent := sides.entries[0][source]
+		if _, onIncoming := sides.entries[1][source]; onCurrent && onIncoming {
+			kept[source] = current
 		}
 		main := root + "/" + acdpair.ContentRoot + "/" + acdpair.ContentRoot + ".xml"
 		if bothPresent(main) {
@@ -111,7 +112,7 @@ func (p *preparedMerge) keepTargetProjects(runner *CommandRunner, repo string) e
 	p.Tree = tree
 	settled := func(name string) bool { _, ok := kept[name]; return ok }
 	p.Files = slices.DeleteFunc(p.Files, func(file LocalMergeFile) bool {
-		return settled(file.Path) && kept[file.Path] == p.Conflicts[file.Path].current
+		return settled(file.Path) && kept[file.Path] == p.projects.entries[0][file.Path]
 	})
 	p.Stages = slices.DeleteFunc(p.Stages, func(record string) bool {
 		_, name, _ := strings.Cut(record, "\t")
@@ -202,11 +203,19 @@ func (p *preparedMerge) sides(runner *CommandRunner, repo string) (*projectSides
 }
 
 // verified reports whether a side's preview matches its ACD and its own signed
-// record. An ACD outside Git leaves only the record to check.
-func (s *projectSides) verified(side int, source string) bool {
-	_, err := acdpair.ValidateGroup(s.trees[side], source)
+// record. An ACD outside Git leaves only the record to check. The action that
+// makes an unverified side match must never replace newer project files.
+func (s *projectSides) verified(side int, source string) (ok bool, action string) {
+	manifest, err := acdpair.ValidateGroup(s.trees[side], source)
 	_, tracked := s.entries[1-side][source]
-	return err == nil || errors.Is(err, acdpair.ErrSourceMissing) && !tracked
+	missing := errors.Is(err, acdpair.ErrSourceMissing)
+	if err == nil || missing && !tracked {
+		return true, ""
+	}
+	if missing || errors.Is(err, acdpair.ErrSourceMismatch) || acdpair.VerifyManifest(manifest) != nil {
+		return false, "Generate preview"
+	}
+	return false, "Rebuild ACD"
 }
 
 // source returns the ACD path recorded in a side's generated manifest.
@@ -220,32 +229,52 @@ func (s *projectSides) source(side int, root string) string {
 	return manifest.Source.Path
 }
 
-// followSource uses the incoming ACD when the merged files are exactly that
-// branch's project. keepTargetProjects already covers the opposite case.
-func (p *preparedMerge) followSource(runner *CommandRunner, repo, tree string) (string, string) {
-	if len(p.Kept) == 0 {
+// pairACDs takes the ACD and manifest of each merged project from one branch.
+// The incoming pair is right when the merged files are exactly that branch's
+// project. A project that matches neither branch keeps the target's pair, even
+// if only the incoming branch saved a new ACD.
+func (p *preparedMerge) pairACDs(runner *CommandRunner, repo, tree string) (string, string) {
+	if p.Undo {
 		return tree, ""
 	}
 	entries, ok := readLocalMergeTree(runner, repo, tree)
-	sides, err := p.sides(runner, repo)
-	if !ok || err != nil {
+	if !ok {
 		return "", unreadableACD
 	}
 	expected := make(map[string]localMergeEntry)
-	for _, root := range p.Kept {
+	for manifest := range entries {
+		root, isManifest := strings.CutSuffix(manifest, "/"+acdpair.ManifestName)
+		if _, chosen := p.Conflicts[manifest]; chosen || !isManifest || !strings.HasSuffix(root, ".preview") {
+			continue
+		}
+		sides, err := p.sides(runner, repo)
+		if err != nil {
+			return "", unreadableACD
+		}
 		content := projectContent(entries, root)
-		if maps.Equal(content, projectContent(sides.entries[0], root)) || !maps.Equal(content, projectContent(sides.entries[1], root)) {
-			continue
+		current, incoming := maps.Equal(content, projectContent(sides.entries[0], root)), maps.Equal(content, projectContent(sides.entries[1], root))
+		source := sides.source(0, root)
+		if (current || incoming) && !slices.Contains(p.Kept, root) || source == "" || source != sides.source(1, root) {
+			continue // Only one branch changed the project, or its ACD moved.
 		}
-		source := sides.source(1, root)
-		// An unverified side can hold changes that its preview does not show.
-		if !sides.verified(0, source) || !sides.verified(1, source) {
-			continue
-		}
-		for _, name := range []string{source, root + "/" + acdpair.ManifestName} {
-			if entry, found := sides.entries[1][name]; found {
-				expected[name] = entry
+		acd, inGit := entries[source]
+		_, onCurrent := sides.entries[0][source]
+		theirs, onIncoming := sides.entries[1][source]
+		side := 0
+		if _, chosen := p.Conflicts[source]; chosen || onCurrent != onIncoming {
+			if inGit && acd == theirs {
+				side = 1 // The record follows the only ACD, or the one that the engineer chose.
 			}
+		} else if incoming && !current {
+			// An unverified side can hold changes that its preview does not show.
+			currentOK, _ := sides.verified(0, source)
+			if incomingOK, _ := sides.verified(1, source); currentOK && incomingOK {
+				side = 1
+			}
+		}
+		expected[manifest] = sides.entries[side][manifest]
+		if inGit {
+			expected[source] = sides.entries[side][source]
 		}
 	}
 	if len(expected) == 0 {
@@ -289,9 +318,9 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 		}
 		project := ACDRebuild{Project: source, InGit: inGit, Mentions: []DeletedItem{}, Unchecked: []string{}}
 		for side := range names {
-			if project.Blocked == "" && !sides.verified(side, source) {
-				project.Blocked = fmt.Sprintf("The preview of %s on %s does not match its ACD. Generate a new preview on %s, save it, then start the merge again.",
-					path.Base(source), names[side], names[side])
+			if verified, action := sides.verified(side, source); project.Blocked == "" && !verified {
+				project.Blocked = fmt.Sprintf("%s on %s does not match its project files. Select %s on %s, save the result, then start the merge again.",
+					path.Base(source), names[side], action, names[side])
 			}
 		}
 		if project.Blocked == "" {

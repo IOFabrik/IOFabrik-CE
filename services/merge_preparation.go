@@ -36,6 +36,7 @@ type preparedMerge struct {
 	Stages           []string
 	HasPathConflicts bool
 	Kept             []string
+	Undo             bool // Restore reverses a save, so it has no second branch.
 	projects         *projectSides
 }
 
@@ -84,8 +85,11 @@ func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*prep
 // as the incoming version. The first save has an empty tree as its parent.
 func prepareTree(runner *CommandRunner, repo, target, source, explicitBase string) (*preparedMerge, error) {
 	p, err := prepareGitTree(runner, repo, target, source, explicitBase, true)
-	if err != nil || explicitBase != "" {
-		return p, err
+	if err != nil {
+		return nil, err
+	}
+	if p.Undo = explicitBase != ""; p.Undo {
+		return p, nil
 	}
 	if err := p.keepTargetProjects(runner.forMergeRead(), repo); err != nil {
 		return nil, err

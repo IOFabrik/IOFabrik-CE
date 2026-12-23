@@ -16,7 +16,8 @@ export interface PreviewNotificationState {
 
 /** Asks before the older content of an ACD replaces saved project files. */
 export interface PreviewWarning {
-  acd: OutOfDateACD;
+  /** Null when the check failed, so the ACD can be out of date. */
+  acd: OutOfDateACD | null;
   answer: (confirmed: boolean) => void;
 }
 
@@ -34,8 +35,8 @@ export function usePreviewGeneration(repoPath: string | null, refreshAll: () => 
     if (!repoPath || previewRunningRef.current) return false;
     previewRunningRef.current = true;
     // Ask the backend now, because the displayed mark can be older than the last save.
-    const acd = findOutOfDateACD(await GetOutOfDateACDs(repoPath).catch(() => []), filePath, repoPath);
-    if (acd) {
+    const acd = await GetOutOfDateACDs(repoPath).then(acds => findOutOfDateACD(acds, filePath, repoPath), () => null);
+    if (acd !== undefined) {
       const confirmed = await new Promise<boolean>(resolve => {
         pendingAnswer.current = resolve;
         setPreviewWarning({ acd, answer: resolve });

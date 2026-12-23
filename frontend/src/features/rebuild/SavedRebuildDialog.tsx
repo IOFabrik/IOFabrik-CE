@@ -5,6 +5,8 @@ import { PlanSavedRebuild, SaveRebuiltACD } from '../../../bindings/iofabrik/ser
 import { useRepo } from '../../context';
 import { RebuildACDDialog } from './RebuildACDDialog';
 
+const unavailable = 'The project files could not be checked. Refresh the project and try again.';
+
 /** Rebuilds an ACD that is out of date after a merge was already saved. */
 export function SavedRebuildDialog(): JSX.Element | null {
   const { repoPath, rebuildingACD } = useRepo();
@@ -14,34 +16,33 @@ export function SavedRebuildDialog(): JSX.Element | null {
 function SavedRebuild({ repoPath, project }: { repoPath: string; project: string }): JSX.Element | null {
   const { repoStatus, rebuildACD, refreshAll } = useRepo();
   const [plan, setPlan] = useState<ACDRebuildPlan>();
-  const [blockedReason, setBlockedReason] = useState<string>();
+  const [checked, setChecked] = useState<{ status: unknown; plan: ACDRebuildPlan }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const planned = useRef<ACDRebuildPlan>();
+  const checking = useRef(false);
 
   // Plan again after each status refresh, so a changed project is reported before the engineer saves.
+  // One check runs at a time and always counts, because refreshes can arrive faster than a check ends.
   useEffect(() => {
-    let active = true;
-    const unavailable = 'The project files could not be checked. Refresh the project and try again.';
+    if (checking.current || checked?.status === repoStatus) return;
+    checking.current = true;
     void PlanSavedRebuild(repoPath, project).catch(() => ({ success: false, error: unavailable }) as ACDRebuildPlan).then(next => {
-      if (!active) return;
-      if (!planned.current) {
-        if (next.success) {
-          planned.current = next;
-          setPlan(next);
-        } else {
-          toast.error(next.error || unavailable);
-          rebuildACD(null);
-        }
-        return;
-      }
-      setBlockedReason(!next.success ? next.error || unavailable : next.tree === planned.current.tree ? undefined
-        : 'The project changed, so this ACD is outdated. Close this window, then select Rebuild ACD again.');
+      checking.current = false;
+      setChecked({ status: repoStatus, plan: next });
+      if (next.success) setPlan(first => first ?? next);
     });
-    return () => { active = false; };
-  }, [repoPath, project, repoStatus, rebuildACD]);
+  }, [repoPath, project, repoStatus, checked]);
 
-  if (!plan) return null;
+  const cannotStart = !plan && checked ? checked.plan.error || unavailable : undefined;
+  useEffect(() => {
+    if (!cannotStart) return;
+    toast.error(cannotStart);
+    rebuildACD(null);
+  }, [cannotStart, rebuildACD]);
+
+  if (!plan || !checked) return null;
+  const blockedReason = !checked.plan.success ? checked.plan.error || unavailable : checked.plan.tree === plan.tree ? undefined
+    : 'The project changed, so this ACD is outdated. Close this window, then select Rebuild ACD again.';
 
   const save = async (): Promise<void> => {
     setSaving(true);

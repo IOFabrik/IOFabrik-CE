@@ -1,12 +1,14 @@
 package services
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"iofabrik/internal/acdpair"
 )
@@ -62,7 +64,7 @@ func TestSavedRebuildIsOneNewCommitAfterTheMerge(t *testing.T) {
 			if data, err := os.ReadFile(filepath.Join(repo, rebuildACD)); err != nil || acdpair.HashBytes(data) != manifest.Source.Digest {
 				t.Fatalf("the open project does not contain the new ACD: %v", err)
 			}
-			if marked := git.GetOutOfDateACDs(repo); len(marked) != 0 {
+			if marked := savedMarks(t, git, repo); len(marked) != 0 {
 				t.Fatalf("the rebuilt ACD is still marked: %+v", marked)
 			}
 			if again := git.PlanSavedRebuild(repo, rebuildACD); again.Success {
@@ -124,6 +126,42 @@ func TestSavedRebuildStopsBeforeItReplacesFiles(t *testing.T) {
 		t.Fatalf("the plan does not show that the project changed: %+v", changed)
 	} else if !reflect.DeepEqual(changed.Projects[0].Unchecked, []string{uncheckedMissingFiles}) {
 		t.Fatal("an edited project was reported as complete")
+	}
+}
+
+func TestSavedRebuildKeepsASaveMadeMeanwhile(t *testing.T) {
+	builder := rebuildTestService(t)
+	repo, git := mergedWithoutACD(t, false)
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	// Hold the save inside its check of the project, then save in a terminal.
+	git.outOfDate.mu.Lock()
+	saved := make(chan OperationResult)
+	go func() { saved <- git.SaveRebuiltACD(repo, plan.Tree, rebuildACD) }()
+	time.Sleep(time.Second)
+	commitFileAt(t, repo, "notes.txt", "from a terminal", "terminal")
+	terminal := revParse(t, repo, "HEAD")
+	git.outOfDate.mu.Unlock()
+	if result := <-saved; result.Success || !strings.Contains(result.Error, "outdated") {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if revParse(t, repo, "HEAD") != terminal || strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")) != "" {
+		t.Fatal("the rebuild changed a save made meanwhile")
+	}
+}
+
+func TestSavedRebuildIsNotOfferedWhenItCannotBeSaved(t *testing.T) {
+	repo, git := mergedWithoutACD(t, false)
+	runGitCmd(t, repo, "switch", "--detach", "--quiet")
+	if plan := git.PlanSavedRebuild(repo, rebuildACD); plan.Success || !strings.Contains(plan.Error, "Switch to a branch") {
+		t.Fatalf("offered a rebuild without a branch: %+v", plan)
+	}
+	runGitCmd(t, repo, "switch", "--quiet", "main")
+	git.runner.projectWrite = func(string) (func(), error) { return nil, errors.New("a review is waiting") }
+	if plan := git.PlanSavedRebuild(repo, rebuildACD); plan.Success || plan.Error != "a review is waiting" {
+		t.Fatalf("offered a rebuild during a Sync review: %+v", plan)
 	}
 }
 

@@ -57,6 +57,23 @@ it('marks the built ACD as outdated when the project changes', async () => {
   expect(screen.getByRole('button', { name: 'Yes, I verified it' })).toBeDisabled();
 });
 
+it('opens although the project refreshes during the check', async () => {
+  const answers: Array<(value: object) => void> = [];
+  mocks.plan.mockImplementation(() => new Promise(resolve => { answers.push(resolve); }));
+  const view = render(<SavedRebuildDialog />);
+  const refresh = () => { mocks.repo.repoStatus = {}; return act(async () => { view.rerender(<SavedRebuildDialog />); }); };
+  await refresh();
+  await refresh();
+  expect(answers).toHaveLength(1);
+  await act(async () => { answers[0](plan); });
+  expect(screen.getByRole('button', { name: 'Rebuild ACD' })).toBeVisible();
+  // The refreshes during the first check still need one more check.
+  expect(answers).toHaveLength(2);
+  await act(async () => { answers[1]({ ...plan, tree: 'changed' }); });
+  expect(screen.getByText(/this ACD is outdated/)).toBeVisible();
+  expect(answers).toHaveLength(2);
+});
+
 it('explains why a rebuild cannot start', async () => {
   mocks.plan.mockResolvedValue({ success: false, error: 'Save or discard your changes.' });
   await act(async () => { render(<SavedRebuildDialog />); });

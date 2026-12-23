@@ -309,6 +309,13 @@ func TestStudioCopyCannotChangeTheSavedACD(t *testing.T) {
 	if err := os.WriteFile(opened, []byte("changed in Studio 5000"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The engineer verifies what IOFabrik saves, not an earlier edited copy.
+	if result := builder.OpenBuiltACD(repo, plan.Tree, rebuildACD); !result.Success || filepath.Base(opened) != rebuildACD {
+		t.Fatalf("copy was not opened again: %+v, %q", result, opened)
+	}
+	if data, err := os.ReadFile(opened); err != nil || !strings.HasPrefix(string(data), "built from ") {
+		t.Fatalf("an edited copy was opened again: %q, %v", data, err)
+	}
 	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.State != "applied" {
 		t.Fatal(result)
 	}
@@ -337,5 +344,46 @@ func TestOldBuiltACDsAreRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(folder, "recent")); err != nil {
 		t.Fatal("a recent build was removed")
+	}
+}
+
+func TestDamagedBuiltACDIsBuiltAgain(t *testing.T) {
+	builder, repo := rebuildTestService(t), changedOnBoth(t)
+	s := newTestIntegrationService(t)
+	review, plan := planRebuild(t, s, repo)
+	dir, err := builtDirectory(builder.runner, repo, plan.Tree, rebuildACD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builder.openFile = func(string) error { return nil }
+	builds := 0
+	builder.onProgress = func(p ProgressUpdate) {
+		if p.Phase == "build" {
+			builds++
+		}
+	}
+	build := func() {
+		t.Helper()
+		if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+			t.Fatal(built)
+		}
+	}
+	build()
+	for i, name := range []string{ldsdkprotocol.RebuiltACD, "output/" + acdpair.ContentRoot + "/Tags/Speed.xml", "output/" + acdpair.ManifestName} {
+		if err := os.Truncate(filepath.Join(dir, filepath.FromSlash(name)), 1); err != nil {
+			t.Fatal(err)
+		}
+		if result := builder.OpenBuiltACD(repo, plan.Tree, rebuildACD); result.Success {
+			t.Fatalf("opened a build with a damaged %s", name)
+		}
+		if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.Reason != "acd_unavailable" {
+			t.Fatalf("saved a build with a damaged %s: %+v", name, result)
+		}
+		if build(); builds != i+2 {
+			t.Fatalf("a build with a damaged %s was used again", name)
+		}
+	}
+	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.State != "applied" {
+		t.Fatal(result)
 	}
 }

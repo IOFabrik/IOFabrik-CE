@@ -16,17 +16,24 @@ import (
 const uncheckedMissingFiles = "missingFiles"
 
 // PlanSavedRebuild describes the rebuild of a saved project whose ACD is out of
-// date. It changes nothing. A different tree in a later plan means that the
-// project changed, so an ACD built from the first plan is outdated.
+// date. It changes nothing, and refuses a project that cannot be saved now. A
+// different tree in a later plan means that the project changed, so an ACD built
+// from the first plan is outdated.
 func (g *GitService) PlanSavedRebuild(repoPath, project string) ACDRebuildPlan {
 	fail := func(message string) ACDRebuildPlan { return ACDRebuildPlan{OperationResult: failedOp(message)} }
+	if err := g.runner.projectWrite.check(repoPath); err != nil {
+		return fail(err.Error())
+	}
+	if ready := g.requireSaveBranch(repoPath); !ready.Success {
+		return ACDRebuildPlan{OperationResult: ready}
+	}
 	if cleanForReview(g.runner, repoPath) != nil {
 		return fail("Save or discard your changes, and finish any open merge, before you rebuild an ACD.")
 	}
 	runner := g.runner.forMergeRead()
 	tree := localMergeRevision(runner, repoPath, "HEAD", "tree")
 	entries, ok := readLocalMergeTree(runner, repoPath, tree)
-	outOfDate, err := g.outOfDateACDs(repoPath)
+	outOfDate, err := g.GetOutOfDateACDs(repoPath)
 	if !ok || err != nil {
 		return fail("The project files could not be checked. Refresh the project and try again.")
 	}
@@ -44,7 +51,9 @@ func (g *GitService) PlanSavedRebuild(repoPath, project string) ACDRebuildPlan {
 		content := projectContent(entries, root)
 		current, incoming := projectContent(sides.entries[0], root), projectContent(sides.entries[1], root)
 		// A version that does not match its own ACD can already be incomplete.
-		if sides.verified(0, project) && sides.verified(1, project) {
+		currentOK, _ := sides.verified(0, project)
+		incomingOK, _ := sides.verified(1, project)
+		if currentOK && incomingOK {
 			missing, err := merge.missingFile(runner, repoPath, root, content, current, incoming)
 			if err != nil {
 				return fail(unreadableACD)
@@ -84,19 +93,18 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		return failedOp(guardErr.Error())
 	}
 	defer finishWrite()
-	if ready := g.requireSaveBranch(repoPath); !ready.Success {
-		return ready
-	}
+	runner := g.runner.forMergeRead()
+	// The new commit follows the save that is checked here, never a later one.
+	head := localMergeRevision(runner, repoPath, "HEAD", "commit")
 	plan := g.PlanSavedRebuild(repoPath, project)
 	if !plan.Success {
 		return plan.OperationResult
 	}
+	const outdated = "The project changed after this ACD was built, so the new ACD is outdated. Select Rebuild ACD again."
 	if plan.Tree != tree || plan.Projects[0].Blocked != "" {
-		return failedOp("The project changed after this ACD was built, so the new ACD is outdated. Select Rebuild ACD again.")
+		return failedOp(outdated)
 	}
 	name := path.Base(project)
-	runner := g.runner.forMergeRead()
-	head := localMergeRevision(runner, repoPath, "HEAD", "commit")
 	result, outside, failure := addBuiltACDs(runner, repoPath, tree, []string{project})
 	if failure != "" {
 		return failedOp(failure)
@@ -113,7 +121,10 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 	merged := g.runner.forGitOperation().RunGit(repoPath, "-c", mergeOptionsKey(localMergeHead(runner, repoPath))+"=",
 		"merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", strings.TrimSpace(commit.Stdout))
 	if !merged.Success {
-		if localMergeRevision(runner, repoPath, "HEAD", "commit") == head && g.restoreProject(repoPath, project, result) {
+		if localMergeRevision(runner, repoPath, "HEAD", "commit") != head {
+			return failedOp(outdated) // Git refuses before it changes any file.
+		}
+		if g.restoreProject(repoPath, project, result) {
 			return failedOp(fmt.Sprintf("%s was not replaced. Close it in Studio 5000, then try again.", name))
 		}
 		return failedOp(fmt.Sprintf("%s was not saved, and some project files changed. Close Studio 5000, then select Discard All to return to your last save.", name))
