@@ -478,10 +478,14 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	} else {
 		err = s.savePreparedReview(&session)
 	}
+	message := "Saved locally. Choose Sync to share this result."
 	if err != nil {
 		session.Error = err.Error()
 	} else if session.isRestore() {
 		return s.closeLocalReview(session, "Restore saved on this computer.")
+	} else {
+		// Recovery saves these files if the app stops before the next store.save.
+		message += savedOutsideGit(repo, session.OutsideACDs)
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {
@@ -492,7 +496,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.Error != "" {
 		return failedOp(session.Error)
 	}
-	return successOp("Saved locally. Choose Sync to share this result." + savedOutsideGit(repo, session.OutsideACDs))
+	return successOp(message)
 }
 
 // Only after choices are frozen, ask Git to open a two-parent merge without

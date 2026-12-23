@@ -254,7 +254,9 @@ the ACD in one commit. The engineer selects **Sync** again to share it.
 
 The review records which ACDs the engineer confirmed. If the save stops after
 the files are fixed, a retry saves the same files and does not need the kept
-build. The decision about the ACD can then change only after **Cancel Sync**.
+build. The decision about the ACD can then change only after **Cancel Sync**. If
+the app stops right after the commit, the next start saves an ACD that Git does
+not track beside the project.
 Before IOFabrik writes files, it checks that no other program has an affected
 ACD open. If one does, no file changes, and the engineer can close it and try
 again.

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -216,9 +217,30 @@ func TestSyncRetrySavesAnACDOutsideGitAfterARestart(t *testing.T) {
 	if result := service.FinishSession(session.SessionID); !result.Success || !strings.Contains(result.Message, "Line-rebuilt.ACD") {
 		t.Fatalf("the retry lost the new ACD: %+v", result)
 	}
-	if data, err := os.ReadFile(filepath.Join(fixture.local, "Line-rebuilt.ACD")); err != nil || !strings.HasPrefix(string(data), "built from ") {
-		t.Fatalf("unexpected ACD: %q, %v", data, err)
+	beside := filepath.Join(fixture.local, "Line-rebuilt.ACD")
+	requireACD := func() {
+		t.Helper()
+		if data, err := os.ReadFile(beside); err != nil || !strings.HasPrefix(string(data), "built from ") {
+			t.Fatalf("unexpected ACD: %q, %v", data, err)
+		}
 	}
+	requireACD()
+	// The app can also stop between the commit and this file.
+	stopped, err := service.store.load(session.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped.State, stopped.FeatureOIDAfterMerge = integrationStateApplying, ""
+	if err := errors.Join(service.store.save(stopped), os.Remove(beside)); err != nil {
+		t.Fatal(err)
+	}
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result)
+	}
+	if recovered := service.GetProjectSession(fixture.local); !recovered.CanShare {
+		t.Fatalf("the saved merge was not recognized: %+v", recovered)
+	}
+	requireACD()
 }
 
 func TestSyncWithoutANewACDMarksTheProject(t *testing.T) {
