@@ -67,11 +67,11 @@ export type FileStatusType = typeof FILE_STATUS[keyof typeof FILE_STATUS];
 
 // Tailwind color classes for each file status
 export const FILE_STATUS_COLORS: Record<FileStatusType, string> = {
-  [FILE_STATUS.ADDED]: 'text-green-400',
-  [FILE_STATUS.MODIFIED]: 'text-yellow-400',
-  [FILE_STATUS.DELETED]: 'text-red-400',
-  [FILE_STATUS.RENAMED]: 'text-blue-400',
-  [FILE_STATUS.UNTRACKED]: 'text-gray-400',
+  [FILE_STATUS.ADDED]: 'text-theme-added',
+  [FILE_STATUS.MODIFIED]: 'text-theme-modified',
+  [FILE_STATUS.DELETED]: 'text-theme-removed',
+  [FILE_STATUS.RENAMED]: 'text-theme-accent',
+  [FILE_STATUS.UNTRACKED]: 'text-theme-secondary',
 };
 
 // ============================================================================

@@ -10,9 +10,9 @@ const buttonVariants = cva(
       variant: {
         default: "bg-blue-600 text-white hover:bg-blue-500",
         secondary: "bg-theme-muted text-theme-primary hover:opacity-80",
-        ghost: "text-theme-secondary hover-bg-theme-interactive hover:text-theme-primary",
+        ghost: "text-theme-secondary hover:bg-theme-hover hover:text-theme-primary",
         destructive: "bg-red-600 text-white hover:bg-red-500",
-        outline: "bg-theme-subtle text-theme-primary hover-bg-theme-interactive",
+        outline: "bg-theme-elevated text-theme-primary hover:bg-theme-hover",
       },
       size: {
         default: "h-8 px-3 py-1.5",

@@ -34,7 +34,7 @@ export const DataTypeTable = memo(function DataTypeTable({
     return (
       <button
         type="button"
-        className="rounded-sm text-left underline decoration-transparent underline-offset-2 transition-colors hover:decoration-current focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary"
+        className="rounded-sm text-left underline decoration-transparent underline-offset-2 transition-colors hover:decoration-current focus-visible:outline-none focus-visible:ring-1"
         style={{ color: 'var(--color-accent-primary)' }}
         onClick={() => onDataTypeSelect(target)}
         title={`Open ${target.name}`}

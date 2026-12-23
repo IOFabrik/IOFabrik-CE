@@ -100,7 +100,7 @@ class ViewerErrorBoundary extends Component<ViewerErrorBoundaryProps, ViewerErro
           
           <button
             onClick={this.resetError}
-            className="flex items-center gap-2 px-4 py-2 bg-theme-subtle hover:bg-theme-muted rounded-md text-sm text-theme-primary transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-theme-elevated hover:bg-theme-muted rounded-md text-sm text-theme-primary transition-colors"
           >
             <RotateCcw size={ICON_SIZES.sm} />
             Try Again

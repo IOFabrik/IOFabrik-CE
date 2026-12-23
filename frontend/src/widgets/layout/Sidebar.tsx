@@ -101,7 +101,7 @@ export function SidebarPanel({ title, children, keepMounted = false, childScroll
   return (
     <aside
       hidden={sidebarCollapsed}
-      className={sidebarCollapsed ? 'hidden' : 'bg-theme-surface border-r border-shell-divider flex flex-col shrink-0 relative [&:has(#change-request-changed-files:focus)]:border-theme-accent-strong'}
+      className={sidebarCollapsed ? 'hidden' : 'bg-theme-surface border-r border-shell-divider flex flex-col shrink-0 relative [&:has(#change-request-changed-files:focus)]:border-theme-accent'}
       style={{ width: sidebarWidth }}
     >
       {/* View header */}

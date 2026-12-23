@@ -28,18 +28,6 @@ function levelLabel(level: string): string {
   return (level || 'info').toUpperCase().padEnd(5);
 }
 
-/** Category → badge color classes */
-function categoryBadge(category: string): string {
-  switch (category) {
-    case 'command': return 'bg-cyan-500/15 text-cyan-400';
-    case 'method': return 'bg-purple-500/15 text-purple-400';
-    case 'error': return 'bg-red-500/15 text-red-400';
-    case 'lifecycle': return 'bg-green-500/15 text-green-400';
-    case 'event': return 'bg-yellow-500/15 text-yellow-400';
-    default: return 'bg-gray-500/15 text-gray-400';
-  }
-}
-
 /** Format timestamp to HH:MM:SS.mmm */
 function formatTime(ts: any): string {
   if (!ts) return '--:--:--';
@@ -85,7 +73,7 @@ function LogEntryRow({ entry }: LogEntryRowProps): JSX.Element {
       data-log-row
       className={`
         border-b border-theme-default/50 text-[11px] leading-relaxed select-text
-        ${entry.level === 'error' ? 'bg-red-500/5' : ''}
+        border-l-2 ${entry.level === 'error' ? 'border-l-theme-error' : 'border-l-transparent'}
         ${expanded ? 'bg-theme-surface/50' : 'hover:bg-theme-surface/30'}
       `}
     >
@@ -113,7 +101,7 @@ function LogEntryRow({ entry }: LogEntryRowProps): JSX.Element {
         </span>
 
         {/* Category badge */}
-        <span className={`shrink-0 px-1.5 py-0 rounded text-[10px] ${categoryBadge(entry.category as string)}`}>
+        <span className={`shrink-0 px-1.5 py-0 text-[10px] ${entry.category === 'error' ? 'text-theme-error' : 'text-theme-secondary'}`}>
           {entry.category}
         </span>
 

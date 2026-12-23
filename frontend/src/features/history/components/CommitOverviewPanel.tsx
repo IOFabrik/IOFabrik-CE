@@ -14,7 +14,7 @@ import {
   ChevronLeft,
   RotateCcw,
 } from 'lucide-react';
-import { ICON_SIZES } from '../../../shared/constants';
+import { FILE_STATUS_COLORS, ICON_SIZES } from '../../../shared/constants';
 import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import type {
   BranchList,
@@ -217,9 +217,9 @@ const CommitHeader = memo(function CommitHeader({
   }, [commit.date, commit.relativeDate]);
 
   return (
-    <div className="border-b border-theme-default bg-fb-base">
+    <div className="border-b border-theme-default bg-theme-base">
       {onBack && (
-        <div className="px-4 py-2 border-b border-theme-muted/50">
+        <div className="px-4 py-2 border-b border-theme-default/50">
           <Button variant="ghost" size="sm" onClick={onBack}>
             <ChevronLeft style={iconStyle} />
             <span>Back to commit</span>
@@ -251,7 +251,7 @@ const CommitHeader = memo(function CommitHeader({
           )}
         </div>
         <div className="flex items-center flex-wrap gap-2 text-xs text-theme-muted">
-          <span className={`px-2 py-0.5 rounded-full border ${isMergeCommit ? 'border-blue-500/50 text-blue-400 bg-blue-500/10' : 'border-theme-default text-theme-secondary bg-theme-muted/30'}`}>
+          <span className={`px-2 py-0.5 rounded-full border ${isMergeCommit ? 'border-shell-divider text-theme-primary' : 'border-theme-default text-theme-secondary bg-theme-muted/30'}`}>
             {isMergeCommit ? 'Merged changes' : 'Saved snapshot'}
           </span>
           <span className="px-2 py-0.5 rounded-full border border-theme-default text-theme-secondary bg-theme-muted/20">
@@ -302,12 +302,7 @@ interface CommitFileListProps {
 }
 
 const CommitFileList = memo(function CommitFileList({ files, onFileSelect, onRestoreFile, operationInProgress }: CommitFileListProps): JSX.Element {
-  const statusColors: Record<string, string> = {
-    added: 'text-green-400',
-    modified: 'text-yellow-400',
-    deleted: 'text-red-400',
-    renamed: 'text-blue-400',
-  };
+  const statusColors: Record<string, string> = FILE_STATUS_COLORS;
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(() => new Set());
 
   const allSelected = files.length > 0 && files.every((file) => selectedFiles.has(getCommitFileKey(file)));
@@ -342,13 +337,13 @@ const CommitFileList = memo(function CommitFileList({ files, onFileSelect, onRes
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div className="px-4 py-2 text-xs text-theme-muted uppercase tracking-wide border-b border-theme-muted/50 bg-fb-base shrink-0">
+      <div className="px-4 py-2 text-xs text-theme-muted uppercase tracking-wide border-b border-theme-default/50 bg-theme-base shrink-0">
         Changed Files
       </div>
-      <div className="flex-1 min-h-0 overflow-auto bg-fb-base">
+      <div className="flex-1 min-h-0 overflow-auto bg-theme-base">
         <Table>
-          <TableHeader className="bg-fb-base">
-            <TableRow className="hover:bg-fb-base">
+          <TableHeader className="bg-theme-base">
+            <TableRow className="hover:bg-theme-base">
               <TableHead className="h-8 w-12 py-1.5">
                 <input
                   type="checkbox"
@@ -523,7 +518,7 @@ function CommitOverviewPanel({
 
   if (selectedFilePath && (currentDiff || repoPath)) {
     return (
-      <div className="flex flex-col h-full min-h-0 bg-fb-base">
+      <div className="flex flex-col h-full min-h-0 bg-theme-base">
         <CommitHeader
           commit={commit}
           branchName={branchName}
@@ -555,7 +550,7 @@ function CommitOverviewPanel({
   }
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-fb-base">
+    <div className="flex flex-col h-full min-h-0 bg-theme-base">
       <CommitHeader
         commit={commit}
         branchName={branchName}

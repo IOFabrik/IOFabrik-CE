@@ -152,7 +152,7 @@ function ToolbarBtn({ active, disabled, onClick, title, children }: ToolbarBtnPr
       title={title}
       className={`p-1.5 rounded transition-colors ${
         active
-          ? 'bg-theme-accent/20 text-theme-accent'
+          ? 'bg-theme-muted text-theme-accent'
           : 'text-theme-muted hover:text-theme-primary hover:bg-theme-elevated'
       } ${
         disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
@@ -285,7 +285,7 @@ const SideBySideView = memo(function SideBySideView({ oldFile, newFile }: SideBy
       </div>
 
       {/* Divider */}
-      <div className="w-px bg-theme-default shrink-0" />
+      <div className="w-px bg-(--color-shell-divider) shrink-0" />
 
       {/* New (After) */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -861,7 +861,7 @@ function Model3DDiffViewer({
           </ToolbarBtn>
 
           {/* Controls hint */}
-          <span className="text-xs text-theme-muted/60 hidden sm:inline">
+          <span className="text-xs text-theme-secondary hidden sm:inline">
             Orbit: drag · Zoom: scroll · Pan: right-drag
           </span>
         </div>

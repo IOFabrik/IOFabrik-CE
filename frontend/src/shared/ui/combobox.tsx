@@ -120,7 +120,7 @@ function Combobox({
                   setOpen(false);
                   action.onSelect();
                 }}
-                className="mt-1 cursor-pointer rounded-md bg-theme-subtle px-3 py-2 text-sm text-theme-secondary data-[selected=true]:bg-theme-hover"
+                className="mt-1 cursor-pointer rounded-md bg-theme-elevated px-3 py-2 text-sm text-theme-secondary data-[selected=true]:bg-theme-hover"
               >
                 {action.label}
               </Command.Item>

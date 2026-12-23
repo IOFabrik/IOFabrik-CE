@@ -27,7 +27,7 @@ function AccountFeatureGate({
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-theme-primary font-medium">{title}</h3>
-            <Badge variant="outline" className="border-blue-500/40 text-blue-400">
+            <Badge variant="outline">
               Account scoped
             </Badge>
           </div>
@@ -36,17 +36,17 @@ function AccountFeatureGate({
       </div>
 
       {isAuthenticated ? (
-        <div className="mb-4 flex items-start gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-          <ShieldCheck size={ICON_SIZES.md} className="text-emerald-400 shrink-0 mt-0.5" />
+        <div className="mb-4 flex items-start gap-3 rounded-lg border border-theme-default bg-theme-elevated px-4 py-3">
+          <ShieldCheck size={ICON_SIZES.md} className="text-theme-success shrink-0 mt-0.5" />
           <div>
             <p className="text-sm font-medium text-theme-primary">Account connected</p>
             <p className="text-sm text-theme-muted mt-1">{readyMessage}</p>
           </div>
         </div>
       ) : (
-        <div className="mb-4 flex items-start justify-between gap-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+        <div className="mb-4 flex items-start justify-between gap-4 rounded-lg border border-theme-default bg-theme-elevated px-4 py-3">
           <div className="flex items-start gap-3">
-            <Lock size={ICON_SIZES.md} className="text-amber-400 shrink-0 mt-0.5" />
+            <Lock size={ICON_SIZES.md} className="text-theme-warning shrink-0 mt-0.5" />
             <div>
               <p className="text-sm font-medium text-theme-primary">
                 {isAuthAvailable ? 'IOFabrik account required' : 'Account sign-in unavailable in this build'}

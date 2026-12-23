@@ -69,7 +69,7 @@ function LogFilterBar({
             className={`
               px-2 py-0.5 text-[11px] rounded transition-colors
               ${activeCategory === id
-                ? 'bg-blue-600/20 text-blue-400 font-medium'
+                ? 'bg-theme-muted text-theme-primary font-medium'
                 : 'text-theme-muted hover:text-theme-secondary hover:bg-theme-muted/50'
               }
             `}

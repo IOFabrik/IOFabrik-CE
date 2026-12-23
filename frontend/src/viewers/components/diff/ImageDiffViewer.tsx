@@ -102,7 +102,7 @@ function ToolbarBtn({ active, disabled, onClick, title, children }: ToolbarBtnPr
       title={title}
       className={`p-1.5 rounded transition-colors ${
         active
-          ? 'bg-theme-accent/20 text-theme-accent'
+          ? 'bg-theme-muted text-theme-accent'
           : 'text-theme-muted hover:text-theme-primary hover:bg-theme-elevated'
       } ${
         disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
@@ -305,7 +305,7 @@ const SideBySideView = memo(function SideBySideView({
       </div>
 
       {/* Divider */}
-      <div className="w-px bg-theme-default shrink-0" />
+      <div className="w-px bg-(--color-shell-divider) shrink-0" />
 
       {/* New image */}
       <div className="flex-1 flex flex-col items-center gap-2 min-w-0">
@@ -494,10 +494,10 @@ const OverlayView = memo(function OverlayView({ oldUrl, newUrl }: OverlayProps) 
         </div>
 
         {/* Side labels */}
-        <span className="absolute top-2 left-2 text-[10px] font-semibold uppercase tracking-wider bg-blue-500/80 text-white px-1.5 py-0.5 rounded">
+        <span className="absolute top-2 left-2 text-[10px] font-semibold uppercase tracking-wider bg-theme-elevated text-theme-primary px-1.5 py-0.5 rounded">
           Before
         </span>
-        <span className="absolute top-2 right-2 text-[10px] font-semibold uppercase tracking-wider bg-green-500/80 text-white px-1.5 py-0.5 rounded">
+        <span className="absolute top-2 right-2 text-[10px] font-semibold uppercase tracking-wider bg-theme-elevated text-theme-primary px-1.5 py-0.5 rounded">
           After
         </span>
       </div>

@@ -102,14 +102,14 @@ function RepoRow({
     <button
       type="button"
       onClick={onSelect}
-      className={`w-full text-left px-3 py-2.5 flex items-center gap-3 transition-colors rounded ${
+      className={`w-full text-left px-3 py-2.5 flex items-center gap-3 transition-colors rounded border border-l-2 border-transparent ${
         isSelected
-          ? 'bg-blue-600/20 border border-blue-500/40'
-          : 'hover-bg-theme-interactive border border-transparent'
+          ? 'border-l-theme-accent bg-theme-muted'
+          : 'hover:bg-theme-hover'
       }`}
     >
       {repo.private ? (
-        <Lock size={13} className="text-yellow-400 shrink-0" />
+        <Lock size={13} className="text-theme-muted shrink-0" />
       ) : (
         <Globe size={13} className="text-theme-muted shrink-0" />
       )}
@@ -119,13 +119,13 @@ function RepoRow({
           {repo.fullName}
         </p>
         {repo.description && (
-          <p className="text-xs text-theme-muted truncate mt-0.5">
+          <p className="text-xs text-theme-secondary truncate mt-0.5">
             {repo.description}
           </p>
         )}
       </div>
 
-      <div className="flex items-center gap-3 shrink-0 text-xs text-theme-muted">
+      <div className="flex items-center gap-3 shrink-0 text-xs text-theme-secondary">
         {repo.language && (
           <span className="hidden sm:inline">{repo.language}</span>
         )}
@@ -434,9 +434,9 @@ function CloneProjectPage(): JSX.Element {
 
         {/* Error banner */}
         {(repoLoadError || cloneError) && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 flex items-start gap-3 mb-6">
-            <AlertCircle className="text-red-400 shrink-0 mt-0.5" size={16} />
-            <span className="text-red-400 text-sm">{repoLoadError || cloneError}</span>
+          <div className="border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated rounded-lg p-4 flex items-start gap-3 mb-6">
+            <AlertCircle className="text-theme-error shrink-0 mt-0.5" size={16} />
+            <span className="text-theme-primary text-sm">{repoLoadError || cloneError}</span>
           </div>
         )}
 
@@ -477,8 +477,8 @@ function CloneProjectPage(): JSX.Element {
                   GitHub Account
                 </label>
                 {isLoggedIn ? (
-                  <div className="flex items-center gap-2 bg-green-500/10 border border-green-500/20 rounded px-3 py-2">
-                    <Check size={14} className="text-green-400" />
+                  <div className="flex items-center gap-2 border border-theme-default bg-theme-elevated rounded px-3 py-2">
+                    <Check size={14} className="text-theme-success" />
                     <Github size={14} className="text-theme-secondary" />
                     <span className="min-w-0 truncate text-sm text-theme-primary">@{ghUsername}</span>
                     <div className="ml-auto flex flex-wrap justify-end gap-2">
@@ -581,9 +581,9 @@ function CloneProjectPage(): JSX.Element {
 
                   {/* Selected repo summary */}
                   {selectedRepo && (
-                    <div className="flex items-center gap-2 bg-blue-500/10 border border-blue-500/20 rounded-lg px-3 py-2">
-                      <Check size={14} className="text-blue-400 shrink-0" />
-                      <span className="text-blue-400 text-xs truncate">
+                    <div className="flex items-center gap-2 border border-theme-default bg-theme-elevated rounded-lg px-3 py-2">
+                      <Check size={14} className="text-theme-accent shrink-0" />
+                      <span className="text-theme-primary text-xs truncate">
                         Selected: <strong>{selectedRepo.fullName}</strong>
                       </span>
                     </div>
