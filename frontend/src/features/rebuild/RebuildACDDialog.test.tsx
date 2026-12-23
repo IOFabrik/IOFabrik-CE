@@ -96,6 +96,8 @@ describe('rebuild an ACD', () => {
     const { rerender } = show([{ ...project, mentions }]);
     expect(screen.getByRole('listitem')).toHaveTextContent('OldTimer in Programs/Main/Routine.xml');
     await press('Rebuild ACD');
+    expect(screen.getByText('Verified')).toBeVisible();
+    expect(screen.getByRole('listitem')).toHaveTextContent('OldTimer in Programs/Main/Routine.xml');
     await press('Open copy in Studio 5000');
     rerender(<RebuildACDDialog repoPath="/project" plan={{ success: true, tree: 'merged', projects: [project] } as never} reason=""
       skip={{ label: 'Merge without ACD', note: () => '' }} closeLabel="Back to review" saving={false}

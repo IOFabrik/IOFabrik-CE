@@ -119,15 +119,6 @@ export function RebuildACDDialog({
             Git does not track this ACD, so IOFabrik leaves it unchanged. The new ACD is saved beside it as {name.replace(/\.[^.]+$/, '')}-rebuilt.ACD.
           </p>}
           {skip && <p>{skip.note(project)}</p>}
-          {project.mentions.length > 0 && <div>
-            <p className="font-medium text-theme-primary">Deleted items that the merged files still mention</p>
-            <p>A name can match by coincidence. Check these items before you save.</p>
-            <ul className="mt-1 list-disc pl-5">
-              {project.mentions.map(item => <li key={item.name} className="break-words">
-                {item.name} in {item.files.map(contentName).join(', ')}
-              </li>)}
-            </ul>
-          </div>}
         </>}
         {stage.name === 'building' && <p role="status" className="flex items-center gap-2">
           <Loader2 size={ICON_SIZES.sm} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" /> {stage.message}
@@ -148,6 +139,15 @@ export function RebuildACDDialog({
           <p className="font-medium text-theme-primary">Files that differ</p>
           <ul className="mt-1 list-disc pl-5">
             {stage.differences.map(item => <li key={item} className="break-words">{contentName(item)}</li>)}
+          </ul>
+        </div>}
+        {project.mentions.length > 0 && <div>
+          <p className="font-medium text-theme-primary">Deleted items that the merged files still mention</p>
+          <p>A name can match by coincidence. Check these items before you save.</p>
+          <ul className="mt-1 list-disc pl-5">
+            {project.mentions.map(item => <li key={item.name} className="break-words">
+              {item.name} in {item.files.map(contentName).join(', ')}
+            </li>)}
           </ul>
         </div>}
         {blockedReason && !saving && <p role="status">{blockedReason}</p>}
