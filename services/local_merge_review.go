@@ -563,7 +563,7 @@ func (p *preparedMerge) resolveTree(runner *CommandRunner, repo string, choices 
 		return "", invalid
 	}
 	if len(choices) == 0 {
-		return p.followSource(runner, repo, p.Tree)
+		return p.pairACDs(runner, repo, p.Tree)
 	}
 	seen := make(map[string]bool, len(choices))
 	expected := make(map[string]localMergeEntry)
@@ -605,7 +605,7 @@ func (p *preparedMerge) resolveTree(runner *CommandRunner, repo string, choices 
 	if failure != "" {
 		return "", failure
 	}
-	return p.followSource(runner, repo, tree)
+	return p.pairACDs(runner, repo, tree)
 }
 
 func writeReviewedTree(runner *CommandRunner, repo, original string, expected map[string]localMergeEntry) (string, string) {

@@ -192,10 +192,12 @@ After the choices are applied, the merged files decide which ACD is right:
 |---|---|
 | Same as the receiving branch | The ACD from that branch |
 | Same as the incoming branch | The ACD and manifest from the incoming branch |
-| Different from both branches | A rebuild is needed |
+| Different from both branches | A rebuild is needed. Until then, the ACD and manifest from the receiving branch |
 
-The first two rows require a verified preview on both branches. An outdated
-preview can hide changes, so the project is listed as blocked instead.
+In every row, the ACD and the manifest come from the same branch. Git alone can
+mix them, or take a new incoming ACD when the receiving branch was merged
+without one. The first two rows require a verified preview on both branches. An
+outdated preview can hide changes, so the project is listed as blocked instead.
 
 `services/acd_rebuild.go` checks each project that needs a rebuild:
 
@@ -209,7 +211,10 @@ preview can hide changes, so the project is listed as blocked instead.
   listed as a warning only, because a name can match by coincidence.
 
 A failed check names the branch and project, and blocks only the rebuild. The
-merge stays available, in line with the optional-preview policy above.
+message also names the action that makes the branch match. If the project files
+are newer than the ACD, that is **Rebuild ACD**, because **Generate preview**
+would replace them with older content. The merge stays available, in line with
+the optional-preview policy above.
 
 ## Capability and licensing
 
