@@ -206,15 +206,16 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
+		saved, undo := saveOutsideGit(draft.repoPath, outside)
 		if !draft.advanceTarget(runner, message, result) {
+			undo()
 			if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 				return status
 			}
 			return localMergeStatus("blocked", "ref_locked", "The target branch is busy. Wait for the other operation to finish, then try again.")
 		}
-		status = localMergeStatus("applied", "", fmt.Sprintf("Merge saved on %s.", draft.review.TargetBranch))
+		status = localMergeStatus("applied", "", fmt.Sprintf("Merge saved on %s.", draft.review.TargetBranch)+saved)
 		status.ResultRevision = result
-		status.Message += savedOutsideGit(draft.repoPath, outside)
 		s.publishMutation(draft.repoPath)
 	}
 	s.mu.Lock()
