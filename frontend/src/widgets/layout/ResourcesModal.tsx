@@ -43,7 +43,7 @@ function ResourceOption({
       onClick={onClick}
       className="group flex w-full items-center gap-3 rounded-md border border-theme-default bg-theme-elevated p-3 text-left transition-colors hover:bg-theme-hover"
     >
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-500 dark:text-blue-400">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center text-theme-secondary">
         <Icon style={iconStyle} aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1">

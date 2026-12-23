@@ -35,7 +35,7 @@ function ProjectDefaultBranchModal(): JSX.Element | null {
             <Select value={branch} onValueChange={setBranch} options={options} placeholder="Choose a branch" />
           </> : <EmptyState customMessage="No available branches. Get the project's branches, then refresh and try again." />}
         </div>
-        {projectDefaultBranchError && <p role="alert" className="px-6 text-sm text-red-400">{projectDefaultBranchError}</p>}
+        {projectDefaultBranchError && <p role="alert" className="px-6 text-sm text-theme-error">{projectDefaultBranchError}</p>}
         <DialogFooter>
           <Button variant="secondary" disabled={isSavingProjectDefaultBranch} onClick={cancelProjectDefaultBranchSelection}>Cancel</Button>
           <Button disabled={isSavingProjectDefaultBranch || !branch || !prompt.choices.includes(branch)} onClick={handleConfirm}>{isSavingProjectDefaultBranch ? 'Saving...' : 'Use as fallback'}</Button>

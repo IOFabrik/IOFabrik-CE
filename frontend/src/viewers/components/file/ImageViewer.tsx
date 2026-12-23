@@ -206,7 +206,7 @@ function ImageViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-theme-secondary gap-3">
-        <AlertCircle size={ICON_SIZES.lg} className="text-red-400" />
+        <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
         <div className="text-center max-w-md">
           <p className="text-theme-primary font-medium mb-1">Cannot display image</p>
           <p className="text-sm">{error}</p>
@@ -243,7 +243,7 @@ function ImageViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
       {metaParts.length > 0 && (
         <div className="flex items-center justify-between px-4 py-1.5 bg-viewer-header border-b border-theme-default text-xs text-theme-muted shrink-0">
           <span>{metaParts.join('  •  ')}</span>
-          <span className="text-theme-muted/60">Click image to preview</span>
+          <span className="text-theme-secondary">Click image to preview</span>
         </div>
       )}
 

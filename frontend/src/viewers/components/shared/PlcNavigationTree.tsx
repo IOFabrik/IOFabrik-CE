@@ -78,7 +78,7 @@ function NavigationTree<Node extends NavigationEntry<Node>>({
           const Icon = getIcon(node, expanded);
           const Chevron = expanded ? ChevronDown : ChevronRight;
           return <div key={path} className={cn('flex h-7 w-full items-center border-l-2',
-            selected ? 'border-accent-primary bg-theme-muted' : 'border-transparent',
+            selected ? 'border-theme-accent bg-theme-muted' : 'border-transparent',
             row.start !== undefined && 'absolute left-0 top-0')}
             style={{ paddingLeft: depth * 16, transform: row.start !== undefined ? `translateY(${row.start}px)` : undefined }}>
             {expandable ? <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0"

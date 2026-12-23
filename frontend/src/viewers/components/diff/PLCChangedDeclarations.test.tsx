@@ -94,4 +94,4 @@ it.each(scenarios)('shows only Tag10 through the $format viewer for one edit in 
     expect(bridge.acd).not.toHaveBeenCalled();
   }
   expect(bridge.other).not.toHaveBeenCalled();
-}, 15_000);
+});

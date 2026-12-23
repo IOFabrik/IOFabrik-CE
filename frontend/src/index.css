@@ -35,6 +35,13 @@
   .skeleton::after { animation: none; display: none; }
 }
 
+@layer base {
+  /* Hints in every input, including the viewer package's table filters. */
+  ::placeholder {
+    color: var(--color-text-placeholder);
+  }
+}
+
 /* Shared by app checkboxes and the pinned L5X viewer's native controls. */
 input[type="checkbox"] {
   accent-color: var(--color-accent-primary);
@@ -52,193 +59,117 @@ input[type="checkbox"] {
   display: none !important;
 }
 
-/* Light theme (default) */
+/* App palette. Each status color has one tone for text and marks, and one solid
+   fill. Both tones are readable on every surface and on each other.
+   In dark, muted text is too faint on the muted background and the status fills.
+   Text there, such as in hovered rows, uses the secondary color, or the primary color
+   on the info fill. Icons may stay muted. */
 :root {
   /* Native controls follow the resolved app theme, including viewer controls. */
   color-scheme: light;
 
-  /* Backgrounds */
   --color-bg-base: #FFFFFF;
   --color-bg-surface: #F5F5F6;
   --color-bg-elevated: #EAEAEC;
   --color-bg-muted: #E1E1E4;
-  --color-bg-subtle: #EAEAEC;
   --color-bg-inverted: #1D1D1E;
-  
-  /* Text */
+  --color-shell-divider: var(--color-bg-muted);
+
   --color-text-primary: theme(colors.neutral.700);
   --color-text-secondary: theme(colors.neutral.600);
-  --color-text-muted: theme(colors.neutral.500);
+  --color-text-muted: #646464;
+  --color-text-placeholder: var(--color-text-muted);
   --color-text-inverted: theme(colors.white);
-  
-  /* Borders */
-  --color-border-default: transparent;
-  --color-border-muted: transparent;
-  --color-shell-divider: #E1E3E3;
-  --color-ladder-box-border: theme(colors.neutral.600);
-  
-  /* Interactive */
-  --color-interactive-hover: theme(colors.neutral.200);
-  --color-interactive-active: theme(colors.blue.100);
-  
-  /* Accents */
+
   --color-accent-primary: theme(colors.blue.600);
-  --color-accent-primary-hover: theme(colors.blue.700);
-  --color-accent-muted: theme(colors.blue.600);
-  --color-accent-subtle: theme(colors.blue.600/60);
-  --color-accent-bg: theme(colors.blue.500/10);
-  --color-accent-border: theme(colors.blue.500/30);
-  --color-accent-border-strong: theme(colors.blue.500);
-  
-  /* Warning / Orange */
-  --color-warning: theme(colors.orange.600);
-  --color-warning-muted: theme(colors.orange.700);
-  --color-warning-subtle: theme(colors.orange.600/60);
-  --color-warning-bg: theme(colors.orange.500/10);
-  --color-warning-border: theme(colors.orange.400/30);
-  --color-warning-border-strong: theme(colors.orange.500);
-  
-  /* Diff Status: Added / Green */
-  --color-added: theme(colors.green.700);
-  --color-added-muted: theme(colors.green.600);
-  --color-added-subtle: theme(colors.green.700/60);
-  --color-added-bg: theme(colors.green.500 / 10%);
-  --color-added-bg-subtle: theme(colors.green.500 / 5%);
-  --color-added-border: theme(colors.green.500/30);
-  --color-added-border-strong: theme(colors.green.600);
+  --color-info: #1D58B0;
+  --color-info-bg: #CFE0F7;
+  --color-success: #22673B;
+  --color-success-bg: #DCEEE2;
+  --color-warning: #8A4F00;
+  --color-warning-bg: #F5E8C8;
+  --color-error: #AE2E25;
+  --color-error-bg: #F8E0DE;
 
-  /* Diff Status: Removed / Red */
-  --color-removed: theme(colors.red.700);
-  --color-removed-muted: theme(colors.red.600);
-  --color-removed-subtle: theme(colors.red.700/60);
-  --color-removed-bg: theme(colors.red.500 / 10%);
-  --color-removed-bg-subtle: theme(colors.red.500 / 5%);
-  --color-removed-border: theme(colors.red.500/30);
-  --color-removed-border-strong: theme(colors.red.600);
+  /* Solid buttons keep the same fill, with white text, in both themes. */
+  --color-action: theme(colors.blue.600);
+  --color-action-hover: theme(colors.blue.700);
+  --color-danger: theme(colors.red.600);
+  --color-danger-hover: theme(colors.red.700);
 
-  /* Diff Status: Modified / Orange */
-  --color-modified: theme(colors.orange.700);
-  --color-modified-muted: theme(colors.orange.600);
-  --color-modified-subtle: theme(colors.orange.700/60);
-  --color-modified-bg: theme(colors.orange.500 / 10%);
-  --color-modified-border: theme(colors.orange.500/30);
-  --color-modified-border-strong: theme(colors.orange.600);
-
-  /* Error / Destructive Red */
-  --color-error: theme(colors.red.600);
-  --color-error-muted: theme(colors.red.500);
-  --color-error-bg: theme(colors.red.500/10);
-  --color-error-border: theme(colors.red.500/30);
-
-  /* Success / Green */
-  --color-success: theme(colors.green.600);
-  --color-success-muted: theme(colors.green.500);
-  --color-success-bg: theme(colors.green.500/10);
-  --color-success-border: theme(colors.green.500/30);
-
-  /* File Browser - (light mode) */
-  --color-fb-base: var(--color-bg-base);
-  --color-fb-surface: var(--color-bg-surface);
-  --color-fb-hover: theme(colors.neutral.100);
-  --color-fb-selected: theme(colors.blue.50);
-  --color-fb-selected-border: theme(colors.blue.200);
-  --color-fb-sidebar: var(--color-bg-surface);
-  --color-fb-toolbar: var(--color-bg-elevated);
-  --color-fb-breadcrumb: var(--color-bg-elevated);
+  /* A switch that is off stands out less than one that is on. */
+  --color-switch-off: theme(colors.neutral.500);
 }
 
-/* Dark theme */
 .dark {
   color-scheme: dark;
 
-  /* Backgrounds */
   --color-bg-base: #181818;
   --color-bg-surface: #1D1D1E;
   --color-bg-elevated: #262629;
   --color-bg-muted: #303034;
-  --color-bg-subtle: #262629;
   --color-bg-inverted: #F5F5F6;
-  
-  /* Text */
+  --color-shell-divider: #353538;
+
   --color-text-primary: theme(colors.neutral.300);
   --color-text-secondary: theme(colors.neutral.400);
-  --color-text-muted: theme(colors.neutral.500);
+  --color-text-muted: #8E8E8E;
+  --color-text-placeholder: var(--color-text-secondary);
   --color-text-inverted: theme(colors.neutral.900);
-  
-  /* Borders */
-  --color-border-default: transparent;
-  --color-border-muted: transparent;
-  --color-shell-divider: #353538;
-  --color-ladder-box-border: theme(colors.neutral.400);
-  
-  /* Interactive */
-  --color-interactive-hover: theme(colors.neutral.700/50);
-  --color-interactive-active: theme(colors.blue.800/45);
-  
-  /* Accents */
+
   --color-accent-primary: theme(colors.blue.500);
-  --color-accent-primary-hover: theme(colors.blue.400);
-  --color-accent-muted: theme(colors.blue.400);
-  --color-accent-subtle: theme(colors.blue.400/60);
-  --color-accent-bg: theme(colors.blue.500/10);
-  --color-accent-border: theme(colors.blue.500/30);
-  --color-accent-border-strong: theme(colors.blue.500);
-  
-  /* Warning / Amber */
-  --color-warning: theme(colors.orange.400);
-  --color-warning-muted: theme(colors.orange.400);
-  --color-warning-subtle: theme(colors.orange.400/60);
-  --color-warning-bg: theme(colors.orange.500/10);
-  --color-warning-border: theme(colors.orange.500/30);
-  --color-warning-border-strong: theme(colors.orange.500);
-  
-  /* Diff Status: Added / Green */
-  --color-added: theme(colors.green.400);
-  --color-added-muted: theme(colors.green.400);
-  --color-added-subtle: theme(colors.green.400/60);
-  --color-added-bg: theme(colors.green.500 / 10%);
-  --color-added-bg-subtle: theme(colors.green.500 / 5%);
-  --color-added-border: theme(colors.green.500/30);
-  --color-added-border-strong: theme(colors.green.500);
+  --color-info: #7DB1F2;
+  --color-info-bg: #243B57;
+  --color-success: #62B985;
+  --color-success-bg: #1E3026;
+  --color-warning: #DDA63A;
+  --color-warning-bg: #372D18;
+  --color-error: #EF8A82;
+  --color-error-bg: #3B2322;
 
-  /* Diff Status: Removed / Red */
-  --color-removed: theme(colors.red.400);
-  --color-removed-muted: theme(colors.red.400);
-  --color-removed-subtle: theme(colors.red.400/60);
-  --color-removed-bg: theme(colors.red.500 / 10%);
-  --color-removed-bg-subtle: theme(colors.red.500 / 5%);
-  --color-removed-border: theme(colors.red.500/30);
-  --color-removed-border-strong: theme(colors.red.500);
+  --color-switch-off: #6A6A6E;
+}
 
-  /* Diff Status: Modified / Yellow */
-  --color-modified: theme(colors.yellow.400);
-  --color-modified-muted: theme(colors.yellow.400);
-  --color-modified-subtle: theme(colors.yellow.400/60);
-  --color-modified-bg: theme(colors.yellow.500 / 10%);
-  --color-modified-border: theme(colors.yellow.500/30);
-  --color-modified-border-strong: theme(colors.yellow.500);
+/* Tailwind generates the theme classes, including opacity suffixes, from this
+   mapping. Borders between app surfaces are transparent by design. */
+@theme inline {
+  --background-color-theme-base: var(--color-bg-base);
+  --background-color-viewer-header: var(--color-bg-base);
+  --background-color-theme-surface: var(--color-bg-surface);
+  --background-color-theme-elevated: var(--color-bg-elevated);
+  --background-color-theme-muted: var(--color-bg-muted);
+  --background-color-theme-hover: var(--color-bg-muted);
+  --background-color-theme-inverted: var(--color-bg-inverted);
+  --background-color-theme-info: var(--color-info-bg);
+  --background-color-theme-added: var(--color-success-bg);
+  --background-color-theme-removed: var(--color-error-bg);
+  --background-color-theme-modified: var(--color-warning-bg);
+  --background-color-theme-action: var(--color-action);
+  --background-color-theme-action-hover: var(--color-action-hover);
+  --background-color-theme-danger: var(--color-danger);
+  --background-color-theme-danger-hover: var(--color-danger-hover);
 
-  /* Error / Destructive Red */
-  --color-error: theme(colors.red.400);
-  --color-error-muted: theme(colors.red.400);
-  --color-error-bg: theme(colors.red.500/10);
-  --color-error-border: theme(colors.red.500/30);
+  --text-color-theme-primary: var(--color-text-primary);
+  --text-color-theme-secondary: var(--color-text-secondary);
+  --text-color-theme-muted: var(--color-text-muted);
+  --text-color-theme-inverted: var(--color-text-inverted);
+  --text-color-theme-accent: var(--color-info);
+  --text-color-theme-success: var(--color-success);
+  --text-color-theme-warning: var(--color-warning);
+  --text-color-theme-error: var(--color-error);
+  --text-color-theme-added: var(--color-success);
+  --text-color-theme-removed: var(--color-error);
+  --text-color-theme-modified: var(--color-warning);
 
-  /* Success / Green */
-  --color-success: theme(colors.green.400);
-  --color-success-muted: theme(colors.green.400);
-  --color-success-bg: theme(colors.green.500/10);
-  --color-success-border: theme(colors.green.500/30);
+  --border-color-shell-divider: var(--color-shell-divider);
+  --border-color-theme-default: transparent;
+  --border-color-theme-accent: var(--color-accent-primary);
+  --border-color-theme-warning: var(--color-warning);
+  --border-color-theme-error: var(--color-error);
 
-  /* File Browser - (dark mode) */
-  --color-fb-base: var(--color-bg-base);
-  --color-fb-surface: var(--color-bg-surface);
-  --color-fb-hover: theme(colors.neutral.700);
-  --color-fb-selected: theme(colors.blue.950);
-  --color-fb-selected-border: theme(colors.blue.700);
-  --color-fb-sidebar: var(--color-bg-surface);
-  --color-fb-toolbar: var(--color-bg-elevated);
-  --color-fb-breadcrumb: var(--color-bg-elevated);
+  /* Keyboard focus */
+  --ring-color-theme-accent: var(--color-accent-primary);
+  --outline-color-theme-accent: var(--color-accent-primary);
 }
 
 /* ============================================================================
@@ -250,94 +181,84 @@ input[type="checkbox"] {
 :root,
 .ladder-visualizer-dark {
   /* Shared workspace surfaces */
-  --color-viewer-header: var(--color-bg-base);
   --color-ladder-diff-canvas: transparent;
 
   /* Ladder diagram */
   --ladder-power-rail-color: var(--color-accent-primary);
   --ladder-wire-color: var(--color-text-secondary);
   --ladder-contact-color: var(--color-text-primary);
-  --ladder-contact-nc-color: var(--color-removed);
+  --ladder-contact-nc-color: var(--color-error);
   --ladder-coil-color: var(--color-text-primary);
-  --ladder-box-border-color: var(--color-ladder-box-border);
+  --ladder-box-border-color: var(--color-text-secondary);
   --ladder-box-bg-color: var(--color-bg-surface);
   --ladder-box-text-color: var(--color-text-primary);
-  --ladder-box-label-color: var(--color-text-primary);
   --ladder-label-color: var(--color-text-primary);
   --ladder-address-color: var(--color-text-secondary);
   --ladder-rung-number-bg: var(--color-bg-elevated);
   --ladder-rung-number-color: var(--color-text-muted);
   --ladder-branch-connector-color: var(--color-text-secondary);
-  --ladder-energized-color: var(--color-added);
-  --ladder-energized-fill: var(--color-added-bg);
-  --ladder-diff-added-border-color: var(--color-added);
-  --ladder-diff-added-fill-color: var(--color-added-bg);
-  --ladder-diff-removed-border-color: var(--color-removed);
-  --ladder-diff-removed-fill-color: var(--color-removed-bg);
-  --ladder-diff-text-modified-bg: var(--color-bg-subtle);
-  --ladder-diff-old-text-color: var(--color-removed);
-  --ladder-diff-new-text-color: var(--color-added);
-  --ladder-diff-rung-added-wash: var(--color-added-bg);
-  --ladder-diff-rung-removed-wash: var(--color-removed-bg);
+  --ladder-energized-color: var(--color-success);
+  --ladder-energized-fill: var(--color-success-bg);
+  --ladder-diff-added-border-color: var(--color-success);
+  --ladder-diff-added-fill-color: var(--color-success-bg);
+  --ladder-diff-removed-border-color: var(--color-error);
+  --ladder-diff-removed-fill-color: var(--color-error-bg);
+  --ladder-diff-text-modified-bg: var(--color-bg-elevated);
+  --ladder-diff-old-text-color: var(--color-error);
+  --ladder-diff-new-text-color: var(--color-success);
+  --ladder-diff-rung-added-wash: var(--color-success-bg);
+  --ladder-diff-rung-removed-wash: var(--color-error-bg);
 
   /* Tables */
   --table-header-bg: var(--color-bg-elevated);
   --table-header-text: var(--color-text-primary);
-  --table-header-border: var(--color-border-default);
-  --table-header-border-right: var(--color-border-default);
+  --table-header-border: transparent;
+  --table-header-border-right: transparent;
   --table-cell-bg: var(--color-bg-surface);
   --table-cell-text: var(--color-text-primary);
-  --table-cell-border: var(--color-border-default);
-  --table-cell-border-right: var(--color-border-default);
+  --table-cell-border: transparent;
+  --table-cell-border-right: transparent;
   --table-row-alt-bg: var(--color-bg-surface);
-  --table-row-hover-bg: var(--color-interactive-hover);
-  --table-row-selected-bg: var(--color-interactive-active);
-  --table-row-selected-text: var(--color-text-primary);
+  --table-row-hover-bg: var(--color-bg-muted);
   --table-filter-bg: var(--color-bg-muted);
-  --table-filter-border: var(--color-border-default);
+  --table-filter-border: transparent;
   --table-filter-text: var(--color-text-primary);
-  --table-container-border: var(--color-border-default);
+  --table-container-border: transparent;
   --table-count-text: var(--color-text-secondary);
-  --badge-input-bg: var(--color-added-bg);
-  --badge-input-text: var(--color-added);
-  --badge-input-border: var(--color-added-border);
-  --badge-output-bg: var(--color-removed-bg);
-  --badge-output-text: var(--color-removed);
-  --badge-output-border: var(--color-removed-border);
-  --badge-inout-bg: var(--color-accent-bg);
-  --badge-inout-text: var(--color-accent-primary);
-  --badge-inout-border: var(--color-accent-border);
+  --badge-input-bg: var(--color-success-bg);
+  --badge-input-text: var(--color-success);
+  --badge-input-border: transparent;
+  --badge-output-bg: var(--color-error-bg);
+  --badge-output-text: var(--color-error);
+  --badge-output-border: transparent;
+  --badge-inout-bg: var(--color-info-bg);
+  --badge-inout-text: var(--color-info);
+  --badge-inout-border: transparent;
 
-  /* Navigator and controller information */
+  /* Navigator */
   --navigator-bg: var(--color-bg-surface);
   --navigator-text: var(--color-text-primary);
-  --navigator-text-secondary: var(--color-text-secondary);
-  --navigator-border: var(--color-border-default);
-  --navigator-item-hover-bg: var(--color-interactive-hover);
-  --navigator-item-selected-bg: var(--color-interactive-active);
+  --navigator-border: transparent;
+  --navigator-item-hover-bg: var(--color-bg-muted);
+  --navigator-item-selected-bg: var(--color-bg-muted);
   --navigator-item-selected-border: var(--color-accent-primary);
   --navigator-badge-bg: var(--color-bg-muted);
   --navigator-badge-text: var(--color-text-secondary);
   --navigator-header-bg: var(--color-bg-surface);
   --navigator-header-text: var(--color-text-primary);
-  --navigator-header-border: var(--color-border-default);
-  --controller-info-bg: var(--color-bg-surface);
-  --controller-info-border: var(--color-border-default);
-  --controller-info-title-color: var(--color-text-primary);
-  --controller-info-label-color: var(--color-text-secondary);
-  --controller-info-value-color: var(--color-text-primary);
+  --navigator-header-border: transparent;
 
   /* Structured text */
   --st-bg: var(--color-bg-surface);
   --st-text: var(--color-text-primary);
   --st-line-number-color: var(--color-text-muted);
-  --st-line-number-border: var(--color-border-default);
+  --st-line-number-border: transparent;
   --st-empty-state-color: var(--color-text-secondary);
-  --st-keyword-color: var(--color-accent-primary);
-  --st-type-color: var(--color-accent-muted);
+  --st-keyword-color: var(--color-info);
+  --st-type-color: var(--color-info);
   --st-function-color: var(--color-warning);
-  --st-string-color: var(--color-removed);
-  --st-number-color: var(--color-added);
+  --st-string-color: var(--color-error);
+  --st-number-color: var(--color-success);
   --st-comment-color: var(--color-text-muted);
   --st-operator-color: var(--color-text-primary);
   --st-identifier-color: var(--color-text-primary);
@@ -345,7 +266,6 @@ input[type="checkbox"] {
   /* General viewer surfaces */
   --lv-bg-primary: var(--color-bg-surface);
   --lv-bg-secondary: var(--color-bg-surface);
-  --lv-bg-elevated: var(--color-bg-elevated);
   --lv-bg-row-even: var(--color-bg-surface);
   --lv-bg-row-odd: var(--color-bg-surface);
   --lv-bg-cell-even: var(--color-bg-surface);
@@ -353,25 +273,10 @@ input[type="checkbox"] {
   --lv-text-primary: var(--color-text-primary);
   --lv-text-secondary: var(--color-text-secondary);
   --lv-text-muted: var(--color-text-muted);
-  --lv-border-default: var(--color-border-default);
-  --lv-border-strong: var(--color-border-default);
-  --lv-border-subtle: var(--color-border-default);
+  --lv-border-default: transparent;
 
   --lv-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --lv-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
-/* Theme utility classes using CSS variables */
-@utility bg-viewer-header {
-  background-color: var(--color-viewer-header);
-}
-
-@utility bg-theme-base {
-  background-color: var(--color-bg-base);
-}
-
-@utility border-shell-divider {
-  border-color: var(--color-shell-divider);
 }
 
 @utility table-grid {
@@ -388,6 +293,12 @@ input[type="checkbox"] {
 
 .tag-table-container { --lv-font-mono: var(--lv-font-family); }
 
+/* Changed lines have a status fill, where muted text is too faint in dark. */
+.st-comparison-table {
+  --st-comment-color: var(--color-text-secondary);
+  --st-line-number-color: var(--color-text-secondary);
+}
+
 .l5x-attribute-table,
 .tag-table-container,
 .continuous-table-container {
@@ -401,273 +312,6 @@ input[type="checkbox"] {
   & th { font-weight: 500 !important; }
   & input:is([type="text"], [type="search"]) { border-radius: var(--radius-md) !important; }
   & > div:last-child { border-radius: var(--radius-md); }
-}
-
-@utility bg-theme-base-50 {
-  background-color: color-mix(in srgb, var(--color-bg-base) 50%, transparent);
-}
-
-@utility bg-theme-surface {
-  background-color: var(--color-bg-surface);
-}
-
-@utility bg-theme-elevated {
-  background-color: var(--color-bg-elevated);
-}
-
-@utility bg-theme-muted {
-  background-color: var(--color-bg-muted);
-}
-
-@utility bg-theme-subtle {
-  background-color: var(--color-bg-subtle);
-}
-
-@utility bg-theme-inverted {
-  background-color: var(--color-bg-inverted);
-}
-
-@utility text-theme-inverted {
-  color: var(--color-text-inverted);
-}
-
-@utility text-theme-primary {
-  color: var(--color-text-primary);
-}
-
-@utility text-theme-secondary {
-  color: var(--color-text-secondary);
-}
-
-@utility text-theme-muted {
-  color: var(--color-text-muted);
-}
-
-@utility text-theme-tertiary {
-  color: var(--color-text-muted);
-  opacity: 0.7;
-}
-
-@utility border-theme-default {
-  border-color: var(--color-border-default);
-}
-
-@utility border-theme-muted {
-  border-color: var(--color-border-muted);
-}
-
-@utility hover-bg-theme-interactive {
-  &:hover {
-    background-color: var(--color-interactive-hover);
-  }
-}
-
-@utility bg-theme-interactive-active {
-  background-color: var(--color-interactive-active);
-}
-
-@utility bg-theme-hover {
-  background-color: var(--color-interactive-hover);
-}
-
-/* Warning / Amber theme utilities */
-@utility text-theme-accent {
-  color: var(--color-accent-primary);
-}
-
-@utility text-theme-accent-muted {
-  color: var(--color-accent-muted);
-}
-
-@utility text-theme-accent-subtle {
-  color: var(--color-accent-subtle);
-}
-
-@utility bg-theme-accent {
-  background-color: var(--color-accent-bg);
-}
-
-@utility border-theme-accent {
-  border-color: var(--color-accent-border);
-}
-
-@utility border-theme-accent-strong {
-  border-color: var(--color-accent-border-strong);
-}
-
-/* Warning / Amber theme utilities */
-@utility text-theme-warning {
-  color: var(--color-warning);
-}
-
-@utility text-theme-warning-muted {
-  color: var(--color-warning-muted);
-}
-
-@utility text-theme-warning-subtle {
-  color: var(--color-warning-subtle);
-}
-
-@utility bg-theme-warning {
-  background-color: var(--color-warning-bg);
-}
-
-@utility border-theme-warning {
-  border-color: var(--color-warning-border);
-}
-
-@utility border-theme-warning-strong {
-  border-color: var(--color-warning-border-strong);
-}
-
-/* Diff Status: Added (green) utilities */
-@utility text-theme-added {
-  color: var(--color-added);
-}
-
-@utility text-theme-added-muted {
-  color: var(--color-added-muted);
-}
-
-@utility text-theme-added-subtle {
-  color: var(--color-added-subtle);
-}
-
-@utility bg-theme-added {
-  background-color: var(--color-added-bg);
-}
-
-@utility bg-theme-added-subtle {
-  background-color: var(--color-added-bg-subtle);
-}
-
-@utility border-theme-added {
-  border-color: var(--color-added-border);
-}
-
-@utility border-theme-added-strong {
-  border-color: var(--color-added-border-strong);
-}
-
-/* Diff Status: Removed (red) utilities */
-@utility text-theme-removed {
-  color: var(--color-removed);
-}
-
-@utility text-theme-removed-muted {
-  color: var(--color-removed-muted);
-}
-
-@utility text-theme-removed-subtle {
-  color: var(--color-removed-subtle);
-}
-
-@utility bg-theme-removed {
-  background-color: var(--color-removed-bg);
-}
-
-@utility bg-theme-removed-subtle {
-  background-color: var(--color-removed-bg-subtle);
-}
-
-@utility border-theme-removed {
-  border-color: var(--color-removed-border);
-}
-
-@utility border-theme-removed-strong {
-  border-color: var(--color-removed-border-strong);
-}
-
-/* Diff Status: Modified (yellow) utilities */
-@utility text-theme-modified {
-  color: var(--color-modified);
-}
-
-@utility text-theme-modified-muted {
-  color: var(--color-modified-muted);
-}
-
-@utility text-theme-modified-subtle {
-  color: var(--color-modified-subtle);
-}
-
-@utility bg-theme-modified {
-  background-color: var(--color-modified-bg);
-}
-
-@utility border-theme-modified {
-  border-color: var(--color-modified-border);
-}
-
-@utility border-theme-modified-strong {
-  border-color: var(--color-modified-border-strong);
-}
-
-/* Error utilities */
-@utility text-theme-error {
-  color: var(--color-error);
-}
-
-@utility text-theme-error-muted {
-  color: var(--color-error-muted);
-}
-
-@utility bg-theme-error {
-  background-color: var(--color-error-bg);
-}
-
-@utility border-theme-error {
-  border-color: var(--color-error-border);
-}
-
-/* Success utilities */
-@utility text-theme-success {
-  color: var(--color-success);
-}
-
-@utility text-theme-success-muted {
-  color: var(--color-success-muted);
-}
-
-@utility bg-theme-success {
-  background-color: var(--color-success-bg);
-}
-
-@utility border-theme-success {
-  border-color: var(--color-success-border);
-}
-
-/* File Browser specific utilities */
-@utility bg-fb-base {
-  background-color: var(--color-fb-base);
-}
-
-@utility bg-fb-surface {
-  background-color: var(--color-fb-surface);
-}
-
-@utility bg-fb-hover {
-  background-color: var(--color-fb-hover);
-}
-
-@utility bg-fb-selected {
-  background-color: var(--color-fb-selected);
-}
-
-@utility border-fb-selected {
-  border-color: var(--color-fb-selected-border);
-}
-
-@utility bg-fb-sidebar {
-  background-color: var(--color-fb-sidebar);
-}
-
-@utility bg-fb-toolbar {
-  background-color: var(--color-fb-toolbar);
-}
-
-@utility bg-fb-breadcrumb {
-  background-color: var(--color-fb-breadcrumb);
 }
 
 /* Screen transition animation */
@@ -722,64 +366,32 @@ input[type="checkbox"] {
   }
 }
 
-/* ============================================================================
-   REACT-DIFF-VIEW DARK THEME OVERRIDES
-   Customizes the react-diff-view library colors for dark mode.
-   ============================================================================ */
-
-/* Light mode diff colors (default) */
-:root {
-  --diff-background-color: theme(colors.white);
-  --diff-text-color: theme(colors.neutral.700);
-  --diff-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --diff-selection-background-color: theme(colors.blue.200);
-  --diff-selection-text-color: var(--diff-text-color);
-  --diff-gutter-insert-background-color: theme(colors.green.50);
-  --diff-gutter-insert-text-color: theme(colors.green.700);
-  --diff-gutter-delete-background-color: theme(colors.red.100);
-  --diff-gutter-delete-text-color: theme(colors.red.800);
-  --diff-gutter-selected-background-color: theme(colors.yellow.100);
-  --diff-gutter-selected-text-color: var(--diff-text-color);
-  --diff-code-insert-background-color: theme(colors.green.50);
-  --diff-code-insert-text-color: theme(colors.green.700);
-  --diff-code-delete-background-color: theme(colors.red.50);
-  --diff-code-delete-text-color: theme(colors.red.900);
-  --diff-code-insert-edit-background-color: theme(colors.green.100);
-  --diff-code-insert-edit-text-color: theme(colors.green.700);
-  --diff-code-delete-edit-background-color: theme(colors.red.200);
-  --diff-code-delete-edit-text-color: theme(colors.red.900);
-  --diff-code-selected-background-color: theme(colors.yellow.100);
-  --diff-code-selected-text-color: var(--diff-text-color);
-  --diff-omit-gutter-line-color: theme(colors.red.600);
-}
-
-/* Dark mode diff colors */
-.dark {
-  --diff-background-color: theme(colors.neutral.900);
-  --diff-text-color: theme(colors.neutral.300);
-  --diff-selection-background-color: theme(colors.blue.800);
-  --diff-selection-text-color: theme(colors.blue.100);
-  --diff-gutter-insert-background-color: theme(colors.green.900/30);
-  --diff-gutter-insert-text-color: theme(colors.green.300);
-  --diff-gutter-delete-background-color: theme(colors.red.900/50);
-  --diff-gutter-delete-text-color: theme(colors.red.400);
-  --diff-gutter-selected-background-color: theme(colors.yellow.900/50);
-  --diff-gutter-selected-text-color: theme(colors.yellow.300);
-  --diff-code-insert-background-color: theme(colors.green.900/20);
-  --diff-code-insert-text-color: theme(colors.green.200);
-  --diff-code-delete-background-color: theme(colors.red.900/30);
-  --diff-code-delete-text-color: theme(colors.red.300);
-  --diff-code-insert-edit-background-color: theme(colors.green.800/30);
-  --diff-code-insert-edit-text-color: theme(colors.green.200);
-  --diff-code-delete-edit-background-color: theme(colors.red.800/50);
-  --diff-code-delete-edit-text-color: theme(colors.red.200);
-  --diff-code-selected-background-color: theme(colors.yellow.900/50);
-  --diff-code-selected-text-color: theme(colors.yellow.300);
-  --diff-omit-gutter-line-color: theme(colors.red.500);
-}
-
-/* Additional diff viewer styling */
+/* react-diff-view colors. They are set on the container so that they apply
+   regardless of the order in which the library stylesheet loads. */
 .diff-viewer-container {
+  --diff-background-color: var(--color-bg-base);
+  --diff-text-color: var(--color-text-primary);
+  --diff-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --diff-selection-background-color: var(--color-info-bg);
+  --diff-selection-text-color: var(--color-text-primary);
+  --diff-gutter-insert-background-color: var(--color-success-bg);
+  --diff-gutter-insert-text-color: var(--color-success);
+  --diff-gutter-delete-background-color: var(--color-error-bg);
+  --diff-gutter-delete-text-color: var(--color-error);
+  --diff-gutter-selected-background-color: var(--color-warning-bg);
+  --diff-gutter-selected-text-color: var(--color-warning);
+  --diff-code-insert-background-color: var(--color-success-bg);
+  --diff-code-insert-text-color: var(--color-text-primary);
+  --diff-code-delete-background-color: var(--color-error-bg);
+  --diff-code-delete-text-color: var(--color-text-primary);
+  --diff-code-insert-edit-background-color: var(--color-success-bg);
+  --diff-code-insert-edit-text-color: var(--color-success);
+  --diff-code-delete-edit-background-color: var(--color-error-bg);
+  --diff-code-delete-edit-text-color: var(--color-error);
+  --diff-code-selected-background-color: var(--color-warning-bg);
+  --diff-code-selected-text-color: var(--color-text-primary);
+  --diff-omit-gutter-line-color: var(--color-error);
+
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -806,10 +418,9 @@ input[type="checkbox"] {
   text-align: right;
   padding: 0 8px;
   user-select: none;
-  border-right: 1px solid var(--color-border-default);
+  border-right: 1px solid transparent;
   position: sticky;
   left: 0;
-  background-color: inherit;
 }
 
 /* For split view, second gutter column needs different sticky position */
@@ -823,13 +434,13 @@ input[type="checkbox"] {
 }
 
 .diff-viewer-container .diff-hunk {
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid transparent;
 }
 
 /* Style the hunk header decorations */
 .diff-viewer-container .diff-decoration {
   background-color: var(--color-bg-muted);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .diff-viewer-container .diff-decoration-content {
