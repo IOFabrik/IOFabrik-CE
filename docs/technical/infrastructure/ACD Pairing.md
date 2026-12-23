@@ -242,7 +242,8 @@ Git LFS.
 
 If Git does not track the ACD, the commit contains only the merged files and
 preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
-replaces an existing file.
+replaces an existing file. It writes this file before the commit and removes it
+if the commit is refused, so a saved preview always has its ACD.
 
 ## Capability and licensing
 
