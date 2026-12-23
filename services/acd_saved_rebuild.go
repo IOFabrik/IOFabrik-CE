@@ -19,6 +19,10 @@ const uncheckedMissingFiles = "missingFiles"
 // latest changes are in no project file and a rebuild does not contain them.
 const uncheckedNewerACD = "newerACD"
 
+// uncheckedDeletedNames marks an unfinished search for the names of deleted
+// items. It feeds only a warning, so it must not stop a merge.
+const uncheckedDeletedNames = "deletedNames"
+
 // PlanSavedRebuild describes the rebuild of a saved project whose ACD is out of
 // date. It changes nothing, and refuses a project that cannot be saved now. A
 // different tree in a later plan means that the project changed, so an ACD built
@@ -68,9 +72,7 @@ func (g *GitService) PlanSavedRebuild(repoPath, project string) ACDRebuildPlan {
 			}
 			planned.Unchecked = []string{}
 		}
-		if planned.Mentions, err = deletedMentions(runner, repoPath, tree, root, sides, content, current, incoming); err != nil {
-			return fail(unreadableACD)
-		}
+		planned.searchDeletedNames(runner, repoPath, tree, sides, entries)
 	}
 	if outOfDate[marked].newer {
 		planned.Unchecked = append(planned.Unchecked, uncheckedNewerACD)
@@ -125,10 +127,12 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		return failedOp("The new ACD could not be saved. Check your Git author settings and try again.")
 	}
 	defer g.publishRepoMutation(repoPath, RepoMutationCommit)
+	saved, undo := saveOutsideGit(repoPath, outside)
 	// A fast-forward refuses to replace files that changed after the check.
 	merged := g.runner.forGitOperation().RunGit(repoPath, "-c", mergeOptionsKey(localMergeHead(runner, repoPath))+"=",
 		"merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", strings.TrimSpace(commit.Stdout))
 	if !merged.Success {
+		undo()
 		if localMergeRevision(runner, repoPath, "HEAD", "commit") != head {
 			return failedOp(outdated) // Git refuses before it changes any file.
 		}
@@ -137,7 +141,7 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		}
 		return failedOp(fmt.Sprintf("%s was not saved, and some project files changed. Close Studio 5000, then select Discard All to return to your last save.", name))
 	}
-	return successOp(fmt.Sprintf("Rebuilt %s saved.", name) + savedOutsideGit(repoPath, outside))
+	return successOp(fmt.Sprintf("Rebuilt %s saved.", name) + saved)
 }
 
 // restoreProject returns one project to the last save after Git stopped while it
