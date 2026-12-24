@@ -156,6 +156,43 @@ exec "$MERGE_REVIEW_GIT" "$@"
 	}
 }
 
+// Nobody can tell whether a file changed while another program locks it, so the
+// message must not say that it did.
+func TestSavedRebuildNamesALockedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not stop reads")
+	}
+	builder := rebuildTestService(t)
+	repo, git := mergedWithoutACD(t, false)
+	head, acd := revParse(t, repo, "HEAD"), filepath.Join(repo, rebuildACD)
+	saved, err := os.ReadFile(acd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	t.Setenv("REBUILD_ACD", acd)
+	wrapLocalMergeGit(t, `#!/bin/sh
+if [ "$1" = commit-tree ]; then chmod 0000 "$REBUILD_ACD"; fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+	result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD)
+	if err := os.Chmod(acd, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result.Success || !strings.Contains(result.Error, "Line.ACD is open in another program") {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if data, err := os.ReadFile(acd); err != nil || string(data) != string(saved) {
+		t.Fatalf("the locked ACD was replaced: %q, %v", data, err)
+	}
+	if status := strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")); revParse(t, repo, "HEAD") != head || status != "" {
+		t.Fatalf("other files changed: %s", status)
+	}
+}
+
 func TestSavedRebuildKeepsASaveMadeMeanwhile(t *testing.T) {
 	builder := rebuildTestService(t)
 	repo, git := mergedWithoutACD(t, false)

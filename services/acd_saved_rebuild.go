@@ -147,9 +147,12 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		if localMergeRevision(runner, repoPath, "HEAD", "commit") != head {
 			return failedOp(outdated) // Git refuses before it changes any file.
 		}
-		changed, restored := g.restoreProject(repoPath, result)
+		changed, locked, restored := g.restoreProject(repoPath, result)
 		if changed != "" {
 			return failedOp(fmt.Sprintf("%s changed while IOFabrik saved the rebuild, so your version stays and the rebuild was not saved. Check this file, save or discard it, then select Rebuild ACD again.", path.Base(changed)))
+		}
+		if locked != "" {
+			return failedOp(fmt.Sprintf("%s is open in another program, so the rebuild was not saved. Close it there, then try again.", path.Base(locked)))
 		}
 		if restored {
 			return failedOp(fmt.Sprintf("%s was not replaced. Close it in Studio 5000, then try again.", name))
@@ -162,18 +165,18 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 // restoreProject returns the project to the last save after Git stopped while it
 // was replacing files with result. It replaces only the content that Git wrote
 // and restores the files that Git removed. Any other content was saved meanwhile,
-// so it stays, and changed names the first of these files.
-func (g *GitService) restoreProject(repoPath, result string) (changed string, restored bool) {
+// so it stays, and changed names the first of these files. locked names the first
+// file that another program does not let IOFabrik read.
+func (g *GitService) restoreProject(repoPath, result string) (changed, locked string, restored bool) {
 	runner := g.runner.forMergeRead()
 	saved, ok := readLocalMergeTree(runner, repoPath, "HEAD")
 	written, writtenOK := readLocalMergeTree(runner, repoPath, result)
 	if !ok || !writtenOK {
-		return "", false
+		return "", "", false
 	}
 	replaced := maps.Clone(saved)
 	maps.Copy(replaced, written)
 	maps.DeleteFunc(replaced, func(name string, _ localMergeEntry) bool { return saved[name] == written[name] })
-	locked := ""
 	var present []string
 	var restore strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(replaced)) {
@@ -191,7 +194,7 @@ func (g *GitService) restoreProject(repoPath, result string) (changed string, re
 	hashed := runner.RunGitWithStdin(repoPath, strings.Join(present, "\n"), "-c", "core.longpaths=true", "hash-object", "--stdin-paths")
 	oids := strings.Fields(hashed.Stdout)
 	if !hashed.Success || len(oids) != len(present) {
-		return "", false
+		return "", locked, false
 	}
 	for i, name := range present {
 		before, found := saved[name]
@@ -210,7 +213,7 @@ func (g *GitService) restoreProject(repoPath, result string) (changed string, re
 			"--pathspec-from-file=-", "--pathspec-file-nul")
 	}
 	if cleanForReview(g.runner, repoPath) == nil {
-		return "", true
+		return "", "", true
 	}
-	return cmp.Or(changed, locked), false
+	return changed, locked, false
 }
