@@ -324,8 +324,19 @@ exec "$MERGE_REVIEW_GIT" "$@"
 	if result := NewProgressService(service).syncCurrentBranch(fixture.local, "sync"); result.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatalf("Sync did not leave the decision to the engineer: %+v", result)
 	}
-	t.Setenv("REBUILD_BASE", "readable again")
 	session := service.GetProjectSession(fixture.local)
+	// Only a review that can still be read names the files to save.
+	if plan := service.PlanSessionRebuild(session.SessionID); plan.Success || plan.Tree != "" {
+		t.Fatalf("offered to save a review that cannot be read: %+v", plan)
+	}
+	if err := os.Remove(os.Getenv("REBUILD_READ")); err != nil {
+		t.Fatal(err)
+	}
+	if plan := service.PlanSessionRebuild(session.SessionID); plan.Success || plan.Tree == "" {
+		t.Fatalf("a failed check hides the merged files: %+v", plan)
+	}
+	t.Setenv("REBUILD_BASE", "readable again")
+	session = service.GetProjectSession(fixture.local)
 	if !session.CanFinish || revParse(t, fixture.local, "HEAD") != before {
 		t.Fatalf("the merge is not waiting: %+v", session)
 	}

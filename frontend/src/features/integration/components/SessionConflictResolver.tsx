@@ -84,7 +84,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
     setPlanning(true);
     const plan = await planRebuild(...decisions);
     setPlanning(false);
-    if (!plan.success) setPlanError(plan.error || 'Could not check whether a project needs a new ACD.');
+    // Without a tree the review itself cannot be read, so it cannot be saved either.
+    if (!plan.success) (plan.tree ? setPlanError : setError)(plan.error || 'Could not check whether a project needs a new ACD.');
     else if (plan.projects.length) setRebuild(plan);
     else await finish();
   }

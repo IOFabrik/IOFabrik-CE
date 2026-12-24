@@ -289,7 +289,8 @@ They continue without the file only if the kept build was removed.
 
 If IOFabrik cannot check whether a project needs a new ACD, Sync also waits.
 **Save locally** then shows the reason, and the engineer can save without a new
-ACD. A failed check blocks only the rebuild, as in Local Merge.
+ACD. A failed check blocks only the rebuild, as in Local Merge. If the review
+itself cannot be read, Sync shows the reason and offers no save.
 
 Before IOFabrik writes files, it checks that no other program has an affected
 ACD open. If one does, no file changes, and the engineer can close it and try
