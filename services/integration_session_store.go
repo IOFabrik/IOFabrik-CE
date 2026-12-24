@@ -70,6 +70,9 @@ type integrationSession struct {
 	// Locate the built ACDs that Git does not track. They are saved beside the
 	// project after the merge, and nothing is shared while one is still here.
 	OutsideACDs map[string]string `json:"outsideAcds,omitempty"`
+	// Keep what happened to these ACDs until the review closes. A later step can
+	// fail, or the app can stop, before the engineer sees it.
+	ACDNotice string `json:"acdNotice,omitempty"`
 
 	State      string `json:"state"`
 	Generation uint64 `json:"generation"`

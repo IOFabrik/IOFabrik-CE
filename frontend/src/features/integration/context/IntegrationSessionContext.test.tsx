@@ -234,6 +234,14 @@ describe('IntegrationSessionProvider', () => {
     expect(review.session?.review?.selectedPath).toBe('logic.txt');
   });
 
+  it.each(['', 'Line.ACD'])('closes without an ACD only when one could not be saved (%s)', async unsavedAcds => {
+    bindings.GetProjectSession.mockResolvedValue(new IntegrationSessionSnapshot({ ...saved, unsavedAcds }));
+    await mount();
+    await act(async () => { await review.cancelReview('without-acd'); });
+    if (unsavedAcds) expect(bindings.CancelSession).toHaveBeenCalledExactlyOnceWith('abc', 'without-acd');
+    else expect(bindings.CancelSession).not.toHaveBeenCalled();
+  });
+
   it('requires confirmation to reconnect a first publication', async () => {
     bindings.GetProjectSession.mockResolvedValue(new IntegrationSessionSnapshot({ ...saved, destinationOid: '' }));
     await mount();

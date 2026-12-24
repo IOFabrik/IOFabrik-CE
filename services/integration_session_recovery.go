@@ -89,7 +89,7 @@ func (s *IntegrationSessionService) reconcilePreparedSync(session integrationSes
 		}
 		if (session.isRestore() || session.MergeIdentity != "") && session.PreparedIndex == "" && !mergeInProgress(git, repo) {
 			if verifiedReviewCommit(git, session, tip) {
-				_, session.Error = session.saveOutsideACDs()
+				session.Error = session.saveOutsideACDs()
 				session.FeatureOIDAfterMerge, session.State = tip, integrationStateUpdated
 				return session
 			}

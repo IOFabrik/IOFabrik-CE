@@ -34,6 +34,7 @@ type IntegrationSessionSnapshot struct {
 	CanFinish        bool           `json:"canFinish"`
 	CanShare         bool           `json:"canShare"`
 	CancelAction     string         `json:"cancelAction"`
+	UnsavedACDs      string         `json:"unsavedAcds,omitempty"`
 	SessionID        string         `json:"sessionId"`
 	State            string         `json:"state"`
 	Message          string         `json:"message"`
@@ -244,6 +245,7 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 	snapshot.BlocksSave = true
 	if session.State == integrationStateUpdated {
 		snapshot.CanShare, snapshot.CancelAction = session.hasSyncRoute(), "saved"
+		snapshot.UnsavedACDs = session.unsavedACDs()
 		if snapshot.CanShare {
 			if _, err := checkSyncShare(s.git, session); err != nil {
 				snapshot.CanShare, snapshot.Error = false, err.Error()
@@ -362,8 +364,7 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		}
 		return failedOp(message)
 	}
-	saved, failure := session.saveOutsideACDs()
-	if failure != "" {
+	if failure := session.saveOutsideACDs(); failure != "" {
 		return fail(failure)
 	}
 	target, err := checkSyncShare(s.git, session)
@@ -488,7 +489,7 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	if first {
 		return successOp("Branch connected successfully.")
 	}
-	return successOp(integrationSessionOutcomeMessages[integrationStateShared] + saved)
+	return successOp(integrationSessionOutcomeMessages[integrationStateShared] + session.ACDNotice)
 }
 
 // With --progress and --porcelain a silent pre-push veto produces just
@@ -552,6 +553,10 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 		if !saved {
 			return failedOp(reviewChanged)
 		}
+	case "without-acd":
+		if !saved || len(session.OutsideACDs) == 0 {
+			return failedOp(reviewChanged)
+		}
 	case "ended":
 		if !reviewEnded(s.git, session) {
 			return failedOp(reviewChanged)
@@ -568,11 +573,16 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 			return failedOp(err.Error())
 		}
 	}
-	outside, failure := "", ""
-	if saved {
-		// Closing the review forgets a new ACD that Git does not track.
-		if outside, failure = session.saveOutsideACDs(); failure != "" {
+	// Closing the review forgets a new ACD that Git does not track. Never write it
+	// after a review ended, because another project can use a removed folder.
+	switch action {
+	case "saved":
+		if failure := session.saveOutsideACDs(); failure != "" {
 			return failedOp(failure)
+		}
+	case "ended", "without-acd":
+		if unsaved := session.unsavedACDs(); unsaved != "" {
+			session.ACDNotice += fmt.Sprintf(" The new ACD of %s was not saved.", unsaved)
 		}
 	}
 	if action != "restore" {
@@ -583,7 +593,7 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 		}
 		session.State = integrationStateCancelled
 		s.emit(session)
-		result := successOp("Review closed. The project is unchanged." + outside)
+		result := successOp("Review closed. The project is unchanged." + session.ACDNotice)
 		done(result, nil)
 		return result
 	}
@@ -729,7 +739,7 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	if session.hasSyncRoute() {
 		share = integrationUpstream(session)
 	}
-	message := s.messageFor(session.State)
+	message := s.messageFor(session.State) + session.ACDNotice
 	if session.isRestore() {
 		message = "Review the changes to undo this save. Choose what to keep before saving."
 	}

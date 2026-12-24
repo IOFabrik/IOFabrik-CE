@@ -249,13 +249,70 @@ func TestSyncRetrySavesAnACDOutsideGitAfterARestart(t *testing.T) {
 		if result := service.RecoverSessions(); !result.Success {
 			t.Fatal(result)
 		}
-		if recovered := service.GetProjectSession(fixture.local); !recovered.CanShare || recovered.Error != "" {
-			t.Fatalf("the saved merge was not recognized: %+v", recovered)
+		if recovered := service.GetProjectSession(fixture.local); !recovered.CanShare || recovered.Error != "" || !strings.Contains(recovered.Message, "Line-rebuilt.ACD") {
+			t.Fatalf("the saved merge or its new ACD was not reported: %+v", recovered)
 		}
 		requireACD()
 		if files, err := filepath.Glob(filepath.Join(fixture.local, "*-rebuilt*")); err != nil || len(files) != 1 {
 			t.Fatalf("the new ACD was saved twice: %v, %v", files, err)
 		}
+	}
+	// IOFabrik can also remove an old build before the file is written. The
+	// engineer must see that after a failed share too.
+	stopped.OutsideACDs = map[string]string{rebuildACD: filepath.Join(t.TempDir(), "removed.ACD")}
+	if err := service.store.save(stopped); err != nil {
+		t.Fatal(err)
+	}
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result)
+	}
+	plantFailingHooks(t, fixture.local, t.TempDir(), "pre-push")
+	if result := service.ShareSession(session.SessionID); result.Success {
+		t.Fatal("expected the share to fail")
+	}
+	if result := service.CancelSession(session.SessionID, "saved"); !result.Success || !strings.Contains(result.Message, "The new ACD of Line.ACD is no longer available.") {
+		t.Fatalf("the missing ACD was not reported: %+v", result)
+	}
+}
+
+// Nothing may be written where a removed working copy was. Another working copy
+// can use that folder now.
+func TestSyncClosesARemovedWorkingCopyWithoutItsACD(t *testing.T) {
+	settings := t.TempDir()
+	writeActionFile(t, settings, "git/ignore", []byte("*.ACD\n"))
+	t.Setenv("XDG_CONFIG_HOME", settings)
+	service := newTestIntegrationService(t)
+	fixture := syncChangedOnBoth(t,
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": tagXML("Level", "1")},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "1"), "Tags/Level.xml": tagXML("Level", "2")})
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGitCmd(t, fixture.local, "switch", "--quiet", "--detach")
+	runGitCmd(t, fixture.local, "worktree", "add", linked, "release")
+	if result := NewProgressService(service).syncCurrentBranch(linked, "sync"); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatalf("Sync did not wait for the ACD: %+v", result)
+	}
+	id := service.GetProjectSession(linked).SessionID
+	if result := service.FinishSession(id); !result.Success {
+		t.Fatal(result)
+	}
+	saved, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, settings, "built.ACD", []byte("built"))
+	saved.OutsideACDs = map[string]string{rebuildACD: filepath.Join(settings, "built.ACD")}
+	if err := service.store.save(saved); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, fixture.local, "worktree", "remove", "--force", linked)
+	if result := service.CancelSession(id, "ended"); !result.Success || !strings.Contains(result.Message, "The new ACD of Line.ACD was not saved.") {
+		t.Fatalf("the review did not close, or the missing ACD was not reported: %+v", result)
+	}
+	if _, err := os.Stat(linked); !os.IsNotExist(err) {
+		t.Fatalf("closing the review created the removed working copy again: %v", err)
+	}
+	if service.GetProjectSession(fixture.local).BlocksSave {
+		t.Fatal("the closed review still blocks the project")
 	}
 }
 
@@ -291,6 +348,23 @@ func TestSyncKeepsAnACDThatCouldNotBeSaved(t *testing.T) {
 	}
 	if result := service.CancelSession(session.SessionID, "saved"); result.Success || !strings.Contains(result.Error, failure) {
 		t.Fatalf("closed a review that still has an unsaved ACD: %+v", result)
+	}
+	// The folder can stay closed, so the engineer can also give up this ACD.
+	waiting, err := service.store.load(session.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unsaved := service.GetProjectSession(fixture.local).UnsavedACDs; unsaved != rebuildACD {
+		t.Fatalf("unsaved ACDs = %q", unsaved)
+	}
+	if result := service.CancelSession(session.SessionID, "without-acd"); !result.Success || !strings.Contains(result.Message, "The new ACD of Line.ACD was not saved.") {
+		t.Fatalf("the review cannot close without the ACD: %+v", result)
+	}
+	if service.GetProjectSession(fixture.local).BlocksSave || revParse(t, fixture.remote, "release") != shared {
+		t.Fatal("the closed review still blocks the project, or shared the merge")
+	}
+	if err := service.store.save(waiting); err != nil {
+		t.Fatal(err)
 	}
 	allow()
 	if result := service.ShareSession(session.SessionID); !result.Success || !strings.Contains(result.Message, "Line-rebuilt.ACD") {

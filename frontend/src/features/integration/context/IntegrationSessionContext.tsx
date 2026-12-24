@@ -11,7 +11,7 @@ import { reportClosedReview, showClosedReview } from '../../../domain/repo/lib/r
 import { onEvent } from '../../../shared/runtime/events';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
-type CancelAction = 'draft' | 'restore' | 'saved' | 'ended';
+type CancelAction = 'draft' | 'restore' | 'saved' | 'without-acd' | 'ended';
 
 interface IntegrationSessionContextValue {
   enabled: boolean;
@@ -163,7 +163,8 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
   const finishReview = useCallback(async (choices: string[], verified: string[] = []) => session?.canFinish
     ? run(id => verified.length ? FinishRebuiltSession(id, verified, ...choices) : FinishSession(id, ...choices), true) : null, [session, run]);
   const cancelReview = useCallback(async (action: CancelAction, ...choices: string[]) =>
-    session?.cancelAction === action ? run(id => CancelSession(id, action, ...choices), true) : null, [session, run]);
+    session?.cancelAction === action || action === 'without-acd' && session?.unsavedAcds
+      ? run(id => CancelSession(id, action, ...choices), true) : null, [session, run]);
   const saveChoice = useCallback(async (revision: string, path: string, choice: string, previous: string) =>
     session?.canChoose ? run(id => SaveSessionChoice(id, revision, path, choice, previous), false) : null, [session, run]);
 

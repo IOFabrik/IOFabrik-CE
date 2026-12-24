@@ -3429,6 +3429,7 @@ export class IntegrationSessionSnapshot {
     "canFinish": boolean;
     "canShare": boolean;
     "cancelAction": string;
+    "unsavedAcds"?: string;
     "sessionId": string;
     "state": string;
     "message": string;

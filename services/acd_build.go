@@ -405,7 +405,7 @@ func saveOutsideGit(root string, outside map[string]string) (message string, und
 		if isNew {
 			created = append(created, filepath.Join(folder, name))
 		}
-		message += fmt.Sprintf(" The new ACD is %s in the project folder.", name)
+		message += fmt.Sprintf(" The new ACD was saved as %s in the project folder.", name)
 	}
 	return message, undo, ""
 }

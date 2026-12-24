@@ -285,7 +285,14 @@ build. The decision about the ACD can then change only after **Cancel Sync**. If
 the app stops right after the commit, the next start saves an ACD that Git does
 not track beside the project. If that file cannot be written, the review shows
 the reason, and **Sync** and **Keep local** both try again before they continue.
-They continue without the file only if the kept build was removed.
+They continue without the file if the kept build was removed. The engineer can
+also select **Close without the new ACD…** and confirm. The merge then stays
+saved, but IOFabrik does not offer that rebuild again, because the saved preview
+already describes the new ACD.
+
+The review keeps the message about these files until it closes, so a failed share
+or a restart does not hide it. If the working copy was removed, closing the review
+writes nothing and says that the ACD was not saved.
 
 If IOFabrik cannot check whether a project needs a new ACD, Sync also waits.
 **Save locally** then shows the reason, and the engineer can save without a new

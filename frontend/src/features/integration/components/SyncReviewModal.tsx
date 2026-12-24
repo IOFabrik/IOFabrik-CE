@@ -7,18 +7,36 @@ import { useIntegrationSession } from '../context/IntegrationSessionContext';
 export default function SyncReviewModal(): JSX.Element | null {
   const { session, closeReview, cancelReview, continueSync, isBusy, readError, refresh } = useIntegrationSession();
   const [error, setError] = useState('');
+  const [closing, setClosing] = useState(false);
   if (session?.updateKind !== 'default-sync' || session.cancelAction !== 'saved') return null;
   const reconnect = session.canShare && session.destinationOid === '';
 
-  async function complete(share: boolean): Promise<void> {
+  async function complete(action: 'share' | 'saved' | 'without-acd'): Promise<void> {
     setError('');
-    const result = await (share ? continueSync() : cancelReview('saved'));
+    setClosing(false);
+    const result = await (action === 'share' ? continueSync() : cancelReview(action));
     if (!result?.success) {
       setError(result?.error || 'Check the project and try again. Your work is still saved locally.');
       return;
     }
     toast.success(result.message);
   }
+
+  if (closing && session.unsavedAcds) return <AlertDialog open onOpenChange={open => { if (!open) setClosing(false); }}>
+    <AlertDialogContent size="sm">
+      <AlertDialogHeader>
+        <AlertDialogTitle>Close without the new ACD?</AlertDialogTitle>
+        <AlertDialogDescription>
+          The merge stays saved on {session.sourceBranch}, but the project folder will not contain the new ACD of {session.unsavedAcds}.
+          IOFabrik will not offer this rebuild again. To keep the new ACD, go back, fix the problem with the folder, then choose Keep local.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <Button variant="secondary" onClick={() => setClosing(false)}>Go back</Button>
+        <Button variant="destructive" disabled={isBusy || Boolean(readError)} onClick={() => void complete('without-acd')}>Close without ACD</Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
 
   return <AlertDialog open onOpenChange={open => { if (!open && !isBusy) closeReview(); }}>
     <AlertDialogContent>
@@ -36,10 +54,12 @@ export default function SyncReviewModal(): JSX.Element | null {
         {readError} <Button size="sm" onClick={() => void refresh()}>Refresh review</Button>
       </p>}
       {!readError && (error || session.error) && <p role="alert" className="text-sm text-theme-error">{error || session.error}</p>}
+      {session.unsavedAcds && <Button size="sm" variant="secondary" className="self-start" disabled={isBusy || Boolean(readError)}
+        onClick={() => setClosing(true)}>Close without the new ACD…</Button>}
       <AlertDialogFooter>
         <Button variant="ghost" disabled={isBusy} onClick={closeReview}>Close</Button>
-        <Button variant="secondary" disabled={isBusy || Boolean(readError)} onClick={() => void complete(false)}>Keep local</Button>
-        {session.canShare && <Button disabled={isBusy || Boolean(readError)} onClick={() => void complete(true)}>
+        <Button variant="secondary" disabled={isBusy || Boolean(readError)} onClick={() => void complete('saved')}>Keep local</Button>
+        {session.canShare && <Button disabled={isBusy || Boolean(readError)} onClick={() => void complete('share')}>
           {reconnect ? 'Check and connect' : 'Sync'}
         </Button>}
       </AlertDialogFooter>
