@@ -74,7 +74,7 @@ describe('bounded captured ACD comparison', () => {
     expect(table).toHaveTextContent('Value := 1;');
     expect(table).toHaveTextContent('Value := 2;');
     expect(prepareBoundedPreviewComparison).toHaveBeenCalledWith(expect.objectContaining({
-      resourceLimits: { maxSourceBytes: 150_000_000 }, maxRevisionBytes: 300_000_000, maxDetailBytes: 600_000_000,
+      resourceLimits: { maxSourceBytes: 150_000_000, maxFiles: 10_000 },
     }));
     expect(bridge.capture).not.toHaveBeenCalled();
   });
