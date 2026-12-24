@@ -331,7 +331,9 @@ after each status refresh, and a different tree makes the built ACD outdated.
 program has open. It then saves the ACD and its preview as one new commit on top
 of the commit that it checked. A save made meanwhile stops it. If Git stops while
 it replaces files, IOFabrik restores the files that Git wrote or removed. A file
-that the engineer changed meanwhile stays as it is.
+that the engineer changed meanwhile stays as it is. If another program stops
+IOFabrik from restoring a file, the message says that some files may already be
+replaced and how to return to the last save.
 
 To check for missing files, IOFabrik finds the commit that last changed the
 project files. A merge commit records both merged versions, which are its

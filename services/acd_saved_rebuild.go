@@ -147,17 +147,7 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		if localMergeRevision(runner, repoPath, "HEAD", "commit") != head {
 			return failedOp(outdated) // Git refuses before it changes any file.
 		}
-		changed, locked, restored := g.restoreProject(repoPath, result)
-		if changed != "" {
-			return failedOp(fmt.Sprintf("%s changed while IOFabrik saved the rebuild, so your version stays and the rebuild was not saved. Check this file, save or discard it, then select Rebuild ACD again.", path.Base(changed)))
-		}
-		if locked != "" {
-			return failedOp(fmt.Sprintf("%s is open in another program, so the rebuild was not saved. Close it there, then try again.", path.Base(locked)))
-		}
-		if restored {
-			return failedOp(fmt.Sprintf("%s was not replaced. Close it in Studio 5000, then try again.", name))
-		}
-		return failedOp(fmt.Sprintf("%s was not saved, and some project files changed. Close Studio 5000 and check these files. If they contain none of your own changes, select Discard All to return to your last save.", name))
+		return failedOp(g.restoreProject(repoPath, project, result))
 	}
 	return successOp(fmt.Sprintf("Rebuilt %s saved.", name) + saved)
 }
@@ -165,18 +155,21 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 // restoreProject returns the project to the last save after Git stopped while it
 // was replacing files with result. It replaces only the content that Git wrote
 // and restores the files that Git removed. Any other content was saved meanwhile,
-// so it stays, and changed names the first of these files. locked names the first
-// file that another program does not let IOFabrik read.
-func (g *GitService) restoreProject(repoPath, result string) (changed, locked string, restored bool) {
+// so it stays. The message tells the engineer what is left to do.
+func (g *GitService) restoreProject(repoPath, project, result string) string {
+	incomplete := func(open string) string {
+		return fmt.Sprintf("The rebuild was not saved, and some project files may already be replaced. Close %s in all programs, then check the changed files. If they contain none of your own changes, select Discard all changes to return to your last save, then try again.", path.Base(open))
+	}
 	runner := g.runner.forMergeRead()
 	saved, ok := readLocalMergeTree(runner, repoPath, "HEAD")
 	written, writtenOK := readLocalMergeTree(runner, repoPath, result)
 	if !ok || !writtenOK {
-		return "", "", false
+		return incomplete(project)
 	}
 	replaced := maps.Clone(saved)
 	maps.Copy(replaced, written)
 	maps.DeleteFunc(replaced, func(name string, _ localMergeEntry) bool { return saved[name] == written[name] })
+	var changed, locked string
 	var present []string
 	var restore strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(replaced)) {
@@ -185,7 +178,7 @@ func (g *GitService) restoreProject(repoPath, result string) (changed, locked st
 			_ = file.Close()
 			present = append(present, name)
 		} else if !comparisonPathAbsent(err) {
-			locked = cmp.Or(locked, name) // Git could not replace this file either.
+			locked = cmp.Or(locked, name) // Git may have replaced this file before.
 		} else if _, found := saved[name]; found {
 			restore.WriteString(name + "\x00")
 		}
@@ -194,8 +187,9 @@ func (g *GitService) restoreProject(repoPath, result string) (changed, locked st
 	hashed := runner.RunGitWithStdin(repoPath, strings.Join(present, "\n"), "-c", "core.longpaths=true", "hash-object", "--stdin-paths")
 	oids := strings.Fields(hashed.Stdout)
 	if !hashed.Success || len(oids) != len(present) {
-		return "", locked, false
+		return incomplete(cmp.Or(locked, project))
 	}
+	complete := locked == ""
 	for i, name := range present {
 		before, found := saved[name]
 		switch {
@@ -205,15 +199,19 @@ func (g *GitService) restoreProject(repoPath, result string) (changed, locked st
 		case found:
 			restore.WriteString(name + "\x00")
 		default:
-			_ = os.Remove(filepath.Join(repoPath, filepath.FromSlash(name)))
+			complete = os.Remove(filepath.Join(repoPath, filepath.FromSlash(name))) == nil && complete
 		}
 	}
 	if restore.Len() != 0 {
-		g.runner.forGitOperation().RunGitWithStdin(repoPath, restore.String(), "--literal-pathspecs", "restore", "--worktree", "--source=HEAD",
-			"--pathspec-from-file=-", "--pathspec-file-nul")
+		complete = g.runner.forGitOperation().RunGitWithStdin(repoPath, restore.String(), "--literal-pathspecs", "restore", "--worktree", "--source=HEAD",
+			"--pathspec-from-file=-", "--pathspec-file-nul").Success && complete
 	}
-	if cleanForReview(g.runner, repoPath) == nil {
-		return "", "", true
+	switch {
+	case cleanForReview(g.runner, repoPath) == nil:
+		return fmt.Sprintf("%s was not replaced. Close it in Studio 5000, then try again.", path.Base(project))
+	case complete && changed != "":
+		return fmt.Sprintf("%s changed while IOFabrik saved the rebuild, so your version stays and the rebuild was not saved. Check this file, save or discard it, then select Rebuild ACD again.", path.Base(changed))
+	default:
+		return incomplete(cmp.Or(locked, project))
 	}
-	return changed, locked, false
 }
