@@ -134,7 +134,7 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 	}
 	// A merge review combines versions in a private index and in new objects.
 	// The project files, index and branches stay as they are.
-	if r.localRead && (command == "hash-object" || command == "merge-file" && slices.Contains(args, "-p") ||
+	if r.localRead && (command == "hash-object" || command == "grep" || command == "merge-file" && slices.Contains(args, "-p") ||
 		r.reviewIndex && (command == "read-tree" && len(args) == 2 || command == "update-index" || command == "write-tree")) {
 		return func() {}, nil
 	}

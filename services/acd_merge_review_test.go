@@ -251,14 +251,21 @@ func TestViewingAMergePreservesPreviewJobs(t *testing.T) {
 			"RSLogix5000Content.xml": "<RSLogix5000Content>\n<Controller Name=\"Line\" ProjectCreationDate=\"" + date + "\">\n</Controller>\n</RSLogix5000Content>\n",
 		}
 	}
+	withOld := func(files map[string]string) map[string]string {
+		files["Tags/Old.xml"] = tagXML("Old", "1")
+		return files
+	}
+	// The search for deleted names finds this one in the merged files.
+	mentionsOld := project("1", "Old", "Mon")
 	for name, versions := range map[string][3]map[string]string{
 		"with an open conflict":       {project("1", "1", "Mon"), project("2", "1", "Mon"), project("3", "2", "Mon")},
+		"with a deleted item":         {withOld(project("1", "1", "Mon")), withOld(project("2", "1", "Mon")), mentionsOld},
 		"with two new creation dates": {project("1", "1", "Mon"), project("2", "1", "Tue"), project("1", "2", "Wed")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := newProjectRepo(t, versions[0], versions[1], versions[2])
 			service := newTestIntegrationService(t)
-			files := service.PrepareLocalMergeReview(repo, "feature", "main").Files
+			review := service.PrepareLocalMergeReview(repo, "feature", "main")
 			common, err := gitCommonDirPath(service.git, repo)
 			if err != nil {
 				t.Fatal(err)
@@ -267,9 +274,10 @@ func TestViewingAMergePreservesPreviewJobs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			captured := false
-			for _, file := range files {
+			captured, choices := false, []LocalMergeChoice{}
+			for _, file := range review.Files {
 				if file.Conflicted {
+					choices = append(choices, LocalMergeChoice{Path: file.Path, Side: "current"})
 					continue
 				}
 				captured = true
@@ -280,8 +288,13 @@ func TestViewingAMergePreservesPreviewJobs(t *testing.T) {
 			if !captured {
 				t.Fatal("the review has no merged file")
 			}
+			if plan := service.PlanLocalMergeRebuild(repo, review.ID, choices); !plan.Success || len(plan.Projects) != 1 {
+				t.Fatalf("the rebuild was not planned: %+v", plan)
+			} else if deletes := name == "with a deleted item"; deletes != (len(plan.Projects[0].Mentions) == 1) {
+				t.Fatalf("unexpected mentions: %+v", plan.Projects[0])
+			}
 			if after, err := previewMutationID(common); err != nil || after != before {
-				t.Fatalf("viewing a merge invalidated a preview: %q -> %q, %v", before, after, err)
+				t.Fatalf("reviewing a merge invalidated a preview: %q -> %q, %v", before, after, err)
 			}
 		})
 	}
