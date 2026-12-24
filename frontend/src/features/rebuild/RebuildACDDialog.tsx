@@ -99,6 +99,8 @@ export function RebuildACDDialog({
   };
 
   const building = stage.name === 'building';
+  // A build cannot be cancelled, so closing would only hide it.
+  const busy = building || saving;
   const title = {
     offer: `Rebuild ${name}?`, building: `Rebuilding ${name}`, built: `Verify ${name} in Studio 5000`, failed: `${name} was not rebuilt`,
   }[stage.name];
@@ -109,7 +111,7 @@ export function RebuildACDDialog({
     failed: stage.name === 'failed' ? stage.message : '',
   }[stage.name];
 
-  return <AlertDialog open closeOnEscape={!building && !saving} onOpenChange={next => { if (!next && !saving) onClose(); }}>
+  return <AlertDialog open closeOnEscape={!busy} onOpenChange={next => { if (!next && !busy) onClose(); }}>
     <AlertDialogContent size="lg" aria-labelledby={id} aria-describedby={id + '-description'}
       className="flex max-h-[calc(100dvh-2rem)] flex-col text-theme-primary">
       <AlertDialogHeader className="shrink-0">
@@ -159,7 +161,7 @@ export function RebuildACDDialog({
         {error && <p role="alert" className="text-theme-error">{error}</p>}
       </div>
       <AlertDialogFooter className="shrink-0 flex-wrap">
-        <Button variant="secondary" disabled={saving} onClick={onClose}>{closeLabel}</Button>
+        <Button variant="secondary" disabled={busy} onClick={onClose}>{closeLabel}</Button>
         {skip && !building && <Button variant={unavailable ? 'default' : 'secondary'} disabled={saving || Boolean(blockedReason)}
           onClick={() => decide(false)}>{skip.label}</Button>}
         {(stage.name === 'offer' || stage.name === 'failed') && !unavailable &&

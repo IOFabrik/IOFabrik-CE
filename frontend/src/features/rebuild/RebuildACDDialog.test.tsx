@@ -40,8 +40,13 @@ describe('rebuild an ACD', () => {
     act(() => report({ data: { operationId: 'another', message: 'Unrelated preview' } }));
     act(() => report({ data: { operationId, message: 'Building the ACD with Logix Designer…' } }));
     expect(screen.getByRole('status')).toHaveTextContent('Building the ACD with Logix Designer…');
+    // The build goes on, so closing the dialog would only hide it.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await press('Back to review');
+    expect(onClose).not.toHaveBeenCalled();
     await act(async () => finish({ success: true, unchecked: ['safetyLock', 'RSLogix5000Content/Programs/Main.xml'] }));
     expect(screen.getByText('Not fully verified')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Back to review' })).toBeEnabled();
     expect(screen.getByText('Safety lock and safety signature')).toBeVisible();
     expect(screen.getByText('Programs/Main.xml')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Yes, I verified it' })).toBeDisabled();
