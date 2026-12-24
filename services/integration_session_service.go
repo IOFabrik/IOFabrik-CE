@@ -362,6 +362,10 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		}
 		return failedOp(message)
 	}
+	saved, failure := session.saveOutsideACDs()
+	if failure != "" {
+		return fail(failure)
+	}
 	target, err := checkSyncShare(s.git, session)
 	if err != nil {
 		return fail(err.Error())
@@ -484,7 +488,7 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	if first {
 		return successOp("Branch connected successfully.")
 	}
-	return successOp(integrationSessionOutcomeMessages[integrationStateShared])
+	return successOp(integrationSessionOutcomeMessages[integrationStateShared] + saved)
 }
 
 // With --progress and --porcelain a silent pre-push veto produces just
@@ -564,6 +568,13 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 			return failedOp(err.Error())
 		}
 	}
+	outside, failure := "", ""
+	if saved {
+		// Closing the review forgets a new ACD that Git does not track.
+		if outside, failure = session.saveOutsideACDs(); failure != "" {
+			return failedOp(failure)
+		}
+	}
 	if action != "restore" {
 		if err := s.store.delete(session.SessionID); err != nil {
 			result := failedOp("IOFabrik couldn't close this review. Check local storage access and try again.")
@@ -572,7 +583,7 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 		}
 		session.State = integrationStateCancelled
 		s.emit(session)
-		result := successOp("Review closed. The project is unchanged.")
+		result := successOp("Review closed. The project is unchanged." + outside)
 		done(result, nil)
 		return result
 	}

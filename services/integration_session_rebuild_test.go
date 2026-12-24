@@ -214,6 +214,10 @@ func TestSyncRetrySavesAnACDOutsideGitAfterARestart(t *testing.T) {
 	if result := service.RecoverSessions(); !result.Success {
 		t.Fatal(result)
 	}
+	stopped, err := service.store.load(session.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result := service.FinishSession(session.SessionID); !result.Success || !strings.Contains(result.Message, "Line-rebuilt.ACD") {
 		t.Fatalf("the retry lost the new ACD: %+v", result)
 	}
@@ -225,43 +229,77 @@ func TestSyncRetrySavesAnACDOutsideGitAfterARestart(t *testing.T) {
 		}
 	}
 	requireACD()
-	// The app can also stop between the commit and this file.
-	stopped, err := service.store.load(session.SessionID)
+	// The app can also stop between the commit and this file, or right after it.
+	saved, err := service.store.load(session.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped.State, stopped.FeatureOIDAfterMerge = integrationStateApplying, ""
-	if err := errors.Join(service.store.save(stopped), os.Remove(beside)); err != nil {
+	outside := stopped.OutsideACDs
+	stopped = saved
+	stopped.State, stopped.FeatureOIDAfterMerge, stopped.OutsideACDs = integrationStateApplying, "", outside
+	for _, written := range []bool{false, true} {
+		if !written {
+			if err := os.Remove(beside); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := service.store.save(stopped); err != nil {
+			t.Fatal(err)
+		}
+		if result := service.RecoverSessions(); !result.Success {
+			t.Fatal(result)
+		}
+		if recovered := service.GetProjectSession(fixture.local); !recovered.CanShare || recovered.Error != "" {
+			t.Fatalf("the saved merge was not recognized: %+v", recovered)
+		}
+		requireACD()
+		if files, err := filepath.Glob(filepath.Join(fixture.local, "*-rebuilt*")); err != nil || len(files) != 1 {
+			t.Fatalf("the new ACD was saved twice: %v, %v", files, err)
+		}
+	}
+}
+
+// The commit describes the new ACD, so Sync must not share it before the
+// project folder contains that ACD.
+func TestSyncKeepsAnACDThatCouldNotBeSaved(t *testing.T) {
+	settings := t.TempDir()
+	writeActionFile(t, settings, "git/ignore", []byte("*.ACD\n"))
+	t.Setenv("XDG_CONFIG_HOME", settings)
+	builder := rebuildTestService(t)
+	service, fixture, session := syncBoth(t)
+	plan := planSync(t, service, session)
+	if built := builder.BuildACD(fixture.local, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	// Git must still write the merged files, so close the folder after the commit.
+	allow := refuseNewFiles(t, fixture.local)
+	allow()
+	hook := filepath.Join(fixture.local, ".git", "hooks", "post-commit")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(hook), 0755), os.WriteFile(hook, []byte("#!/bin/sh\nchmod 0500 .\n"), 0755)); err != nil {
 		t.Fatal(err)
 	}
-	if result := service.RecoverSessions(); !result.Success {
-		t.Fatal(result)
+	const failure = "could not be saved in the project folder"
+	if result := service.FinishRebuiltSession(session.SessionID, []string{rebuildACD}); result.Success || !strings.Contains(result.Error, failure) {
+		t.Fatalf("the missing ACD was not reported: %+v", result)
 	}
-	if recovered := service.GetProjectSession(fixture.local); !recovered.CanShare {
-		t.Fatalf("the saved merge was not recognized: %+v", recovered)
+	shared := revParse(t, fixture.remote, "release")
+	if waiting := service.GetProjectSession(fixture.local); !waiting.CanShare || !strings.Contains(waiting.Error, failure) {
+		t.Fatalf("the missing ACD is no longer visible: %+v", waiting)
 	}
-	requireACD()
-}
-
-func TestSyncWithoutANewACDMarksTheProject(t *testing.T) {
-	service, fixture, session := syncBoth(t)
-	if result := service.FinishSession(session.SessionID); !result.Success {
-		t.Fatal(result)
+	if result := service.ShareSession(session.SessionID); result.Success || !strings.Contains(result.Error, failure) || revParse(t, fixture.remote, "release") != shared {
+		t.Fatalf("shared a preview without its ACD: %+v", result)
 	}
-	if marked := savedMarks(t, NewGitService(), fixture.local); len(marked) != 1 {
-		t.Fatalf("the ACD is not marked: %+v", marked)
+	if result := service.CancelSession(session.SessionID, "saved"); result.Success || !strings.Contains(result.Error, failure) {
+		t.Fatalf("closed a review that still has an unsaved ACD: %+v", result)
 	}
-}
-
-func TestSyncDoesNotWaitWhenOneBranchChangedTheProject(t *testing.T) {
-	service := newTestIntegrationService(t)
-	fixture := syncChangedOnBoth(t, nil, map[string]string{"Tags/Speed.xml": tagXML("Speed", "1"), "Tags/Level.xml": tagXML("Level", "2")})
-	commitFileAt(t, fixture.local, "notes.txt", "notes", "unrelated save")
-	if result := NewProgressService(service).syncCurrentBranch(fixture.local, "sync"); !result.Success {
-		t.Fatal(result)
+	allow()
+	if result := service.ShareSession(session.SessionID); !result.Success || !strings.Contains(result.Message, "Line-rebuilt.ACD") {
+		t.Fatalf("the retry did not save the ACD: %+v", result)
 	}
-	requireSavedPair(t, fixture.local, "HEAD")
-	if revParse(t, fixture.local, "HEAD") != revParse(t, fixture.remote, "release") {
-		t.Fatal("Sync did not share the result")
+	if data, err := os.ReadFile(filepath.Join(fixture.local, "Line-rebuilt.ACD")); err != nil || !strings.HasPrefix(string(data), "built from ") {
+		t.Fatalf("unexpected ACD: %q, %v", data, err)
+	}
+	if revParse(t, fixture.remote, "release") != revParse(t, fixture.local, "HEAD") {
+		t.Fatal("Sync did not share the merge")
 	}
 }

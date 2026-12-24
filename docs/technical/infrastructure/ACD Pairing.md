@@ -267,8 +267,10 @@ Git LFS.
 
 If Git does not track the ACD, the commit contains only the merged files and
 preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
-replaces an existing file. It writes this file before the commit and removes it
-if the commit is refused, so a saved preview always has its ACD.
+replaces an existing file. If an identical file is already there, for example
+after a crash, IOFabrik keeps that file. It writes the new file before the
+commit and removes it if the commit is refused. If it cannot write the file,
+nothing is saved, so a saved preview always has its ACD.
 
 ### Sync
 
@@ -281,7 +283,9 @@ The review records which ACDs the engineer confirmed. If the save stops after
 the files are fixed, a retry saves the same files and does not need the kept
 build. The decision about the ACD can then change only after **Cancel Sync**. If
 the app stops right after the commit, the next start saves an ACD that Git does
-not track beside the project.
+not track beside the project. If that file cannot be written, the review shows
+the reason, and **Sync** and **Keep local** both try again before they continue.
+They continue without the file only if the kept build was removed.
 Before IOFabrik writes files, it checks that no other program has an affected
 ACD open. If one does, no file changes, and the engineer can close it and try
 again.
@@ -312,10 +316,12 @@ after each status refresh, and a different tree makes the built ACD outdated.
 `SaveRebuiltACD` requires a project without unsaved changes and an ACD that no
 program has open. It then saves the ACD and its preview as one new commit on top
 of the commit that it checked. A save made meanwhile stops it. If Git stops while
-it replaces files, IOFabrik restores the last save.
+it replaces files, IOFabrik restores the files that Git wrote or removed. A file
+that the engineer changed meanwhile stays as it is.
 
 To check for missing files, IOFabrik finds the commit that last changed the
-project files. A merge commit records both merged versions. A squash merge does
+project files. A merge commit records both merged versions, which are its
+parents, also if a parent changed only the ACD. A squash merge does
 not, and neither does a merged version that did not match its own ACD. In these
 cases the result is **Not fully verified**.
 

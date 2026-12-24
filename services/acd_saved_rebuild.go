@@ -1,7 +1,9 @@
 package services
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -83,9 +85,15 @@ func (g *GitService) PlanSavedRebuild(repoPath, project string) ACDRebuildPlan {
 // savedMerge prepares the merge that last changed the project files again. It
 // returns nil if that save does not record both versions, as after a squash.
 func savedMerge(runner *CommandRunner, repo, root string) *preparedMerge {
-	last := runner.RunGit(repo, "--no-replace-objects", "--literal-pathspecs", "rev-list", "--max-count=1", "--parents", "HEAD", "--", root+"/"+acdpair.ContentRoot)
-	commits := strings.Fields(last.Stdout)
-	if !last.Success || len(commits) != 3 {
+	last := runner.RunGit(repo, "--no-replace-objects", "--literal-pathspecs", "rev-list", "--max-count=1", "HEAD", "--", root+"/"+acdpair.ContentRoot)
+	if !last.Success {
+		return nil
+	}
+	// With a path, Git replaces the parents by the last commits that changed it.
+	// A merged branch can have saved a newer ACD after that.
+	parents := runner.RunGit(repo, "--no-replace-objects", "rev-list", "--max-count=1", "--parents", strings.TrimSpace(last.Stdout))
+	commits := strings.Fields(parents.Stdout)
+	if !parents.Success || len(commits) != 3 {
 		return nil
 	}
 	merge, err := prepareTree(runner, repo, commits[1], commits[2], "")
@@ -127,7 +135,10 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		return failedOp("The new ACD could not be saved. Check your Git author settings and try again.")
 	}
 	defer g.publishRepoMutation(repoPath, RepoMutationCommit)
-	saved, undo := saveOutsideGit(repoPath, outside)
+	saved, undo, failure := saveOutsideGit(repoPath, outside)
+	if failure != "" {
+		return failedOp(failure)
+	}
 	// A fast-forward refuses to replace files that changed after the check.
 	merged := g.runner.forGitOperation().RunGit(repoPath, "-c", mergeOptionsKey(localMergeHead(runner, repoPath))+"=",
 		"merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", strings.TrimSpace(commit.Stdout))
@@ -136,34 +147,70 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		if localMergeRevision(runner, repoPath, "HEAD", "commit") != head {
 			return failedOp(outdated) // Git refuses before it changes any file.
 		}
-		if g.restoreProject(repoPath, project, result) {
+		changed, restored := g.restoreProject(repoPath, result)
+		if changed != "" {
+			return failedOp(fmt.Sprintf("%s changed while IOFabrik saved the rebuild, so your version stays and the rebuild was not saved. Check this file, save or discard it, then select Rebuild ACD again.", path.Base(changed)))
+		}
+		if restored {
 			return failedOp(fmt.Sprintf("%s was not replaced. Close it in Studio 5000, then try again.", name))
 		}
-		return failedOp(fmt.Sprintf("%s was not saved, and some project files changed. Close Studio 5000, then select Discard All to return to your last save.", name))
+		return failedOp(fmt.Sprintf("%s was not saved, and some project files changed. Close Studio 5000 and check these files. If they contain none of your own changes, select Discard All to return to your last save.", name))
 	}
 	return successOp(fmt.Sprintf("Rebuilt %s saved.", name) + saved)
 }
 
-// restoreProject returns one project to the last save after Git stopped while it
-// was replacing files. The project had no unsaved changes before, so only files
-// from the interrupted result can differ.
-func (g *GitService) restoreProject(repoPath, project, result string) bool {
+// restoreProject returns the project to the last save after Git stopped while it
+// was replacing files with result. It replaces only the content that Git wrote
+// and restores the files that Git removed. Any other content was saved meanwhile,
+// so it stays, and changed names the first of these files.
+func (g *GitService) restoreProject(repoPath, result string) (changed string, restored bool) {
 	runner := g.runner.forMergeRead()
 	saved, ok := readLocalMergeTree(runner, repoPath, "HEAD")
 	written, writtenOK := readLocalMergeTree(runner, repoPath, result)
 	if !ok || !writtenOK {
-		return false
+		return "", false
 	}
-	for name := range written {
-		if _, found := saved[name]; !found {
-			// checkReviewCheckout proved that this file did not exist before.
+	replaced := maps.Clone(saved)
+	maps.Copy(replaced, written)
+	maps.DeleteFunc(replaced, func(name string, _ localMergeEntry) bool { return saved[name] == written[name] })
+	locked := ""
+	var present []string
+	var restore strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(replaced)) {
+		file, err := os.Open(filepath.Join(repoPath, filepath.FromSlash(name)))
+		if err == nil {
+			_ = file.Close()
+			present = append(present, name)
+		} else if !comparisonPathAbsent(err) {
+			locked = cmp.Or(locked, name) // Git could not replace this file either.
+		} else if _, found := saved[name]; found {
+			restore.WriteString(name + "\x00")
+		}
+	}
+	// Git converts each file as it does for a save, including Git LFS.
+	hashed := runner.RunGitWithStdin(repoPath, strings.Join(present, "\n"), "-c", "core.longpaths=true", "hash-object", "--stdin-paths")
+	oids := strings.Fields(hashed.Stdout)
+	if !hashed.Success || len(oids) != len(present) {
+		return "", false
+	}
+	for i, name := range present {
+		before, found := saved[name]
+		switch {
+		case found && oids[i] == before.oid:
+		case oids[i] != written[name].oid:
+			changed = cmp.Or(changed, name)
+		case found:
+			restore.WriteString(name + "\x00")
+		default:
 			_ = os.Remove(filepath.Join(repoPath, filepath.FromSlash(name)))
 		}
 	}
-	args := []string{"--literal-pathspecs", "restore", "--worktree", "--source=HEAD", "--", acdpair.Preview(project)}
-	if _, inGit := saved[project]; inGit {
-		args = append(args, project)
+	if restore.Len() != 0 {
+		g.runner.forGitOperation().RunGitWithStdin(repoPath, restore.String(), "--literal-pathspecs", "restore", "--worktree", "--source=HEAD",
+			"--pathspec-from-file=-", "--pathspec-file-nul")
 	}
-	g.runner.forGitOperation().RunGit(repoPath, args...)
-	return cleanForReview(g.runner, repoPath) == nil
+	if cleanForReview(g.runner, repoPath) == nil {
+		return "", true
+	}
+	return cmp.Or(changed, locked), false
 }
