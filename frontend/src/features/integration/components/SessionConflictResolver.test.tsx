@@ -166,11 +166,27 @@ describe('Session file review', () => {
     expect(api.FinishRebuiltSession).toHaveBeenLastCalledWith('abc', ['Mixer.ACD']);
     expect(api.FinishRebuiltSession).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    api.PlanSessionRebuild.mockResolvedValueOnce({ success: false, error: 'The file choices changed.' });
-    await press('Save locally');
-    expect(screen.getByRole('alert')).toHaveTextContent('The file choices changed.');
     await press('Save locally');
     await press('Merge without ACD');
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
+  });
+
+  it('still saves when the projects cannot be checked', async () => {
+    const merged = { ...clean, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    snapshot({ ...review, selectedPath: merged.path, files: [merged] });
+    api.PlanSessionRebuild.mockResolvedValue({ success: false, error: 'The merged projects could not be checked.' });
+    display();
+    const save = await screen.findByRole('button', { name: 'Save locally' });
+    const answer = async (name: string) => {
+      await act(async () => { fireEvent.click(save); });
+      const dialog = within(screen.getByRole('alertdialog'));
+      expect(dialog.getByText(/The merged projects could not be checked/)).toBeVisible();
+      await act(async () => { fireEvent.click(dialog.getByRole('button', { name })); });
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    };
+    await answer('Keep reviewing');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    await answer('Save locally');
     expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
   });
 

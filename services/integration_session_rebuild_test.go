@@ -303,3 +303,33 @@ func TestSyncKeepsAnACDThatCouldNotBeSaved(t *testing.T) {
 		t.Fatal("Sync did not share the merge")
 	}
 }
+
+// A failed check blocks only the rebuild. The engineer decides what to save.
+func TestSyncWaitsWhenTheProjectsCannotBeChecked(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := syncChangedOnBoth(t,
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": tagXML("Level", "1")},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "1"), "Tags/Level.xml": tagXML("Level", "2")})
+	// The merge reads the common version first. Then the ACD check cannot.
+	t.Setenv("REBUILD_BASE", strings.TrimSpace(runGitOutput(t, fixture.local, "rev-parse", "HEAD~1")))
+	t.Setenv("REBUILD_READ", filepath.Join(t.TempDir(), "read"))
+	wrapLocalMergeGit(t, `#!/bin/sh
+if [ "$*" = "--no-replace-objects ls-tree -r -z $REBUILD_BASE" ]; then
+  if [ -f "$REBUILD_READ" ]; then exit 1; fi
+  touch "$REBUILD_READ"
+fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+	before := revParse(t, fixture.local, "HEAD")
+	if result := NewProgressService(service).syncCurrentBranch(fixture.local, "sync"); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatalf("Sync did not leave the decision to the engineer: %+v", result)
+	}
+	t.Setenv("REBUILD_BASE", "readable again")
+	session := service.GetProjectSession(fixture.local)
+	if !session.CanFinish || revParse(t, fixture.local, "HEAD") != before {
+		t.Fatalf("the merge is not waiting: %+v", session)
+	}
+	if result := service.FinishSession(session.SessionID); !result.Success {
+		t.Fatal(result)
+	}
+}
