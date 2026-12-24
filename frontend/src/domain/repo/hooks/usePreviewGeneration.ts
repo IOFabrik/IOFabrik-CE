@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OutOfDateACD } from '../../../../bindings/iofabrik/services/models';
-import { findOutOfDateACD } from '../preview-path';
-import { GeneratePreview, GetOutOfDateACDs } from '../services/repo-commands';
+import { findOutOfDateACD, getACDPreviewSourcePath } from '../preview-path';
+import { FindRebuiltACD, GeneratePreview, GetOutOfDateACDs } from '../services/repo-commands';
 import { onEvent } from '../../../shared/runtime/events';
 
 export interface PreviewNotificationState {
@@ -14,10 +14,14 @@ export interface PreviewNotificationState {
   published?: boolean;
 }
 
-/** Asks before the older content of an ACD replaces saved project files. */
+/**
+ * Asks before the older content of an ACD replaces saved project files.
+ * Without `acd` and `rebuilt` the check failed, so the ACD can be out of date.
+ */
 export interface PreviewWarning {
-  /** Null when the check failed, so the ACD can be out of date. */
-  acd: OutOfDateACD | null;
+  acd?: OutOfDateACD;
+  /** The rebuilt ACD beside this one that the project files belong to. */
+  rebuilt?: string;
   answer: (confirmed: boolean) => void;
 }
 
@@ -38,10 +42,12 @@ export function usePreviewGeneration(repoPath: string | null, refreshAll: () => 
     const confirmed = await new Promise<boolean>(resolve => {
       pendingAnswer.current = resolve;
       // Ask the backend now, because the displayed mark can be older than the last save.
-      void GetOutOfDateACDs(repoPath).then(acds => findOutOfDateACD(acds, filePath, repoPath), () => null).then(acd => {
+      void Promise.all([
+        GetOutOfDateACDs(repoPath), FindRebuiltACD(repoPath, getACDPreviewSourcePath(filePath, repoPath) ?? ''),
+      ]).then(([acds, rebuilt]) => ({ acd: findOutOfDateACD(acds, filePath, repoPath), rebuilt }), () => null).then(found => {
         if (pendingAnswer.current !== resolve) return;
-        if (acd === undefined) resolve(true);
-        else setPreviewWarning({ acd, answer: resolve });
+        if (found && !found.acd && !found.rebuilt) resolve(true);
+        else setPreviewWarning({ ...found, answer: resolve });
       });
     });
     pendingAnswer.current = undefined;

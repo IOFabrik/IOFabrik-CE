@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ generate: vi.fn(), outOfDate: vi.fn(), onEvent: vi.fn(), unsubscribe: vi.fn() }));
-vi.mock('../services/repo-commands', () => ({ GeneratePreview: mocks.generate, GetOutOfDateACDs: mocks.outOfDate }));
+const mocks = vi.hoisted(() => ({ generate: vi.fn(), outOfDate: vi.fn(), rebuilt: vi.fn(), onEvent: vi.fn(), unsubscribe: vi.fn() }));
+vi.mock('../services/repo-commands', () => ({ GeneratePreview: mocks.generate, GetOutOfDateACDs: mocks.outOfDate, FindRebuiltACD: mocks.rebuilt }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: mocks.onEvent }));
 import { usePreviewGeneration } from './usePreviewGeneration';
 
@@ -12,7 +12,7 @@ function deferred<T>() {
 }
 
 describe('preview generation lifecycle', () => {
-  beforeEach(() => { vi.resetAllMocks(); mocks.onEvent.mockReturnValue(mocks.unsubscribe); mocks.outOfDate.mockResolvedValue([]); });
+  beforeEach(() => { vi.resetAllMocks(); mocks.onEvent.mockReturnValue(mocks.unsubscribe); mocks.outOfDate.mockResolvedValue([]); mocks.rebuilt.mockResolvedValue(''); });
 
   it('tracks generation through refresh, filters events, and prevents duplicate SDK requests', async () => {
     const backend = deferred<{ success: boolean }>();
@@ -97,12 +97,23 @@ describe('preview generation lifecycle', () => {
     await act(async () => { expect(await result.current.generatePreview('/Other/Controller.ACD')).toBe(true); });
   });
 
-  it('asks before it replaces files that could not be checked', async () => {
-    mocks.outOfDate.mockRejectedValue(new Error('timed out'));
+  it('asks before the original ACD replaces the files of a rebuilt ACD', async () => {
+    mocks.rebuilt.mockResolvedValue('Filler-rebuilt.ACD');
+    const { result } = renderHook(() => usePreviewGeneration('C:\\Project', async () => {}));
+    let task!: Promise<boolean>;
+    await act(async () => { task = result.current.generatePreview('C:\\Project\\Lines\\Filler.ACD'); });
+    expect(mocks.rebuilt).toHaveBeenCalledExactlyOnceWith('C:\\Project', 'Lines/Filler.ACD');
+    expect(result.current.previewWarning?.rebuilt).toBe('Filler-rebuilt.ACD');
+    await act(async () => { result.current.previewWarning?.answer(false); expect(await task).toBe(false); });
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
+
+  it.each(['outOfDate', 'rebuilt'] as const)('asks before it replaces files that could not be checked: %s', async check => {
+    mocks[check].mockRejectedValue(new Error('timed out'));
     const { result } = renderHook(() => usePreviewGeneration('/Project', async () => {}));
     let task!: Promise<boolean>;
     await act(async () => { task = result.current.generatePreview('/Project/Controller.ACD'); });
-    expect(result.current.previewWarning?.acd).toBeNull();
+    expect(result.current.previewWarning).toEqual({ answer: expect.any(Function) });
     await act(async () => { result.current.previewWarning?.answer(false); expect(await task).toBe(false); });
     expect(mocks.generate).not.toHaveBeenCalled();
   });

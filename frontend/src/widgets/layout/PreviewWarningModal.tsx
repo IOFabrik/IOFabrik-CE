@@ -9,7 +9,7 @@ const LISTED_FILES = 10;
 export function PreviewWarningModal(): JSX.Element | null {
   const { previewWarning } = useRepo();
   if (!previewWarning) return null;
-  const { acd, answer } = previewWarning;
+  const { acd, rebuilt, answer } = previewWarning;
   const files = acd?.files ?? [];
   const count = files.length === 1 ? '1 saved project file' : `${files.length} saved project files`;
 
@@ -21,6 +21,9 @@ export function PreviewWarningModal(): JSX.Element | null {
           {acd ? <>
             {acd.project.split('/').pop()} is out of date and does not match {count}. This happens after a merge without a new ACD.
             A new preview replaces the merged content of these files with the content of the ACD.
+          </> : rebuilt ? <>
+            The project files belong to {rebuilt}, not to this ACD. A new preview replaces their merged content with the content of this ACD.
+            To keep the merged content, select Cancel and replace this ACD with {rebuilt} first.
           </> : 'IOFabrik could not check whether this ACD is older than the saved project files. If it is older, a new preview replaces newer content in these files.'}
         </AlertDialogDescription>
       </AlertDialogHeader>

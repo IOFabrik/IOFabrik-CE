@@ -21,8 +21,15 @@ it('names the files that the older ACD would replace', () => {
   expect(answer).toHaveBeenLastCalledWith(true);
 });
 
+it('names the rebuilt ACD that contains the merged files', () => {
+  repo.previewWarning = { rebuilt: 'Filler-rebuilt.ACD', answer };
+  render(<PreviewWarningModal />);
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('The project files belong to Filler-rebuilt.ACD, not to this ACD.');
+  expect(screen.queryByRole('list')).toBeNull();
+});
+
 it('says so when the ACD could not be checked', () => {
-  repo.previewWarning = { acd: null, answer };
+  repo.previewWarning = { answer };
   render(<PreviewWarningModal />);
   expect(screen.getByRole('alertdialog')).toHaveTextContent('could not check whether this ACD is older');
   expect(screen.queryByRole('list')).toBeNull();

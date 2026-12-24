@@ -18,6 +18,7 @@ export {
   ReleaseChangeRequestReview,
   RecoverChangeRequestReviews,
   GetOutOfDateACDs,
+  FindRebuiltACD,
 } from '../../../../bindings/iofabrik/services/gitservice';
 
 export {

@@ -308,6 +308,12 @@ change, so each check reads only blobs that it has not seen before.
 replaced, and changes nothing until the engineer confirms. If the check fails,
 Explorer keeps the last mark and **Generate preview** also asks first.
 
+After a rebuild, the project files match the manifest again, but an original ACD
+that Git does not track is still older. `GitService.FindRebuiltACD` finds the
+`-rebuilt` file whose content matches the manifest, and **Generate preview** on
+the original asks first and names that file. The check needs both files on the
+same computer. It ends when the engineer replaces the original with the new ACD.
+
 **Rebuild ACD** on a marked ACD builds from the current commit and uses the same
 helper, checks and verification screen as Local Merge. `PlanSavedRebuild`
 returns the tree to build from. It refuses a project that cannot be saved now,

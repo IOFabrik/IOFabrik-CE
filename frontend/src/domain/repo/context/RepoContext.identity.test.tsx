@@ -107,6 +107,7 @@ vi.mock('../services/repo-queries', () => ({
 
 vi.mock('../services/repo-commands', () => ({
   GetOutOfDateACDs: async () => [],
+  FindRebuiltACD: async () => '',
   GeneratePreview,
   DiscardPreview: vi.fn(),
   CommitAll,
@@ -397,6 +398,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     await act(async () => { await api.openRepo('/tmp/repo'); });
     let generation!: Promise<boolean>;
     act(() => { generation = api.generatePreview('/tmp/repo/Controller.ACD'); });
+    await waitFor(() => expect(GeneratePreview).toHaveBeenCalled());
     if (action === 'close-after-bridge-error') vi.mocked(DiscardPreview).mockRejectedValueOnce(new Error('bridge unavailable'));
     DetectRepo.mockImplementation(async path => ({ path, isRepo: true, branch: 'work', hasError: false }));
     await act(async () => {

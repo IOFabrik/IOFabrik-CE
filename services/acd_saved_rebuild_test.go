@@ -214,6 +214,29 @@ func TestSavedRebuildKeepsAnACDOutsideGitBesideTheOriginal(t *testing.T) {
 			t.Fatalf("%s = %q, %v", name, data, err)
 		}
 	}
+	// The files match their record now, but the original ACD is still older.
+	requireRebuilt := func(want string) {
+		t.Helper()
+		if got, err := git.FindRebuiltACD(repo, rebuildACD); err != nil || got != want {
+			t.Fatalf("rebuilt ACD = %q, want %q: %v", got, want, err)
+		}
+	}
+	if marked := savedMarks(t, git, repo); len(marked) != 0 {
+		t.Fatalf("the rebuilt ACD is still marked: %+v", marked)
+	}
+	writeActionFile(t, repo, "Line-rebuilt-2.ACD", []byte("an earlier rebuild"))
+	requireRebuilt("Line-rebuilt.ACD")
+	built, err := os.ReadFile(filepath.Join(repo, "Line-rebuilt.ACD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, repo, rebuildACD, built)
+	requireRebuilt("")
+	writeActionFile(t, repo, rebuildACD, []byte("only ACD"))
+	if err := os.Remove(filepath.Join(repo, "Line-rebuilt.ACD")); err != nil {
+		t.Fatal(err)
+	}
+	requireRebuilt("")
 }
 
 func TestSavedRebuildIsNotOfferedWhenItCannotBeSaved(t *testing.T) {
