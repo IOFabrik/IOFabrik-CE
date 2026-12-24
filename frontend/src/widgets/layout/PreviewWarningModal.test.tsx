@@ -21,10 +21,15 @@ it('names the files that the older ACD would replace', () => {
   expect(answer).toHaveBeenLastCalledWith(true);
 });
 
-it('names the rebuilt ACD that contains the merged files', () => {
+// The original can be older than the rebuilt ACD, or a newer version of it.
+it('names the rebuilt ACD without assuming which ACD is newer', () => {
   repo.previewWarning = { rebuilt: 'Filler-rebuilt.ACD', answer };
   render(<PreviewWarningModal />);
-  expect(screen.getByRole('alertdialog')).toHaveTextContent('The project files belong to Filler-rebuilt.ACD, not to this ACD.');
+  const dialog = screen.getByRole('alertdialog');
+  expect(dialog).toHaveTextContent('The project files were generated from Filler-rebuilt.ACD');
+  expect(dialog).toHaveTextContent('If you already replaced this ACD with Filler-rebuilt.ACD and then changed it, generate the preview.');
+  expect(dialog).toHaveTextContent('keep a copy of this ACD, then replace it');
+  expect(dialog).not.toHaveTextContent('older');
   expect(screen.queryByRole('list')).toBeNull();
 });
 

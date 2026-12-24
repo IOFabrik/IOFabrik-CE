@@ -16,14 +16,15 @@ export function PreviewWarningModal(): JSX.Element | null {
   return <AlertDialog open onOpenChange={open => { if (!open) answer(false); }}>
     <AlertDialogContent size="lg" aria-labelledby="preview-warning" aria-describedby="preview-warning-description" className="text-theme-primary">
       <AlertDialogHeader>
-        <AlertDialogTitle id="preview-warning">Replace project files with older content?</AlertDialogTitle>
+        <AlertDialogTitle id="preview-warning">Replace saved project files?</AlertDialogTitle>
         <AlertDialogDescription id="preview-warning-description">
           {acd ? <>
             {acd.project.split('/').pop()} is out of date and does not match {count}. This happens after a merge without a new ACD.
             A new preview replaces the merged content of these files with the content of the ACD.
           </> : rebuilt ? <>
-            The project files belong to {rebuilt}, not to this ACD. A new preview replaces their merged content with the content of this ACD.
-            To keep the merged content, select Cancel and replace this ACD with {rebuilt} first.
+            The project files were generated from {rebuilt}, and a new preview replaces them with the content of this ACD.
+            If you already replaced this ACD with {rebuilt} and then changed it, generate the preview.
+            If not, this ACD does not contain the merged changes. Select Cancel, keep a copy of this ACD, then replace it with {rebuilt}.
           </> : 'IOFabrik could not check whether this ACD is older than the saved project files. If it is older, a new preview replaces newer content in these files.'}
         </AlertDialogDescription>
       </AlertDialogHeader>

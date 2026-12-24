@@ -309,9 +309,10 @@ export function EnsureOriginLFSForRef(repoPath: string, ref: string): $Cancellab
 
 /**
  * FindRebuiltACD names the new ACD that a rebuild saved beside an ACD that Git
- * does not track. The project files belong to the new ACD, so a preview of the
- * original replaces them with older content. It returns no name if the original
- * matches the project files, for example after the engineer replaced it.
+ * does not track. The project files were generated from the new ACD, so a preview
+ * of the original replaces them. It returns no name if the original matches the
+ * project files. It cannot tell an older original from one that the engineer
+ * replaced with the new ACD and then changed, so only the engineer can decide.
  */
 export function FindRebuiltACD(repoPath: string, project: string): $CancellablePromise<string> {
     return $Call.ByID(689073378, repoPath, project);

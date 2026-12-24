@@ -15,7 +15,7 @@ export interface PreviewNotificationState {
 }
 
 /**
- * Asks before the older content of an ACD replaces saved project files.
+ * Asks before the content of an ACD replaces project files that it may not contain.
  * Without `acd` and `rebuilt` the check failed, so the ACD can be out of date.
  */
 export interface PreviewWarning {
