@@ -438,7 +438,7 @@ func (s acdComparisonSide) rawRevision(name string) ComparisonRevision {
 	if data, ok := s.bytes[name]; ok {
 		result.SourceKind = ComparisonSourceFile
 		if !utf8.Valid(data) {
-			result.Error = "This source uses an unsupported text encoding. Inspect the original file in its default app."
+			result.Error = unsupportedTextEncoding
 			return result
 		}
 		result.State = "present"

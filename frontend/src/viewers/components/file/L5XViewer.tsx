@@ -150,6 +150,8 @@ function L5XViewer({ filePath, ...actions }: ViewerProps & L5XViewActions): JSX.
     if (!result.success) {
       throw new Error(result.tooLarge
         ? 'This file exceeds the viewer size limit. Open it in the default app to inspect it.'
+        : result.unsupportedEncoding && result.error
+        ? result.error
         : 'Cannot read this file. Check that it is available, then reopen it.');
     }
 

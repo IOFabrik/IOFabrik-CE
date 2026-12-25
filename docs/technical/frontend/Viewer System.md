@@ -13,6 +13,10 @@ Selecting a supported file loads the complete content on demand. A small
 patch cannot bypass an oversized original. A larger patch fails independently
 of the original files. Encoding for transport does not count toward the limit.
 
+L5X text must be valid UTF-8. Go reports a damaged L5X file as unavailable and
+withholds its text. JSON would replace the damaged bytes, and the viewer could
+not show that the text differs from the file. Other text files still open.
+
 `reviewCapabilities` in `viewer-registry.ts` selects the review format and
 available modes. A generated ACD file uses its project for comparisons and
 the selected file for a merged preview. Workflow code supplies the revisions,
