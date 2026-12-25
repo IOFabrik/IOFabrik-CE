@@ -8,18 +8,16 @@ import {
   RawRoutineViewer,
   VirtualizedLadderDiagram,
   type FBDDiagramDiagnostic,
-  type InstructionContext,
   type NormalizedFBDBody,
   type NormalizedRoutine,
 } from "ladder-visualizer";
 
 import { ICON_SIZES } from "../../../../shared/constants";
-import { IOFABRIK_LADDER_THEME } from "./theme";
+import { RoutineNotice } from "./RoutineNotice";
 
 interface L5XRoutineViewerProps {
   routine: NormalizedRoutine;
   document?: PlcDocument;
-  instructionContext?: InstructionContext;
   sourceAction?: ReactNode;
   fbdSheetIndex?: number;
   onFbdSheetIndexChange?: (sheetIndex: number) => void;
@@ -112,11 +110,6 @@ function FBDRoutineViewer({
           width="100%"
           height="100%"
           className="h-full w-full"
-          theme={IOFABRIK_LADDER_THEME}
-          showControls
-          showBackground
-          showMiniMap={false}
-          interactive
           onDiagnostics={handleDiagnostics}
         />
       </div>
@@ -127,7 +120,6 @@ function FBDRoutineViewer({
 /** Shared routine renderer used by program-owned and AOI-owned tabs. */
 const RoutineContent = memo(function RoutineContent({
   routine,
-  instructionContext,
   fbdSheetIndex,
   onFbdSheetIndexChange,
 }: L5XRoutineViewerProps) {
@@ -143,8 +135,6 @@ const RoutineContent = memo(function RoutineContent({
     return (
       <VirtualizedLadderDiagram
         routine={routine}
-        instructionContext={instructionContext}
-        theme={IOFABRIK_LADDER_THEME}
         className="h-full"
       />
     );
@@ -174,6 +164,7 @@ export const L5XRoutineViewer = memo(function L5XRoutineViewer(props: L5XRoutine
       {showProperties && <div className="h-80 py-3"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={props.document} value={props.routine} /></div>}
     </details>}
     {props.sourceAction && <div className="shrink-0 border-b border-theme-default px-2 py-1">{props.sourceAction}</div>}
+    <RoutineNotice routine={props.routine} />
     <div className="min-h-0 flex-1"><RoutineContent {...props} /></div>
   </div>;
 });

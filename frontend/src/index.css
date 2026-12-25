@@ -54,11 +54,6 @@ input[type="checkbox"] {
   line-height: inherit;
 }
 
-/* The pinned viewer library has a fixed heading. Use the app's shared heading above its tree. */
-.l5x-project-organizer-tree > :first-child {
-  display: none !important;
-}
-
 /* App palette. Each status color has one tone for text and marks, and one solid
    fill. Both tones are readable on every surface and on each other.
    In dark, muted text is too faint on the muted background and the status fills.
@@ -177,12 +172,8 @@ input[type="checkbox"] {
    Maps IOFabrik's theme to ladder-visualizer CSS variables.
    ============================================================================ */
 
-/* One bridge for both app themes, including legacy library dark wrappers. */
-:root,
-.ladder-visualizer-dark {
-  /* Shared workspace surfaces */
-  --color-ladder-diff-canvas: transparent;
-
+/* One bridge for both app themes. */
+:root {
   /* Ladder diagram */
   --ladder-power-rail-color: var(--color-accent-primary);
   --ladder-wire-color: var(--color-text-secondary);
@@ -197,13 +188,10 @@ input[type="checkbox"] {
   --ladder-rung-number-bg: var(--color-bg-elevated);
   --ladder-rung-number-color: var(--color-text-muted);
   --ladder-branch-connector-color: var(--color-text-secondary);
-  --ladder-energized-color: var(--color-success);
-  --ladder-energized-fill: var(--color-success-bg);
   --ladder-diff-added-border-color: var(--color-success);
   --ladder-diff-added-fill-color: var(--color-success-bg);
   --ladder-diff-removed-border-color: var(--color-error);
   --ladder-diff-removed-fill-color: var(--color-error-bg);
-  --ladder-diff-text-modified-bg: var(--color-bg-elevated);
   --ladder-diff-old-text-color: var(--color-error);
   --ladder-diff-new-text-color: var(--color-success);
   --ladder-diff-rung-added-wash: var(--color-success-bg);
@@ -218,35 +206,11 @@ input[type="checkbox"] {
   --table-cell-text: var(--color-text-primary);
   --table-cell-border: transparent;
   --table-cell-border-right: transparent;
-  --table-row-alt-bg: var(--color-bg-surface);
-  --table-row-hover-bg: var(--color-bg-muted);
   --table-filter-bg: var(--color-bg-muted);
   --table-filter-border: transparent;
   --table-filter-text: var(--color-text-primary);
   --table-container-border: transparent;
   --table-count-text: var(--color-text-secondary);
-  --badge-input-bg: var(--color-success-bg);
-  --badge-input-text: var(--color-success);
-  --badge-input-border: transparent;
-  --badge-output-bg: var(--color-error-bg);
-  --badge-output-text: var(--color-error);
-  --badge-output-border: transparent;
-  --badge-inout-bg: var(--color-info-bg);
-  --badge-inout-text: var(--color-info);
-  --badge-inout-border: transparent;
-
-  /* Navigator */
-  --navigator-bg: var(--color-bg-surface);
-  --navigator-text: var(--color-text-primary);
-  --navigator-border: transparent;
-  --navigator-item-hover-bg: var(--color-bg-muted);
-  --navigator-item-selected-bg: var(--color-bg-muted);
-  --navigator-item-selected-border: var(--color-accent-primary);
-  --navigator-badge-bg: var(--color-bg-muted);
-  --navigator-badge-text: var(--color-text-secondary);
-  --navigator-header-bg: var(--color-bg-surface);
-  --navigator-header-text: var(--color-text-primary);
-  --navigator-header-border: transparent;
 
   /* Structured text */
   --st-bg: var(--color-bg-surface);
@@ -265,13 +229,8 @@ input[type="checkbox"] {
 
   /* General viewer surfaces */
   --lv-bg-primary: var(--color-bg-surface);
-  --lv-bg-secondary: var(--color-bg-surface);
   --lv-bg-row-even: var(--color-bg-surface);
   --lv-bg-row-odd: var(--color-bg-surface);
-  --lv-bg-cell-even: var(--color-bg-surface);
-  --lv-bg-cell-odd: var(--color-bg-surface);
-  --lv-text-primary: var(--color-text-primary);
-  --lv-text-secondary: var(--color-text-secondary);
   --lv-text-muted: var(--color-text-muted);
   --lv-border-default: transparent;
 

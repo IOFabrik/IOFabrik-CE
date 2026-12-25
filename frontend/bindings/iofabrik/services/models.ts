@@ -4759,6 +4759,7 @@ export class ReadFileBase64Result {
  */
 export class ReadTextFileResult {
     "tooLarge"?: boolean;
+    "unsupportedEncoding"?: boolean;
     "success": boolean;
     "content"?: string;
     "error"?: string;

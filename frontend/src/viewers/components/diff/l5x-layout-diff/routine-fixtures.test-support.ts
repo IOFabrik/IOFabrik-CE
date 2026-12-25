@@ -1,4 +1,5 @@
-import { parseString, type NormalizedController, type NormalizedRoutineType } from 'ladder-visualizer';
+import type { NormalizedController, NormalizedRoutineType } from 'ladder-visualizer';
+import { parseL5XDocument } from '../../shared/l5x-document';
 import type { RoutineOwnerKind } from './types';
 
 export function routineXml(type: NormalizedRoutineType, version: 'old' | 'new' = 'old'): string {
@@ -15,7 +16,11 @@ export function sourceXml(ownerKind: RoutineOwnerKind, routines: string, name = 
 }
 
 export function controller(ownerKind: RoutineOwnerKind, routines: string, name = 'Shared'): NormalizedController {
-  const result = parseString(sourceXml(ownerKind, routines, name), 'l5x');
-  if (!result.data) throw new Error('Fixture did not parse');
-  return result.data;
+  return parseController(sourceXml(ownerKind, routines, name));
+}
+
+export function parseController(xml: string): NormalizedController {
+  const { controller } = parseL5XDocument(xml);
+  if (!controller) throw new Error('Fixture did not parse');
+  return controller;
 }

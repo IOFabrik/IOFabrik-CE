@@ -113,6 +113,69 @@ func TestRebuildPlanSettlesGeneratedFilesWithoutAChoice(t *testing.T) {
 	}
 }
 
+// recordSource saves the state after a move: the manifest still names the path
+// where the preview was generated.
+func recordSource(t *testing.T, repo, recorded string) {
+	t.Helper()
+	preview := filepath.Join(repo, "Line.preview")
+	data, err := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest acdpair.Manifest
+	if err := acdpair.Decode(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Source.Path = recorded
+	writeBrowseManifest(t, preview, manifest)
+	runGitCmd(t, repo, "commit", "-am", "move project")
+}
+
+func TestRebuildPlanFindsAMovedProject(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	for name, recorded := range map[string]string{"moved": "Plant/Former.ACD", "extension case": "Line.acd"} {
+		t.Run(name, func(t *testing.T) {
+			repo := newProjectRepo(t,
+				map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level},
+				map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level},
+				map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": tagXML("Level", "2")})
+			for _, branch := range []string{"main", "feature"} {
+				runGitCmd(t, repo, "switch", branch)
+				recordSource(t, repo, recorded)
+			}
+			prepared, _, projects := prepareProjects(t, repo)
+			if len(prepared.Conflicts) != 0 {
+				t.Fatalf("generated files still need a choice: %v", prepared.Conflicts)
+			}
+			if len(projects) != 1 || projects[0].Project != rebuildACD || projects[0].Blocked != "" || !projects[0].InGit {
+				t.Fatalf("unexpected rebuild plan: %+v", projects)
+			}
+		})
+	}
+}
+
+func TestMergeFollowsAProjectThatOneBranchMoved(t *testing.T) {
+	repo := newProjectRepo(t, map[string]string{"Tags/Speed.xml": tagXML("Speed", "1")},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2")}, nil)
+	if err := os.Mkdir(filepath.Join(repo, "Plant"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repo, "mv", rebuildACD, "Plant/Moved.ACD")
+	runGitCmd(t, repo, "mv", "Line.preview", "Plant/Moved.preview")
+	runGitCmd(t, repo, "commit", "-m", "move project")
+	prepared, tree, projects := prepareProjects(t, repo)
+	if len(prepared.Conflicts) != 0 || len(projects) != 0 {
+		t.Fatalf("unexpected review: %v %+v", prepared.Conflicts, projects)
+	}
+	snapshot, err := readACDTree(t.Context(), NewCommandRunner(), repo, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acdpair.ValidateGroup(snapshot, "Plant/Moved.ACD"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The SDK writes a new creation date into each ACD that it builds.
 func TestRebuildPlanSettlesTheDateOfEachNewACD(t *testing.T) {
 	const main = "RSLogix5000Content.xml"

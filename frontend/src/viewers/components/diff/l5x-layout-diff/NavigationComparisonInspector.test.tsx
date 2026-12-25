@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { clearAOIs, diffControllers, getInstructionParameterLabels, parseDocumentString, registerAOIsFromController,
-  type VirtualizedLadderDiagramProps } from 'ladder-visualizer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { diffControllers, parseDocumentString, type VirtualizedLadderDiagramProps } from 'ladder-visualizer';
+import { describe, expect, it, vi } from 'vitest';
 import { NavigationComparisonInspector } from './NavigationComparisonInspector';
 import type { L5XDiffNavigationEntity, RoutineOwnerKind } from './types';
 import type { TabData } from '../../file/l5x/useTabs';
@@ -12,11 +11,10 @@ vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
   return {
     ...actual,
-    // Avoid viewport measurement while retaining the real controller-scoped AOI label renderer.
-    VirtualizedLadderDiagram: ({ routine, instructionContext }: VirtualizedLadderDiagramProps) => <svg>
-      {routine?.rungs.flatMap(rung => rung.instructions.map((instruction, index) => <actual.BoxSymbol
-        key={`${rung.number}-${index}`} mnemonic={instruction.mnemonic} operands={instruction.operands} instructionContext={instructionContext} />))}
-    </svg>,
+    // Avoid viewport measurement while retaining the real instruction labels.
+    VirtualizedLadderDiagram: ({ routine }: VirtualizedLadderDiagramProps) => <>
+      {routine?.rungs.map(rung => <actual.InlineDiffRung key={rung.number} model={actual.buildRungModel(rung, 'added')} />)}
+    </>,
   };
 });
 
@@ -33,8 +31,6 @@ function revision(parameterName: string, ownerKind: RoutineOwnerKind) {
   const routine = (ownerKind === 'aoi' ? controller.aois[0] : controller.programs[0]).routines[0];
   return { controller, document, routine };
 }
-
-afterEach(() => clearAOIs());
 
 it('searches both unchanged tag contexts independently and opens the exact original from each side', () => {
   const source = (description: string) => `<RSLogix5000Content SoftwareRevision="34.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Description>${description}</Description><Tags>
@@ -54,7 +50,7 @@ it('searches both unchanged tag contexts independently and opens the exact origi
   expect(entity.pairing).toBe('matched');
   expect(entity.oldSelection).toBeDefined(); expect(entity.changes).toEqual([]);
   const onOpen = vi.fn();
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={onOpen} />);
+  render(<NavigationComparisonInspector entity={entity} onOpen={onOpen} />);
   for (const [label, context, side] of [['Previous version', previous, 'old'], ['Current version', current, 'new']] as const) {
     const view = within(screen.getByRole('region', { name: label }));
     fireEvent.change(view.getByRole('searchbox', { name: 'Filter tags...' }), { target: { value: 'Selected' } });
@@ -65,11 +61,9 @@ it('searches both unchanged tag contexts independently and opens the exact origi
 });
 
 describe('unchanged routine comparison context', () => {
-  it.each(['program', 'aoi'] as const)('renders each %s routine with the AOI labels from its own revision despite unrelated global metadata', ownerKind => {
+  it.each(['program', 'aoi'] as const)('renders each %s routine with the AOI labels from its own revision', ownerKind => {
     const previous = revision('OldParameter', ownerKind);
     const current = revision('NewParameter', ownerKind);
-    registerAOIsFromController(revision('UnrelatedParameter', ownerKind).controller);
-    expect(getInstructionParameterLabels('Shared')).toContain('UnrelatedParameter');
     const data: TabData = ownerKind === 'program'
       ? { type: 'routine', programIndex: 0, routineIndex: 0, programName: 'Main', routineName: 'Logic' }
       : { type: 'aoi-routine', aoiName: 'Shared', routineIndex: 0, routineName: 'Logic' };
@@ -78,12 +72,12 @@ describe('unchanged routine comparison context', () => {
       tab: { id: 'context', semanticId: 'context', kind: 'navigation', title: 'Logic' },
       oldContext: { state: 'available', controller: previous.controller, document: previous.document },
       newContext: { state: 'available', controller: current.controller, document: current.document },
-      oldSelection: { data, value: previous.routine, owner: ownerKind === 'program' ? previous.controller.programs[0] : previous.controller.aois[0], origins: [] },
-      newSelection: { data, value: current.routine, owner: ownerKind === 'program' ? current.controller.programs[0] : current.controller.aois[0], origins: [] },
+      oldSelection: { data, value: previous.routine, owner: ownerKind === 'program' ? previous.controller.programs[0] : previous.controller.aois[0] },
+      newSelection: { data, value: current.routine, owner: ownerKind === 'program' ? current.controller.programs[0] : current.controller.aois[0] },
       pairing: 'matched', changes: [],
     };
 
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
 
     const oldView = within(screen.getByRole('region', { name: 'Previous version' }));
     const newView = within(screen.getByRole('region', { name: 'Current version' }));
@@ -91,8 +85,6 @@ describe('unchanged routine comparison context', () => {
     expect(oldView.queryByText('NewParameter')).not.toBeInTheDocument();
     expect(newView.getByText('NewParameter')).toBeVisible();
     expect(newView.queryByText('OldParameter')).not.toBeInTheDocument();
-    expect(screen.queryByText('UnrelatedParameter')).not.toBeInTheDocument();
-    expect(getInstructionParameterLabels('Shared')).toContain('UnrelatedParameter');
   });
 });
 
@@ -104,11 +96,11 @@ it.each(['aoi-parameters', 'program-declarations'] as const)('keeps unchanged %s
     kind: 'navigation', semanticId: 'context', navigatorItemId: 'context',
     tab: { id: 'context', semanticId: 'context', kind: 'navigation', title: 'Declarations' },
     oldContext: { state: 'available', controller }, newContext: { state: 'available', controller },
-    oldSelection: { data, value: type === 'aoi-parameters' ? controller.aois[0] : controller.programs[0], origins: [] },
-    newSelection: { data, value: type === 'aoi-parameters' ? controller.aois[0] : controller.programs[0], origins: [] },
+    oldSelection: { data, value: type === 'aoi-parameters' ? controller.aois[0] : controller.programs[0] },
+    newSelection: { data, value: type === 'aoi-parameters' ? controller.aois[0] : controller.programs[0] },
     pairing: 'matched', changes: [],
   };
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+  render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
   for (const name of ['Previous version', 'Current version']) {
     expect(within(screen.getByRole('region', { name })).getByText('RunInput')).toBeVisible();
   }

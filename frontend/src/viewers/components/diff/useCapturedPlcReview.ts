@@ -17,14 +17,12 @@ const disposePrepared = (value: unknown) => {
 };
 
 /** One published pair survives invalidation and failed replacement attempts. */
-export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, capture, prepare, paths, reviewTabId, isActive = true,
-  watchMode = 'verify-after-prepare' }: {
+export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, capture, prepare, paths, reviewTabId, isActive = true }: {
   repoPath?: string | null; request: FileComparisonRequest;
   capture: (repoPath: string, request: FileComparisonRequest) => Pending<C>;
   prepare: (capture: C, signal: AbortSignal) => Promise<T> | T;
   paths: (value: T) => readonly string[];
   reviewTabId?: string; isActive?: boolean;
-  watchMode?: 'verify-after-prepare' | 'on-change';
 }) {
   const { registerPlcReview } = useLayout();
   const activity = useRef(isActive !== false);
@@ -69,17 +67,11 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
   }, [observe]);
   const revalidate = useCallback(() => {
     if (!alive.current) return;
-    if (attempt.current) {
-      if (watchMode === 'on-change') attempt.current.recheck = true;
-      return;
-    }
+    if (attempt.current) { attempt.current.recheck = true; return; }
     if (!lease.current || latest.current.outdated) return;
-    if (check.current) {
-      if (watchMode === 'on-change') check.current.again = true;
-      return;
-    }
+    if (check.current) { check.current.again = true; return; }
     checkLease(lease.current.leaseId);
-  }, [checkLease, watchMode]);
+  }, [checkLease]);
 
   const affectsReview = useCallback((changed: string, value?: T) => {
     const root = normalize(repoPath ?? '');
@@ -117,23 +109,16 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         if (captured.hasError) throw new Error('Comparison unavailable');
         const value = await prepare(captured, operation.controller.signal);
         if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
-        let observed = operation.observed;
-        if (watchMode === 'verify-after-prepare') {
-          try {
-            const checking = CheckComparisonWatch(acquired.leaseId); operation.pending = checking;
-            observed = await checking; operation.pending = undefined;
-          } catch { observed = { ...acquired, state: 'unavailable' } as ComparisonWatchState; }
-        }
-        if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
+        const observed = operation.observed;
         const capturedBaseline = captured.watchBaseline ?? undefined;
         const unavailable = operation.monitoringLost || observed.state !== 'watching' || !capturedBaseline || capturedBaseline.leaseId !== acquired.leaseId;
-        const outdated = !!(observed.changed || operation.observed?.changed);
+        const outdated = !!observed.changed;
         const oldLease = lease.current?.leaseId;
         baseline.current = capturedBaseline; lease.current = observed;
         operation.leaseId = undefined; attempt.current = undefined;
         setState({ value, refreshing: false, outdated, monitoringUnavailable: unavailable });
         release(oldLease);
-        // ACD capture installs the byte baseline. Check only activity that arrived
+        // The capture installs the byte baseline. Check only activity that arrived
         // while preparing this snapshot, without holding up its publication.
         if (!outdated && needsCheck(value)) checkLease(acquired.leaseId);
       } catch {
@@ -146,7 +131,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         if (needsCheck(latest.current.value)) revalidate();
       }
     })();
-  }, [affectsReview, capture, checkLease, prepare, release, releaseAttempt, repoPath, request, revalidate, watchMode]);
+  }, [affectsReview, capture, checkLease, prepare, release, releaseAttempt, repoPath, request, revalidate]);
 
   useEffect(() => {
     alive.current = true;
@@ -157,7 +142,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
       if (!data.relativePath) { revalidate(); return; }
       const root = normalize(repoPath);
       const changed = normalize(`${root}/${data.relativePath}`);
-      if (watchMode === 'on-change' && attempt.current) {
+      if (attempt.current) {
         // The new source and preview paths can differ from the requested or old paths.
         (attempt.current.invalidations ??= new Set()).add(changed);
       } else if (affectsReview(changed, latest.current.value)) revalidate();
@@ -176,7 +161,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
       check.current?.pending.cancel?.(); check.current = undefined;
       release(lease.current?.leaseId); lease.current = undefined;
     };
-  }, [affectsReview, observe, refresh, release, releaseAttempt, repoPath, revalidate, watchMode]);
+  }, [affectsReview, observe, refresh, release, releaseAttempt, repoPath, revalidate]);
   useEffect(() => reviewTabId && repoPath ? registerPlcReview(reviewTabId, repoPath) : undefined,
     [registerPlcReview, repoPath, reviewTabId]);
   const wasActive = useRef(isActive);

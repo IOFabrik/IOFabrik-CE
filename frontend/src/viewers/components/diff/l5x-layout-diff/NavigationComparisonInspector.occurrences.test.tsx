@@ -19,10 +19,10 @@ describe('exact original comparison context', () => {
       oldContext: { state: 'available', controller: previous.controller!, document: previous.data },
       newContext: { state: 'unavailable', reason: 'The current project context is unavailable.' },
       oldSelection: { data: { type: 'metadata', target: { kind: 'module', name: 'Repeated' } },
-        value: previous.controller!.modules[1], sourcePath: '/RSLogix5000Content/Controller[1]/Modules[1]/Module[2]', origins: [] },
+        value: previous.controller!.modules[1], sourcePath: '/RSLogix5000Content/Controller[1]/Modules[1]/Module[2]' },
       pairing: 'uncertain', changes: [],
     };
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
     expect(screen.getByText('The current project context is unavailable.')).toBeVisible();
     const port = screen.getByRole('region', { name: 'Previous version Port 2 exported properties' });
     expect(within(port).getByRole('row', { name: 'Address 15' })).toBeVisible();
@@ -38,9 +38,9 @@ describe('exact original comparison context', () => {
       oldContext: { state: 'available', controller: previous.controller!, document: previous.data },
       newContext: { state: 'absent' }, pairing: 'uncertain', changes: [],
       oldSelection: { data: { type: 'aoi-routine', aoiName: 'Repeated', routineIndex: 0, routineName: 'Logic' },
-        value: owner.routines[0], owner, origins: [] },
+        value: owner.routines[0], owner },
     };
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
     expect(screen.getByRole('region', { name: 'Previous version' })).toHaveTextContent('SelectedOwner := 2;');
     expect(screen.getByRole('region', { name: 'Previous version' })).not.toHaveTextContent('FirstOwner := 1;');
     expect(screen.getByText('This project is absent in this revision.')).toBeVisible();
@@ -55,8 +55,8 @@ describe('exact original comparison context', () => {
     const entity: L5XDiffNavigationEntity = { ...base,
       oldContext: { state: 'available', controller: previous.controller!, document: previous.data },
       newContext: { state: 'available', controller: current.controller!, document: current.data },
-      oldSelection: { data: { type: 'program-declarations', programName: 'Repeated', programIndex: 0 }, value: oldProgram, origins: [] },
-      newSelection: { data: { type: 'program-declarations', programName: 'Repeated', programIndex: 0 }, value: newProgram, origins: [] },
+      oldSelection: { data: { type: 'program-declarations', programName: 'Repeated', programIndex: 0 }, value: oldProgram },
+      newSelection: { data: { type: 'program-declarations', programName: 'Repeated', programIndex: 0 }, value: newProgram },
       pairing: 'matched', changes: [{ kind: 'program-tags', semanticId: 'tags', navigatorItemId: 'tags',
         tab: { id: 'tags', semanticId: 'tags', kind: 'program-tags', title: 'tags' },
         changeKind: 'modified', title: 'Selected tags', programName: 'Repeated', oldProgram, newProgram,
@@ -75,10 +75,10 @@ describe('exact original comparison context', () => {
     const onOpen = vi.fn();
     const entity: L5XDiffNavigationEntity = { ...base,
       oldContext: { state: 'available', controller: previous.controller!, document: previous.data }, newContext: { state: 'absent' },
-      oldSelection: { data: { type: 'metadata', target: { kind: 'aoi', name: 'Repeated' } }, value: selected, origins: [] },
+      oldSelection: { data: { type: 'metadata', target: { kind: 'aoi', name: 'Repeated' } }, value: selected },
       pairing: 'uncertain', changes: [],
     };
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={onOpen} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={onOpen} />);
     const view = within(screen.getByRole('region', { name: 'Previous version' }));
     fireEvent.click(view.getByRole('button', { name: 'Parameters' }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'aoi-parameters', aoiName: 'Repeated' }, 'Parameters', selected, 'old');
@@ -92,12 +92,26 @@ describe('exact original comparison context', () => {
     const onOpen = vi.fn();
     const entity: L5XDiffNavigationEntity = { ...base,
       oldContext: { state: 'available', controller: previous.controller!, document: previous.data }, newContext: { state: 'absent' },
-      oldSelection: { data: { type: 'data-type', dataTypeName: 'Outer', view: 'table' }, value: outer, origins: [] },
+      oldSelection: { data: { type: 'data-type', dataTypeName: 'Outer', view: 'table' }, value: outer },
       pairing: 'old-only', changes: [],
     };
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={onOpen} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={onOpen} />);
     fireEvent.click(within(screen.getByRole('region', { name: 'Previous version' })).getByRole('button', { name: 'Open Inner' }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'data-type', dataTypeName: 'Inner', view: 'table' }, 'Inner', inner, 'old');
     expect(onOpen.mock.calls[0][2]).toBe(inner);
+  });
+
+  it('opens a parent module whose name is written in another letter case', () => {
+    const previous = parseL5XDocument(source('<Modules><Module Name="Rack" CatalogNumber="1756-CNB"/><Module Name="Card" CatalogNumber="1756-IB16" ParentModule="RACK"/></Modules>'));
+    const [rack, card] = previous.controller!.modules;
+    const onOpen = vi.fn();
+    const entity: L5XDiffNavigationEntity = { ...base,
+      oldContext: { state: 'available', controller: previous.controller!, document: previous.data }, newContext: { state: 'absent' },
+      oldSelection: { data: { type: 'metadata', target: { kind: 'module', name: 'Card' } }, value: card },
+      pairing: 'old-only', changes: [],
+    };
+    render(<NavigationComparisonInspector entity={entity} onOpen={onOpen} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Parent module' }));
+    expect(onOpen.mock.calls[0][2]).toBe(rack);
   });
 });
