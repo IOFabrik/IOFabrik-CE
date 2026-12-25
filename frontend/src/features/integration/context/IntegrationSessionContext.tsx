@@ -3,9 +3,9 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import {
-  CancelSession, FinishSession, GetProjectSession, SaveSessionChoice, ShareSession, StartRestore,
+  CancelSession, FinishRebuiltSession, FinishSession, GetProjectSession, PlanSessionRebuild, SaveSessionChoice, ShareSession, StartRestore,
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import type { IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
+import { ACDRebuildPlan, type IntegrationSessionSnapshot, type OperationResult } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { reportClosedReview, showClosedReview } from '../../../domain/repo/lib/review-notice';
 import { onEvent } from '../../../shared/runtime/events';
@@ -20,7 +20,10 @@ interface IntegrationSessionContextValue {
   isBusy: boolean;
   isSaveBlocked: boolean;
   continueSync: () => Promise<OperationResult | null>;
-  finishReview: (...choices: string[]) => Promise<OperationResult | null>;
+  /** Lists the projects that need a new ACD before the review is saved. */
+  planRebuild: (...choices: string[]) => Promise<ACDRebuildPlan>;
+  /** Also saves the ACDs that the engineer verified, if there are any. */
+  finishReview: (choices: string[], verified?: string[]) => Promise<OperationResult | null>;
   cancelReview: (action: CancelAction, ...choices: string[]) => Promise<OperationResult | null>;
   saveChoice: (revision: string, path: string, choice: string, previous: string) => Promise<OperationResult | null>;
   startRestore: (commitHash: string) => Promise<boolean>;
@@ -38,6 +41,7 @@ const NO_SESSION: IntegrationSessionContextValue = {
   isBusy: false,
   isSaveBlocked: false,
   continueSync: async () => null,
+  planRebuild: async () => new ACDRebuildPlan(),
   finishReview: async () => null,
   cancelReview: async () => null,
   saveChoice: async () => null,
@@ -151,8 +155,13 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
   }, [repoPath, session, refresh, refreshAll, readError]);
 
   const continueSync = useCallback(async () => session?.canShare ? run(ShareSession, true) : null, [session, run]);
-  const finishReview = useCallback(async (...choices: string[]) =>
-    session?.canFinish ? run(id => FinishSession(id, ...choices), true) : null, [session, run]);
+  const sessionId = session?.sessionId ?? '';
+  const planRebuild = useCallback((...choices: string[]): Promise<ACDRebuildPlan> =>
+    Promise.resolve(PlanSessionRebuild(sessionId, ...choices)).catch(() => new ACDRebuildPlan({
+      error: 'Could not check whether a project needs a new ACD. Refresh the review and try again.',
+    })), [sessionId]);
+  const finishReview = useCallback(async (choices: string[], verified: string[] = []) => session?.canFinish
+    ? run(id => verified.length ? FinishRebuiltSession(id, verified, ...choices) : FinishSession(id, ...choices), true) : null, [session, run]);
   const cancelReview = useCallback(async (action: CancelAction, ...choices: string[]) =>
     session?.cancelAction === action ? run(id => CancelSession(id, action, ...choices), true) : null, [session, run]);
   const saveChoice = useCallback(async (revision: string, path: string, choice: string, previous: string) =>
@@ -210,9 +219,9 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
     isBusy,
     isSaveBlocked: Boolean(session?.blocksSave || readError || isBusy),
     reviewOpen: Boolean(openId && session?.sessionId === openId),
-    openReview, closeReview, sync, startRestore, continueSync, finishReview, cancelReview, saveChoice, refresh,
+    openReview, closeReview, sync, startRestore, continueSync, planRebuild, finishReview, cancelReview, saveChoice, refresh,
   }), [repoPath, session, readError, isBusy, openId, openReview, closeReview, sync, startRestore, continueSync,
-    finishReview, cancelReview, saveChoice, refresh]);
+    planRebuild, finishReview, cancelReview, saveChoice, refresh]);
 
   return <IntegrationSessionContext.Provider value={value}>{children}</IntegrationSessionContext.Provider>;
 }

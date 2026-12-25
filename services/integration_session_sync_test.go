@@ -1159,7 +1159,7 @@ func TestSyncMovedReviewOwner(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				session.PreparedTree, err = service.prepareReviewTree(session)
+				session.PreparedTree, _, err = service.prepareReviewTree(session)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1772,7 +1772,7 @@ func TestSyncRecoveryRebuildsComposedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	session.Review.Files[0].Choice = "incoming"
-	session.PreparedTree, err = s.prepareReviewTree(session)
+	session.PreparedTree, _, err = s.prepareReviewTree(session)
 	if err != nil {
 		t.Fatal(err)
 	}

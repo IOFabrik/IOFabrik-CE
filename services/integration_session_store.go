@@ -65,6 +65,11 @@ type integrationSession struct {
 	Cancelling       bool              `json:"cancelling,omitempty"`
 	PreparedIndex    string            `json:"preparedIndex,omitempty"`
 	PreparedTree     string            `json:"preparedTree,omitempty"`
+	// Name the confirmed ACDs in PreparedTree, so it can be composed again.
+	RebuiltACDs []string `json:"rebuiltAcds,omitempty"`
+	// Locate the built ACDs that Git does not track. They are saved beside the
+	// project after the merge.
+	OutsideACDs map[string]string `json:"outsideAcds,omitempty"`
 
 	State      string `json:"state"`
 	Generation uint64 `json:"generation"`

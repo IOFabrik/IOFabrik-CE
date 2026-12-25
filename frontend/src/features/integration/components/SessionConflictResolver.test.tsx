@@ -7,13 +7,18 @@ import { IntegrationSessionProvider, useIntegrationSession } from '../context/In
 const api = vi.hoisted(() => ({
   GetProjectSession: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(), ReadChangeRequestMedia: vi.fn(),
   FinishSession: vi.fn(), CancelSession: vi.fn(), ShareSession: vi.fn(), CaptureACDComparison: vi.fn(),
+  PlanSessionRebuild: vi.fn(), FinishRebuiltSession: vi.fn(),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => api);
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => api);
+vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () => ({
+  BuildACD: async () => ({ success: true, unchecked: [] }), OpenBuiltACD: async () => ({ success: true }),
+}));
+vi.mock('../../../shared/runtime/window', async original => ({ ...await original<object>(), isWindowsDesktop: () => true }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoPath: '/project', refreshAll: async () => {} }),
+  useRepo: () => ({ repoPath: '/project', ldsdkEnabled: true, refreshAll: async () => {} }),
   useLayout: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
 }));
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
@@ -74,6 +79,7 @@ describe('Session file review', () => {
     }));
     api.FinishSession.mockResolvedValue({ success: true, message: 'Saved' });
     api.CancelSession.mockResolvedValue({ success: true, message: 'Restored' });
+    api.PlanSessionRebuild.mockResolvedValue({ success: true, tree: 'merged', projects: [] });
   });
 
   it('uses the same base twice and persists reversible choices before an explicit local save', async () => {
@@ -97,7 +103,7 @@ describe('Session file review', () => {
     await waitFor(() => expect(save).toBeDisabled());
     fireEvent.click((await screen.findAllByRole('checkbox'))[0]);
     await waitFor(() => expect(save).toBeEnabled());
-    fireEvent.click(save);
+    await act(async () => { fireEvent.click(save); });
     expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc', 'current');
   });
 
@@ -136,6 +142,69 @@ describe('Session file review', () => {
     expect(api.SaveSessionChoice).toHaveBeenCalledExactlyOnceWith('abc', 'stamp', xml.path, 'incoming', '');
     await act(async () => { fireEvent.click(save); });
     expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc', 'current', 'incoming');
+  });
+
+  it('waits for the ACD decision before it saves a Sync without conflicts', async () => {
+    const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    const merged = { ...clean, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    snapshot({ ...review, selectedPath: merged.path, files: [merged] });
+    const rebuild = { success: true, tree: 'merged', projects: [{ project: 'Mixer.ACD', inGit: true, mentions: [], unchecked: [] }] };
+    api.PlanSessionRebuild.mockResolvedValue(rebuild);
+    api.FinishRebuiltSession.mockResolvedValueOnce({ success: false, error: 'Mixer.ACD is open in another program.' })
+      .mockResolvedValueOnce({ success: true, message: 'Saved' });
+    display();
+    await screen.findByRole('button', { name: 'Save locally' });
+    await press('Save locally');
+    expect(api.PlanSessionRebuild).toHaveBeenCalledExactlyOnceWith('abc');
+    expect(screen.getByRole('button', { name: 'Merge without ACD' })).toBeEnabled();
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    await press('Rebuild ACD');
+    await press('Open copy in Studio 5000');
+    await press('Yes, I verified it');
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toHaveTextContent('open in another program');
+    await press('Yes, I verified it');
+    expect(api.FinishRebuiltSession).toHaveBeenLastCalledWith('abc', ['Mixer.ACD']);
+    expect(api.FinishRebuiltSession).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    api.PlanSessionRebuild.mockResolvedValueOnce({ success: false, error: 'The file choices changed.' });
+    await press('Save locally');
+    expect(screen.getByRole('alert')).toHaveTextContent('The file choices changed.');
+    await press('Save locally');
+    await press('Merge without ACD');
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
+  });
+
+  it('asks about the ACD when the shared branch changed only that file', async () => {
+    const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    const acd = { ...clean, path: 'Mixer.ACD' };
+    snapshot({ ...review, selectedPath: acd.path, files: [acd] });
+    const blocked = 'Mixer.ACD on origin/main does not match its project files.';
+    api.PlanSessionRebuild.mockResolvedValue({ success: true, tree: 'merged', projects: [{ project: 'Mixer.ACD', inGit: true, blocked, mentions: [], unchecked: [] }] });
+    display();
+    await screen.findByRole('button', { name: 'Save locally' });
+    await press('Save locally');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    expect(within(screen.getByRole('alertdialog')).getByText(blocked)).toBeVisible();
+  });
+
+  it('closes the ACD decision when a stopped save already fixed its files', async () => {
+    const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    const merged = { ...clean, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    const files = { ...review, selectedPath: merged.path, files: [merged] };
+    snapshot(files);
+    api.PlanSessionRebuild.mockResolvedValueOnce({ success: true, tree: 'merged', projects: [{ project: 'Mixer.ACD', inGit: true, mentions: [], unchecked: [] }] });
+    api.FinishSession.mockImplementationOnce(async () => {
+      snapshot(files).hasResult = true;
+      return { success: false, error: 'A project check stopped Sync.' };
+    });
+    display();
+    await screen.findByRole('button', { name: 'Save locally' });
+    await press('Save locally');
+    await press('Merge without ACD');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('A project check stopped Sync.');
+    await press('Save locally');
+    expect(api.FinishSession).toHaveBeenCalledTimes(2);
   });
 
   it('blocks saving until an unconfirmed choice can be checked', async () => {

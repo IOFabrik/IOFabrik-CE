@@ -249,7 +249,7 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 		if !ok {
 			return fmt.Errorf(reviewUnreadable)
 		}
-		tree, err := composeReviewTree(runner, session)
+		tree, _, err := composeReviewTree(runner, session)
 		if err != nil || tree != session.PreparedTree {
 			return fmt.Errorf(reviewChanged)
 		}

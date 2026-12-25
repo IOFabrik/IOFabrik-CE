@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Files } from 'lucide-react';
 import { toast } from 'sonner';
-import type { IntegrationSessionSnapshot } from '../../../../bindings/iofabrik/services/models';
+import type { ACDRebuildPlan, IntegrationSessionSnapshot } from '../../../../bindings/iofabrik/services/models';
 import { useLayout, useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { RebuildACDDialog } from '../../rebuild/RebuildACDDialog';
 import { ReviewFileViewer } from '../../reviews/prototype/ReviewFileViewer';
 import type { ReviewSession, ReviewView } from '../../reviews/prototype/review-state';
 import { useIntegrationSession } from '../context/IntegrationSessionContext';
@@ -20,13 +21,15 @@ export default function SessionConflictResolver({ session, renderShell }: {
 }): ReactNode {
   const { repoPath } = useRepo();
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
-  const { closeReview, finishReview, cancelReview, saveChoice, isBusy: busy, readError, refresh } = useIntegrationSession();
+  const { closeReview, planRebuild, finishReview, cancelReview, saveChoice, isBusy: busy, readError, refresh } = useIntegrationSession();
   const { review, outstanding, cancelAction } = session;
   const subject = useMemo(() => reviewSubject(session), [session]);
   const restore = session.updateKind === 'restore';
   const cancelLabel = restore ? 'Cancel restore' : 'Cancel Sync';
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<{ action: 'draft' | 'restore'; choices: string[] }>();
+  const [rebuild, setRebuild] = useState<ACDRebuildPlan>();
+  const [planning, setPlanning] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const [inspected, setInspected] = useState('');
@@ -44,7 +47,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   for (const item of review?.files ?? []) {
     if (item.choice === 'current' || item.choice === 'incoming') choices[item.path] = item.choice;
   }
-  const blocked = busy || Boolean(readError);
+  const blocked = busy || planning || Boolean(readError);
   const canCancel = !blocked && Boolean(cancelAction);
   const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
 
@@ -61,16 +64,28 @@ export default function SessionConflictResolver({ session, renderShell }: {
     if (result && !result.success) setError(result.error || 'Could not save your choice. Try again.');
   }
 
-  async function finish(cancel?: 'draft' | 'restore' | 'ended', confirmedChoices: string[] = []): Promise<void> {
+  async function finish(cancel?: 'draft' | 'restore' | 'ended', confirmedChoices: string[] = [], verified?: string[]): Promise<void> {
     if (blocked || (cancel ? cancel !== cancelAction : !session.canFinish)) return;
     setError('');
-    const result = await (cancel ? cancelReview(cancel, ...confirmedChoices) : finishReview(...decisions));
+    const result = await (cancel ? cancelReview(cancel, ...confirmedChoices) : finishReview(decisions, verified));
     if (!result?.success) {
       setError(result?.error || 'Check the project and reopen this review.');
       setAttempt(n => n + 1);
     } else {
+      setRebuild(undefined);
       toast.success(result.message);
     }
+  }
+
+  async function save(): Promise<void> {
+    if (restore) return finish();
+    setError('');
+    setPlanning(true);
+    const plan = await planRebuild(...decisions);
+    setPlanning(false);
+    if (!plan.success) setError(plan.error || 'Check the project and reopen this review.');
+    else if (plan.projects.length) setRebuild(plan);
+    else await finish();
   }
 
   const sidebar = <div className="flex h-full min-h-0 flex-col text-sm">
@@ -94,8 +109,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
     </div>
     <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
       {!review?.ended && !review?.restoreOnly && <>
-        {!review?.error && <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>}
-        <Button className="w-full" disabled={blocked || !session.canFinish} onClick={() => void finish()}>{subject.actionLabel}</Button>
+        {!review?.error && <p role="status">{planning ? 'Checking whether a project needs a new ACD…'
+          : outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>}
+        <Button className="w-full" disabled={blocked || !session.canFinish} onClick={() => void save()}>{subject.actionLabel}</Button>
       </>}
       {cancelAction === 'ended'
         ? <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => void finish('ended')}>Close ended review</Button>
@@ -142,6 +158,15 @@ export default function SessionConflictResolver({ session, renderShell }: {
           ? 'Choosing the deleted version removes the entire file.'
           : 'Each choice keeps the whole file. You can change it until you save.'}
     </p>}
+    {/* A save that stopped halfway fixed its files, so the ACD can no longer change. */}
+    {rebuild && !session.hasResult && repoPath && <RebuildACDDialog key={rebuild.tree} repoPath={repoPath} plan={rebuild}
+      reason="Both your saved work and the shared changes contain changes to this project, so neither ACD contains all of them. IOFabrik can build a new ACD from the merged files. Nothing is saved yet."
+      skip={{ label: 'Merge without ACD', note: project => project.inGit
+        ? `If you merge without a new ACD, the ACD on ${subject.currentBranch} does not contain all of the merged changes.`
+        : 'If you merge without a new ACD, only the project files are merged.' }}
+      closeLabel="Back to review" saving={busy} error={error}
+      blockedReason={session.canFinish && !readError ? undefined : readError || review?.error || 'Refresh the review before saving.'}
+      onSave={verified => void finish(undefined, undefined, verified)} onClose={() => setRebuild(undefined)} />}
     {confirm && <AlertDialog open onOpenChange={open => { if (!open) setConfirm(undefined); }}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader>

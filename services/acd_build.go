@@ -384,7 +384,8 @@ func storeACD(runner *CommandRunner, repo, saved, acd string) (string, error) {
 // saveOutsideGit writes each new ACD beside the project's own ACD, which Git
 // does not track and IOFabrik must not replace. Call it before the commit, so
 // the commit never describes an ACD that the project folder lacks, and call undo
-// if the commit is refused. It returns a sentence for the result message.
+// if the commit is refused. Sync calls it after the commit, because it can
+// recover. The message is a sentence for the result.
 func saveOutsideGit(root string, outside map[string]string) (message string, undo func()) {
 	var saved []string
 	for _, project := range slices.Sorted(maps.Keys(outside)) {

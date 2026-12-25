@@ -11,23 +11,41 @@ import (
 	"time"
 )
 
-func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, error) {
-	tree, err := composeReviewTree(s.git, session)
+func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, map[string]string, error) {
+	tree, outside, err := composeReviewTree(s.git, session)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := checkReviewCheckout(s.git, session.OpenProjectPath, tree); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return tree, nil
+	return tree, outside, nil
+}
+
+// composeReviewTree adds the confirmed ACDs to the reviewed files. It also
+// returns the new ACDs that Git does not track.
+func composeReviewTree(git *CommandRunner, session integrationSession) (string, map[string]string, error) {
+	prepared, tree, err := resolveReviewTree(git, session)
+	if err != nil {
+		return "", nil, err
+	}
+	tree, outside, failure := prepared.addVerified(git.forMergeRead(), session.OpenProjectPath, tree, session.RebuiltACDs, session.branches())
+	if failure != "" {
+		return "", nil, fmt.Errorf("%s", failure)
+	}
+	return tree, outside, nil
+}
+
+func (session integrationSession) branches() [2]string {
+	return [2]string{strings.TrimPrefix(session.SourceRef, "refs/heads/"), integrationUpstream(session)}
 }
 
 // Reproduce the pinned merge and apply choices in a private index.
-func composeReviewTree(git *CommandRunner, session integrationSession) (string, error) {
+func resolveReviewTree(git *CommandRunner, session integrationSession) (*preparedMerge, string, error) {
 	repo := session.OpenProjectPath
 	in, err := readReviewInputs(git, session)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	var choices []LocalMergeChoice
 	for _, file := range session.Review.Files {
@@ -42,28 +60,28 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 			side = 2
 			version = file.Incoming
 		default:
-			return "", fmt.Errorf("Choose a version for every conflicted file before saving.")
+			return nil, "", fmt.Errorf("Choose a version for every conflicted file before saving.")
 		}
 		verified := in.version(file.Path, side, true)
 		if version.State == "unavailable" || version != verified {
-			return "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
+			return nil, "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
 		}
 		choices = append(choices, LocalMergeChoice{Path: file.Path, Side: file.Choice})
 	}
 	// Reproduce the pinned result even if unreachable objects were collected.
 	prepared, err := session.prepareChanges(git)
 	if err != nil {
-		return "", fmt.Errorf(reviewChanged)
+		return nil, "", fmt.Errorf(reviewChanged)
 	}
 	plan, err := syncPlan(prepared)
 	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) {
-		return "", fmt.Errorf(reviewChanged)
+		return nil, "", fmt.Errorf(reviewChanged)
 	}
 	tree, failure := prepared.resolveTree(git, repo, choices, plan.Renames)
 	if failure != "" {
-		return "", fmt.Errorf("%s", failure)
+		return nil, "", fmt.Errorf("%s", failure)
 	}
-	return tree, nil
+	return prepared, tree, nil
 }
 
 // Check both directions before writing any file. Cancellation must be able
@@ -398,7 +416,7 @@ func (s *IntegrationSessionService) checkpointCheckout(session *integrationSessi
 	return nil
 }
 
-func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string) OperationResult {
+func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string, verified ...string) OperationResult {
 	if session.restoreOnly() {
 		return failedOp(reviewChanged)
 	}
@@ -416,16 +434,20 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 		if err := cleanForReview(s.git, repo); err != nil {
 			return failedOp(err.Error())
 		}
-		tree, err := s.prepareReviewTree(session)
+		session.RebuiltACDs = verified
+		tree, outside, err := s.prepareReviewTree(session)
 		if err != nil {
 			return failedOp(err.Error())
 		}
 		if session.isRestore() && tree == localMergeRevision(s.git, repo, session.SourceOID, "tree") {
 			return s.closeLocalReview(session, "Your choices keep the current files. No save was needed.")
 		}
+		session.OutsideACDs = outside
 		if err := s.checkpointCheckout(&session, tree); err != nil {
 			return failedOp(err.Error())
 		}
+	} else if len(verified) != 0 && !slices.Equal(verified, session.RebuiltACDs) {
+		return failedOp("The files for this save are already fixed, so the new ACD cannot be added. Save without it, or cancel Sync to start again.")
 	}
 	if !session.isRestore() && session.MergeIdentity == "" {
 		if err := s.startPreparedMerge(&session); err != nil {
@@ -456,10 +478,16 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	} else {
 		err = s.savePreparedReview(&session)
 	}
+	message := "Saved locally. Choose Sync to share this result."
 	if err != nil {
 		session.Error = err.Error()
 	} else if session.isRestore() {
 		return s.closeLocalReview(session, "Restore saved on this computer.")
+	} else {
+		// A new file before the commit would look like an edit of the review.
+		// Recovery saves these files if the app stops before the next store.save.
+		saved, _ := saveOutsideGit(repo, session.OutsideACDs)
+		message += saved
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {
@@ -470,7 +498,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.Error != "" {
 		return failedOp(session.Error)
 	}
-	return successOp("Saved locally. Choose Sync to share this result.")
+	return successOp(message)
 }
 
 // Only after choices are frozen, ask Git to open a two-parent merge without

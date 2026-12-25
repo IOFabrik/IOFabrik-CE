@@ -13,7 +13,8 @@ import (
 
 // Explicit opt-in: this exercises the installed SDK and its native per-user
 // operation storage. Start only when no app work is pending.
-func TestPreviewWindowsSDKIntegration(t *testing.T) {
+func windowsSDKService(t *testing.T) (*PreviewGenerationService, string) {
+	t.Helper()
 	source := os.Getenv("LDSDK_TEST_SOURCE")
 	helper := os.Getenv("LDSDK_TEST_HELPER_DIR")
 	if source == "" || helper == "" {
@@ -32,6 +33,11 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	s := NewPreviewGenerationService()
 	requireNoPendingPreviewWork(t, s.stateDir)
 	s.resolveHelper = func() (string, error) { return filepath.Join(helper, "LDSDK.Helper.exe"), nil }
+	return s, source
+}
+
+func TestPreviewWindowsSDKIntegration(t *testing.T) {
+	s, source := windowsSDKService(t)
 	root := createTestRepo(t)
 	t.Cleanup(func() { cleanupTestRepo(t, root) })
 	selected := filepath.Join(root, "Controller.ACD")
