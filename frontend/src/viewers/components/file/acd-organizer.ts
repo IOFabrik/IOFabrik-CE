@@ -9,11 +9,10 @@ import { DATA_TYPE_CATEGORIES, dataTypeCategory } from '../shared/data-type-cate
 import { acdModuleNodes } from './acd-module-hierarchy';
 import { logicalNodes } from '../shared/l5x-hierarchy';
 import { resolveACDProgram } from './acd-program-reference';
+import { nameKey } from './l5x/data-type-reference';
 
 export type ACDBrowseSelection = ACDContentSelection | { readonly kind: 'routine'; readonly entry: ExplodedPreviewRoutineEntry };
 export interface ACDBrowseEntry { readonly id: string; readonly selection: ACDBrowseSelection }
-
-const upper = (value: string) => value.trim().toUpperCase();
 
 /** Identity belongs to the semantic destination, independent of its tree occurrence. */
 export function acdBrowseEntry(index: ExplodedPreviewIndex, selection: ACDBrowseSelection): ACDBrowseEntry {
@@ -99,7 +98,7 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
 
   const scheduled = new Set<string>();
   const tasks = index.tasks.map(task => {
-    const children = [...new Set(task.scheduledPrograms.map(upper))].flatMap(name => {
+    const children = [...new Set(task.scheduledPrograms.map(nameKey))].flatMap(name => {
       const owner = resolveACDProgram(index, name);
       if (!owner) return [{ key: task.sourcePath + ':' + name, label: name, icon: 'program' as const,
         notice: 'The scheduled program is missing or has more than one match. View the task original.' }];
@@ -120,8 +119,8 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
   });
   const motionGroups = groups.map(group => {
     const children = members.filter(entry => entry.motion?.membership === 'named'
-      && upper(entry.motion.groupName ?? '') === upper(group.name)
-      && groups.filter(candidate => upper(candidate.name) === upper(group.name)).length === 1);
+      && nameKey(entry.motion.groupName ?? '') === nameKey(group.name)
+      && groups.filter(candidate => nameKey(candidate.name) === nameKey(group.name)).length === 1);
     children.forEach(entry => assigned.add(entry));
     return { ...motionLeaf(group), children: children.map(entry => motionLeaf(entry)) };
   });

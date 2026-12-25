@@ -1,4 +1,4 @@
-import { findSourceElement, type CorrespondenceIssue, type NormalizedAOI, type NormalizedProgram, type PlcDocument, type PlcResource, type PlcSourceMapping, type PreviewResourcePair } from 'ladder-visualizer';
+import { findSourceElement, type CorrespondenceIssue, type PlcDocument, type PlcResource } from 'ladder-visualizer';
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
 import { mergeOrganizerOccurrences } from '../../shared/merge-organizer-occurrences';
 import type { TabData } from '../../file/l5x/useTabs';
@@ -19,7 +19,6 @@ export interface ComparisonOrganizerInput {
   oldContext: L5XComparisonContext;
   newContext: L5XComparisonContext;
   changes: readonly L5XDiffChangeEntity[];
-  pairings?: readonly PreviewResourcePair[];
   correspondence?: readonly CorrespondenceIssue[];
 }
 export interface ComparisonOrganizerResult {
@@ -31,36 +30,22 @@ export interface ComparisonOrganizerResult {
 }
 
 /** Reuse explicit original-reference records; no name or occurrence path pairs revisions. */
-export function buildComparisonOrganizer({ oldContext, newContext, changes, pairings = [], correspondence = [] }: ComparisonOrganizerInput): ComparisonOrganizerResult {
+export function buildComparisonOrganizer({ oldContext, newContext, changes, correspondence = [] }: ComparisonOrganizerInput): ComparisonOrganizerResult {
   const oldToNew = new Map<object, object>(), newToOld = new Map<object, object>();
   const documents = new Map<PlcDocument, {
     resources: Map<object, PlcResource>;
     headers: Map<string, NonNullable<PlcDocument['sourceElements']>[number]>;
-    mappings: Map<string | undefined, PlcSourceMapping[]>;
-    children: Map<string, PlcResource[]>;
   }>();
   const recordsFor = (document: PlcDocument) => {
     let records = documents.get(document);
     if (!records) {
       records = { resources: new Map(document.resources.map(resource => [resource.data, resource])),
-        headers: new Map(document.sourceElements?.map(element => [element.sourcePath, element]) ?? []), mappings: new Map(), children: new Map() };
-      for (const mapping of document.mappings) {
-        const fields = records.mappings.get(mapping.resourceId) ?? [];
-        fields.push(mapping); records.mappings.set(mapping.resourceId, fields);
-      }
-      for (const resource of document.resources) if (resource.ownerId) {
-        const children = records.children.get(resource.ownerId) ?? [];
-        children.push(resource); records.children.set(resource.ownerId, children);
-      }
+        headers: new Map(document.sourceElements?.map(element => [element.sourcePath, element]) ?? []) };
       documents.set(document, records);
     }
     return records;
   };
   const uncertain = new Set<object>(correspondence.flatMap(issue => [...issue.oldItems, ...issue.newItems]));
-  for (const item of pairings) if (item.state === 'unavailable') {
-    if (item.previous) uncertain.add(item.previous.data);
-    if (item.current) uncertain.add(item.current.data);
-  }
   const pair = (previous: object | undefined, current: object | undefined) => {
     if (!previous || !current) return;
     const oldMatch = oldToNew.get(previous), newMatch = newToOld.get(current);
@@ -71,7 +56,6 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
     }
     oldToNew.set(previous, current); newToOld.set(current, previous);
   };
-  for (const item of pairings) if (item.state === 'matched') pair(item.previous?.data, item.current?.data);
   for (const change of changes) {
     if (change.kind === 'routine') { pair(change.oldRoutine, change.newRoutine); pair(change.oldOwner, change.newOwner); }
     if (change.kind === 'metadata') {
@@ -90,11 +74,11 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
     if (change.kind === 'program-local-tags') for (const item of change.changedLocalTagDiffs) pair(item.oldTag, item.newTag);
   }
   const treeFor = (context: L5XComparisonContext) => context.state === 'available'
-    ? buildOrganizerTree(context.controller, undefined, context.document ?? context.preview?.parseResult.data, { focusTargets: false }) : [];
+    ? buildOrganizerTree(context.controller, undefined, context.document, { focusTargets: false }) : [];
   const oldTree = treeFor(oldContext), newTree = treeFor(newContext);
   const inspect = (nodes: OrganizerNode[], context: L5XComparisonContext) => {
     const peers = new Map<string, Set<object>>();
-    const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
+    const document = context.state === 'available' ? context.document : undefined;
     const visit = (items: OrganizerNode[]) => items.forEach(node => {
       if (node.value && node.data) {
         const records = document && recordsFor(document);
@@ -112,41 +96,11 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
   inspect(oldTree, oldContext); inspect(newTree, newContext);
   const selections = { old: new Map<object, string[]>(), new: new Map<object, string[]>() };
   const destinations = new Map<string, L5XDiffNavigationEntity>();
-  type SelectionSource = Pick<L5XComparisonSelection, 'sourcePath' | 'origins'>;
-  const sourceCache = { old: new Map<object, Map<string, SelectionSource>>(), new: new Map<object, Map<string, SelectionSource>>() };
-  const original = (node: OrganizerNode, context: L5XComparisonContext, side: Side): L5XComparisonSelection => {
-    const selectedView = view(node.data!);
-    const cached = sourceCache[side].get(node.value!)?.get(selectedView);
-    if (cached) return { data: node.data!, value: node.value!, owner: node.owner, ...cached };
-    const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
-    const records = document && recordsFor(document);
-    const resource = records?.resources.get(node.value!);
+  const original = (node: OrganizerNode, context: L5XComparisonContext): L5XComparisonSelection => {
+    const document = context.state === 'available' ? context.document : undefined;
+    const resource = document && recordsFor(document).resources.get(node.value!);
     const sourcePath = resource?.sourcePath ?? findSourceElement(document, node.value!)?.sourcePath;
-    const preview = context.state === 'available' ? context.preview : undefined;
-    const program = node.value as NormalizedProgram, aoi = node.value as NormalizedAOI;
-    const contained = node.data?.type === 'controller-tags' && context.state === 'available' ? context.controller.tags
-      : node.data?.type === 'program-declarations' ? [...program.tags, ...(program.localTags ?? []), ...(program.parameters ?? [])]
-        : node.data?.type === 'aoi-parameters' ? aoi.parameters
-          : node.data?.type === 'aoi-local-tags' ? aoi.localTags
-            : node.data?.type === 'watch-lists' && context.state === 'available' ? context.controller.quickWatchLists ?? [] : [];
-    const origins = new Set<L5XComparisonSelection['origins'][number]>();
-    if (document && preview) for (const value of [node.value!, ...contained]) {
-      const owned = records!.resources.get(value);
-      const ownedPath = owned?.sourcePath ?? findSourceElement(document, value)?.sourcePath;
-      if (ownedPath) for (const origin of preview.resolveSource(ownedPath)) origins.add(origin);
-      const ids = new Set(owned ? [owned.id] : []);
-      // A routine also owns mapped rung resources; their physical text can be detached from its descriptor.
-      if (owned?.kind === 'routine') for (const child of records!.children.get(owned.id) ?? []) ids.add(child.id);
-      const mappings = owned ? [...ids].flatMap(id => records!.mappings.get(id) ?? []) : document.mappings;
-      for (const mapping of mappings) {
-        if (!owned && (!ownedPath || !mapping.sourcePath.startsWith(ownedPath + '/'))) continue;
-        for (const origin of preview.resolveSource({ resourceId: mapping.resourceId, field: mapping.field })) origins.add(origin);
-      }
-    }
-    const source = { sourcePath, origins: [...origins] };
-    const views = sourceCache[side].get(node.value!) ?? new Map<string, SelectionSource>();
-    views.set(selectedView, source); sourceCache[side].set(node.value!, views);
-    return { data: node.data!, value: node.value!, owner: node.owner, ...source };
+    return { data: node.data!, value: node.value!, owner: node.owner, sourcePath };
   };
   const matching = (node: OrganizerNode, side: Side): L5XDiffChangeEntity[] => {
     const value = node.value, data = node.data;
@@ -199,7 +153,7 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
       tab: { id, semanticId: id, kind: 'navigation', title: node.label },
       oldContext, newContext, pairing: matched ? 'matched' : isUncertain ? 'uncertain' : side === 'old' ? 'old-only' : 'new-only', changes: [],
     };
-    const selection = original(node, context, side);
+    const selection = original(node, context);
     if (side === 'old') entity.oldSelection = selection;
     else { entity.newSelection = selection; entity.tab.title = node.label; }
     for (const change of matching(node, side)) if (!entity.changes.some(existing => existing.tab.id === change.tab.id)) entity.changes.push(change);

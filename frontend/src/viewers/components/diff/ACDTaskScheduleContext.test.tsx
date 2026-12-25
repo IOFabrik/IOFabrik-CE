@@ -71,7 +71,7 @@ describe('unchanged task schedule context through the normal viewer', () => {
       }
       const pane = await screen.findByRole('region', { name: format === 'ACD' ? `${side} captured context` : side }, { timeout: 10000 });
       if (schedule === 'omitted') {
-        expect(within(pane).getByRole('status')).toHaveTextContent('Schedule not supplied');
+        expect(within(pane).getByText(/^Schedule not supplied/)).toHaveAttribute('role', 'status');
         expect(within(pane).queryByRole('region', { name: 'Scheduled programs' })).not.toBeInTheDocument();
       } else {
         const sequence = within(pane).getByRole('region', { name: format === 'ACD' ? 'Scheduled programs' : 'Program schedule' });

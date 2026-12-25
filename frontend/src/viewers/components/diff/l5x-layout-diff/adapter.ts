@@ -1,9 +1,6 @@
-import { createEmptyInstructionRegistry, createInstructionContextFromController } from 'ladder-visualizer';
-
 import type {
   AOIDiff,
   ChangeKind,
-  InstructionContext,
   NormalizedController,
   ProgramDiff,
   RoutineDiff,
@@ -72,8 +69,6 @@ function buildRoutineEntity(
   ownerKind: RoutineOwnerKind,
   ownerDiff: ProgramDiff | AOIDiff,
   routineDiff: RoutineDiff,
-  oldInstructionContext: InstructionContext,
-  newInstructionContext: InstructionContext,
 ): L5XDiffRoutineEntity | null {
   const resolvedOldOwner = 'oldProgram' in ownerDiff ? ownerDiff.oldProgram : 'oldAOI' in ownerDiff ? ownerDiff.oldAOI : undefined;
   const resolvedNewOwner = 'newProgram' in ownerDiff ? ownerDiff.newProgram : 'newAOI' in ownerDiff ? ownerDiff.newAOI : undefined;
@@ -92,7 +87,7 @@ function buildRoutineEntity(
     changeKind: routineDiff.kind, ownerKind, ownerName: ownerDiff.name,
     routineName: routineDiff.name, routineType,
     oldOwner: resolvedOldOwner, newOwner: resolvedNewOwner, oldRoutine, newRoutine,
-    oldInstructionContext, newInstructionContext, routineDiff,
+    routineDiff,
     changedRungNumbers: (routineDiff.rungDiffs ?? []).map(rung => rung.rungNumber).sort((a, b) => a - b),
   };
 }
@@ -336,13 +331,10 @@ export function buildL5XDiffLayoutViewModel({
   oldController,
   newController,
   diff,
-  scope,
 }: BuildL5XDiffLayoutViewModelInput): L5XDiffLayoutViewModel {
   const sortedProgramDiffs = sortByName(diff.programs);
 
   let hasUnsupportedRoutines = false;
-  const oldInstructionContext = oldController ? createInstructionContextFromController(oldController) : { instructionRegistry: createEmptyInstructionRegistry() };
-  const newInstructionContext = newController ? createInstructionContextFromController(newController) : { instructionRegistry: createEmptyInstructionRegistry() };
   const routineEntities: L5XDiffRoutineEntity[] = [];
   const owners = [
     ...sortedProgramDiffs.map(ownerDiff => ({ ownerKind: 'program' as const, ownerDiff })),
@@ -350,8 +342,7 @@ export function buildL5XDiffLayoutViewModel({
   ];
   for (const { ownerKind, ownerDiff } of owners) {
     for (const routineDiff of sortByName(ownerDiff.routineDiffs ?? [])) {
-      const entity = buildRoutineEntity(ownerKind, ownerDiff, routineDiff,
-        oldInstructionContext, newInstructionContext);
+      const entity = buildRoutineEntity(ownerKind, ownerDiff, routineDiff);
       if (entity) routineEntities.push(entity);
       else hasUnsupportedRoutines = true;
     }
@@ -379,8 +370,7 @@ export function buildL5XDiffLayoutViewModel({
   for (const entity of entities) {
     const base = entity.semanticId, occurrence = occurrences.get(base) ?? 0;
     occurrences.set(base, occurrence + 1);
-    const local = totals.get(base)! > 1 ? `${base}:occurrence:${occurrence}` : base;
-    const id = scope === undefined ? local : JSON.stringify(['subject', scope, local]);
+    const id = totals.get(base)! > 1 ? `${base}:occurrence:${occurrence}` : base;
     entity.semanticId = id;
     entity.navigatorItemId = buildNavigatorItemId(id);
     entity.tab = { ...entity.tab, id: buildTabId(id), semanticId: id };

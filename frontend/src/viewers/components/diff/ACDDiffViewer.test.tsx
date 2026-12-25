@@ -243,13 +243,13 @@ describe('bounded captured ACD comparison', () => {
 
   it('shows fatal parser errors outside Developer Mode and preserves original sources', async () => {
     const path = `${contentRoot}/Tags/OverBudget.xml`;
-    const body = (value: number) => `<Tag Name="OverBudget" DataType="DINT"><Data>${'<Element/>'.repeat(100_001)}<Value>${value}</Value></Data></Tag>`;
+    const body = (value: number) => `<Tag Name="OverBudget" DataType="DINT"><Data>${'<Element/>'.repeat(300_001)}<Value>${value}</Value></Data></Tag>`;
     const pair = capture(revision(1, undefined, { [path]: body(1) }), revision(2, undefined, { [path]: body(2) }), [path]);
     bridge.capture.mockResolvedValueOnce(pair);
     open(working(pair.files[0].path));
     const previous = await screen.findByRole('region', { name: 'Previous version parser errors' });
     expect(within(previous).getByText('XML_NODE_LIMIT_EXCEEDED')).toBeVisible();
-    expect(previous).toHaveTextContent(/100,000.*element|element.*100,000/);
+    expect(previous).toHaveTextContent(/300,000.*element|element.*300,000/);
     expect(within(previous).getByText(path)).toBeVisible();
     // The shared detail job stops at the actual previous-side failure. It must not
     // manufacture a duplicate current-side error for work that was never reached.
@@ -279,7 +279,7 @@ describe('bounded captured ACD comparison', () => {
 
   it('keeps Raw on captured changed files after an unchanged context detail exceeds its parsing limit', async () => {
     const path = `${contentRoot}/Tags/HugeContext.xml`;
-    const source = `<Tag Name="HugeContext" TagType="Base" DataType="DINT"><Data>${'<Element/>'.repeat(100_001)}<Value>42</Value></Data></Tag>`;
+    const source = `<Tag Name="HugeContext" TagType="Base" DataType="DINT"><Data>${'<Element/>'.repeat(300_001)}<Value>42</Value></Data></Tag>`;
     const pair = capture(revision(1, undefined, { [path]: source }), revision(2, undefined, { [path]: source }), [stPath]);
     bridge.capture.mockResolvedValueOnce(pair); open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });

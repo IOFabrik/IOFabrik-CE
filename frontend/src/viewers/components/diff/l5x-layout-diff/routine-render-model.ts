@@ -1,14 +1,9 @@
 import {
   buildInlineDiffModel,
-  buildInlineDiffRungLayout,
-  calculateInlineDiffRungMinWidth,
-  calculateMinDiagramWidth,
-  calculateRungLayouts,
-  RAIL_VISUAL_WIDTH,
+  buildRungModel,
+  layoutRung,
   valuesEqual,
-  MIN_RUNG_HEIGHT,
   type InlineDiffRungModel,
-  type InstructionContext,
   type NormalizedRung,
   type PropertyChange,
   type RungDiff,
@@ -16,18 +11,12 @@ import {
 
 import type { L5XDiffRoutineEntity } from './types';
 
-export type L5XDiffRoutineRowState = 'added' | 'removed' | 'modified';
-
-export interface L5XDiffRoutineRow {
+export interface L5XDiffRoutineRow extends RungDiff {
   key: string;
-  rungNumber: number;
-  state: L5XDiffRoutineRowState;
-  measuredHeight: number;
-  oldRung?: NormalizedRung;
-  newRung?: NormalizedRung;
-  inlineDiffModel?: InlineDiffRungModel;
-  separateVersions?: boolean;
-  propertyChanges: PropertyChange[];
+  /** One rung with its changes, or both versions when one drawing cannot show them. */
+  drawings: InlineDiffRungModel[];
+  /** Height until the row is on screen and measured. */
+  estimatedHeight: number;
 }
 
 export interface L5XDiffRoutineRenderModel {
@@ -38,26 +27,23 @@ export interface L5XDiffRoutineRenderModel {
   propertyChanges: PropertyChange[];
 }
 
-function getMeasuredRoutineDiffRowHeight(
-  state: L5XDiffRoutineRowState,
-  oldRung: NormalizedRung | undefined,
-  newRung: NormalizedRung | undefined,
-  inlineDiffModel: InlineDiffRungModel | undefined,
-  instructionContext: InstructionContext,
-): number {
-  if (state === 'modified') {
-    return inlineDiffModel
-      ? buildInlineDiffRungLayout(inlineDiffModel, {
-          rightRailX: calculateInlineDiffRungMinWidth(inlineDiffModel, instructionContext) - RAIL_VISUAL_WIDTH,
-          instructionContext,
-        }).height
-      : MIN_RUNG_HEIGHT;
-  }
+const ESTIMATE_WIDTH = 800;
 
-  const rung = newRung ?? oldRung;
-  return rung
-    ? calculateRungLayouts([rung], calculateMinDiagramWidth([rung], instructionContext), instructionContext)[0]?.height ?? MIN_RUNG_HEIGHT
-    : MIN_RUNG_HEIGHT;
+/** Whether an instruction that both versions use has another definition, and so other parameter labels. */
+function definitionsDiffer(oldRung: NormalizedRung, newRung: NormalizedRung): boolean {
+  const definitions = new Map(oldRung.instructions.map(item => [item.mnemonic.toUpperCase(), item.binding?.definition]));
+  return newRung.instructions.some(({ mnemonic, binding }) => definitions.has(mnemonic.toUpperCase())
+    && !valuesEqual(definitions.get(mnemonic.toUpperCase()), binding?.definition));
+}
+
+function rungDrawings({ kind, oldRung, newRung, rungNumber }: RungDiff): InlineDiffRungModel[] {
+  if (kind === 'modified' && !(oldRung && newRung && definitionsDiffer(oldRung, newRung))) {
+    return [buildInlineDiffModel({ oldRung, newRung, rungNumber })];
+  }
+  return [
+    ...(oldRung && kind !== 'added' ? [buildRungModel(oldRung, 'removed')] : []),
+    ...(newRung && kind !== 'removed' ? [buildRungModel(newRung, 'added')] : []),
+  ];
 }
 
 export function buildRoutineDiffRenderModel(entity: L5XDiffRoutineEntity): L5XDiffRoutineRenderModel {
@@ -75,34 +61,13 @@ export function buildRoutineDiffRenderModel(entity: L5XDiffRoutineEntity): L5XDi
   const rows: L5XDiffRoutineRow[] = [];
 
   for (const [index, rungDiff] of rungDiffs.entries()) {
-    const { rungNumber, oldRung, newRung } = rungDiff;
-    const inlineDiffModel = rungDiff.kind === 'modified'
-      ? buildInlineDiffModel({
-          oldRung,
-          newRung,
-          rungNumber,
-        })
-      : undefined;
-    // InlineDiffRung accepts one context. Separate versions preserve labels when AOI definitions differ.
-    const separateVersions = rungDiff.kind === 'modified' && [...(oldRung?.instructions ?? []), ...(newRung?.instructions ?? [])]
-      .some(instruction => !valuesEqual(entity.oldInstructionContext.instructionRegistry.get(instruction.mnemonic),
-        entity.newInstructionContext.instructionRegistry.get(instruction.mnemonic)));
-    const row = {
-      separateVersions,
-      key: `${entity.semanticId}:rung:${index}:${rungNumber}`,
-      rungNumber,
-      state: rungDiff.kind,
-      measuredHeight: separateVersions
-        ? Math.max(getMeasuredRoutineDiffRowHeight('removed', oldRung, undefined, undefined, entity.oldInstructionContext),
-          getMeasuredRoutineDiffRowHeight('added', undefined, newRung, undefined, entity.newInstructionContext))
-        : getMeasuredRoutineDiffRowHeight(rungDiff.kind, oldRung, newRung, inlineDiffModel,
-          rungDiff.kind === 'removed' ? entity.oldInstructionContext : entity.newInstructionContext),
-      oldRung,
-      newRung,
-      inlineDiffModel,
-      propertyChanges: rungDiff.propertyChanges ?? [],
-    } satisfies L5XDiffRoutineRow;
-    rows.push(row);
+    const drawings = rungDrawings(rungDiff);
+    rows.push({
+      ...rungDiff,
+      key: `${entity.semanticId}:rung:${index}:${rungDiff.rungNumber}`,
+      drawings,
+      estimatedHeight: drawings.reduce((height, model) => height + layoutRung(model, ESTIMATE_WIDTH).height, 0),
+    });
   }
 
   return {

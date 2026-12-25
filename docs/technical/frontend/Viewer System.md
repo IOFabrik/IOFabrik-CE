@@ -13,6 +13,10 @@ Selecting a supported file loads the complete content on demand. A small
 patch cannot bypass an oversized original. A larger patch fails independently
 of the original files. Encoding for transport does not count toward the limit.
 
+L5X text must be valid UTF-8. Go reports a damaged L5X file as unavailable and
+withholds its text. JSON would replace the damaged bytes, and the viewer could
+not show that the text differs from the file. Other text files still open.
+
 `reviewCapabilities` in `viewer-registry.ts` selects the review format and
 available modes. A generated ACD file uses its project for comparisons and
 the selected file for a merged preview. Workflow code supplies the revisions,
@@ -264,9 +268,8 @@ Full-file browsing retains its selected-content delivery. Capture size limits,
 path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
 
-Each ACD detail job has one budget of 100,000 XML elements for both revisions
-and their dependency projections. A separate guard of 1,000,000 objects, 10 per
-permitted element, bounds retained models. Complete original XML validation
+Each ACD detail job has one budget of 300,000 XML elements for both revisions
+and their dependency projections. Complete original XML validation
 uses a streaming scan, independently bounded by input bytes, depth, time,
 cancellation, and token visits. Scanning a large value body does not require
 materializing that body as a JavaScript object graph. A budget failure remains
@@ -619,10 +622,12 @@ shared external-browser helper. The notice remains visible in Pretty and Raw
 modes and while file/comparison content loads or shows an error.
 
 The footer also owns the file/comparison **View Raw** action. The former top
-parser-status banner is removed. Supplemental parser notices and expandable details
-appear in this footer only while Developer Mode is enabled, including while
-viewing Raw. Comparison notices keep their Previous version / Current version
-labels. The structured viewers supply their existing notices to the shell's
+parser-status banner is removed. Warnings about hidden online edits, rungs that
+cannot be read and unknown external access always appear in this footer, because
+the view leaves that content out. A review shows the viewer without a header, and
+these warnings then appear below the content. Other parser notices need Developer
+Mode, including while viewing Raw. Comparison notices keep their Previous
+version / Current version labels. The structured viewers supply their existing notices to the shell's
 footer slot without parsing again; reloads and unmounts clear that slot. Inspecting
 a source record from Raw switches back to Pretty and opens the record.
 Fatal ACD comparison errors use the ordinary comparison notice area and remain
@@ -653,9 +658,13 @@ Git text conversion behavior. Original-text status preserves decoded whitespace,
 line endings, comments, CDATA, and attribute order independently of typed results.
 Original-source status, comparison limits and Raw access share the same bottom
 footer and remain visible in ordinary use, including when typed changes are
-present or Raw is selected. Supplemental L5X parser diagnostics require Developer
-Mode. Fatal ACD comparison errors remain visible in ordinary mode.
+present or Raw is selected. Fatal ACD comparison errors remain visible in ordinary mode.
 Neither zero typed changes nor identical text certifies project equivalence.
+
+Every view of a routine shows one body. `RoutineNotice` names the online edits
+that it leaves out and the rungs that cannot be read. It reads the model, because
+the library sends no warning about online edits in an ACD comparison. A changed
+routine with online edits has a selector for its bodies.
 
 Request adapters retain `textDiffSource` separately from the file sides so
 additions and deletions identify the intended working, commit, or ref comparison.

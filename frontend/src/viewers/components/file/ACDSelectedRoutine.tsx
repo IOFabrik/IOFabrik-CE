@@ -7,6 +7,7 @@ import {
 } from 'ladder-visualizer';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { namesOmittedContent } from '../shared/content-warnings';
 import { plcParserOptions } from '../shared/plc-parser-options';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
 import { MetadataPropertyList } from './l5x/MetadataInspector';
@@ -25,6 +26,9 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw, 
     index: ExplodedPreviewIndex; source: CapturedACDSource; id: string; result: ExplodedPreviewRoutineResult | 'unreadable';
   }>();
   const result = loaded?.index === index && loaded.source === source && loaded.id === selection.id ? loaded.result : undefined;
+  // The routine below names the content that it leaves out.
+  const diagnostics = !result || result === 'unreadable' ? []
+    : result.routine ? result.diagnostics.filter(issue => !namesOmittedContent(issue)) : result.diagnostics;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -51,10 +55,10 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw, 
           {(result === 'unreadable' || (!result.routine && renderable)) && (
             <p role="status" className="p-4 text-sm text-theme-secondary">The routine could not be displayed. Use Raw to inspect the original.</p>
           )}
-          {result !== 'unreadable' && !!result.diagnostics.length && (
+          {!!diagnostics.length && (
             <div role="status" className="max-h-24 shrink-0 overflow-auto border-b border-theme-default px-3 py-2 text-xs text-theme-secondary">
               <ul className="list-disc space-y-1 pl-4">
-                {result.diagnostics.map((diagnostic, index) => <li key={index}>{diagnostic.message}</li>)}
+                {diagnostics.map((diagnostic, index) => <li key={index}>{diagnostic.message}</li>)}
               </ul>
             </div>
           )}
@@ -71,7 +75,7 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw, 
           )}
           {result !== 'unreadable' && result.routine && (
             <div className="min-h-0 flex-1 overflow-hidden">
-              <L5XRoutineViewer routine={result.routine} instructionContext={result.instructionContext}
+              <L5XRoutineViewer routine={result.routine}
                 fbdSheetIndex={fbdSheetIndex} onFbdSheetIndexChange={onFbdSheetIndexChange} />
             </div>
           )}

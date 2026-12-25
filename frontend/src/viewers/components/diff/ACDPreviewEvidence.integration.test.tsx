@@ -50,7 +50,7 @@ it.each(cases)('keeps unsupported $name unavailable while retaining Raw and heal
     expect(diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ path: input.path })]));
 
     const showRaw = vi.fn();
-    const view = render(<ACDBoundedDetails detail={detail} isDarkMode={false} onShowRaw={showRaw} />);
+    const view = render(<ACDBoundedDetails detail={detail} onShowRaw={showRaw} />);
     expect(screen.getByText('A structured view is unavailable for this selection.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View Raw Diff' }));
     expect(showRaw).toHaveBeenCalledOnce();
