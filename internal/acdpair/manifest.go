@@ -16,7 +16,10 @@ import (
 	"unicode/utf8"
 )
 
-var ErrSourceMismatch = errors.New("ACD no longer matches its generated files")
+var (
+	ErrSourceMismatch = errors.New("ACD no longer matches its generated files")
+	ErrSourceMissing  = errors.New("ACD is not saved with its generated files")
+)
 
 const (
 	SchemaVersion    = 2
@@ -251,7 +254,9 @@ func Owned(relative string) bool {
 
 // ValidateGroup checks the preview next to source. The digests bind it to the
 // ACD. Source.Path in the manifest only records where the preview was generated,
-// so a pair that was moved or renamed stays valid.
+// so a pair that was moved or renamed stays valid. The generated files are
+// checked before the ACD, so ErrSourceMismatch and ErrSourceMissing mean that
+// only the ACD differs.
 func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 	var m Manifest
 	fail := func(reason string) (Manifest, error) { return m, fmt.Errorf("%s: %s", source, reason) }
@@ -272,13 +277,6 @@ func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 	}
 	if err := VerifyManifest(m); err != nil {
 		return m, fmt.Errorf("%s: %w", source, err)
-	}
-	sourceDigest, err := SourceDigest(s, source)
-	if err != nil {
-		return m, err
-	}
-	if sourceDigest != m.Source.Digest {
-		return m, fmt.Errorf("%s: %w", source, ErrSourceMismatch)
 	}
 	expected := map[string]bool{}
 	previous := ""
@@ -333,6 +331,16 @@ func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 			return fail("unexpected or colliding generated file: " + rel)
 		}
 		seen[key] = true
+	}
+	if _, ok := s.Entries()[source]; !ok {
+		return m, fmt.Errorf("%s: %w", source, ErrSourceMissing)
+	}
+	sourceDigest, err := SourceDigest(s, source)
+	if err != nil {
+		return m, err
+	}
+	if sourceDigest != m.Source.Digest {
+		return m, fmt.Errorf("%s: %w", source, ErrSourceMismatch)
 	}
 	return m, nil
 }

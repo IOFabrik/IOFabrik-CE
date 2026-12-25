@@ -168,6 +168,62 @@ the backup or restore it over later work. Abandoned work without a previous
 backup can be cleaned up. SDK exclusivity, unresolved preview recovery or
 uncertain cleanup may block another **Generate preview** request.
 
+## Merging projects that both branches changed
+
+Two branches that regenerate the same preview always conflict in
+`manifest.json`, even when they changed different parts of the project. Local
+Merge and Sync settle that conflict and the matching ACD conflict without a
+question. They keep both files from the branch that receives the merge. The kept
+manifest then records which files the kept ACD contains, so later checks can
+tell that the merged files differ. IOFabrik settles only manifests that it can
+read as generated records for the same ACD on both sides. The preview folder
+decides which ACD that is, because the path in the manifest can be older than a
+move. If only one branch deleted, moved or renamed the ACD, a conflict still
+needs a whole-file choice, and so does any other manifest. Restore does not use
+this rule.
+
+The SDK also writes a new `ProjectCreationDate` into each ACD that it builds, so
+two branches with rebuilt ACDs conflict in `RSLogix5000Content.xml`. For the
+same projects, IOFabrik merges that file again with the date of the receiving
+branch. If the versions conflict anywhere else in the file, the engineer still
+chooses one.
+
+After the choices are applied, the merged files decide which ACD is right:
+
+| Merged files under `RSLogix5000Content` | ACD in the result |
+|---|---|
+| Same as the receiving branch | The ACD from that branch |
+| Same as the incoming branch | The ACD and manifest from the incoming branch |
+| Different from both branches | A rebuild is needed. Until then, the ACD and manifest from the receiving branch |
+
+The last row also applies if one branch changed only the files and the other only
+the ACD. In every row, the ACD and the manifest come from the same branch. Git alone can
+mix them, or take a new incoming ACD when the receiving branch was merged
+without one. The first two rows require a verified preview on both branches. An
+outdated preview can hide changes, so the project is listed as blocked instead.
+
+`services/acd_rebuild.go` checks each project that needs a rebuild:
+
+- Each branch's preview must match its manifest and its ACD. If the ACD
+  is not saved in Git, only the manifest is checked.
+- The main project file and the export options must be present.
+- Every other file missing from the result must be deleted on one branch or be
+  part of a conflict that the engineer resolved. The SDK builds an incomplete
+  project without reporting an error.
+- The names of deleted items are searched in the remaining files. Matches are
+  listed as a warning only, because a name can match by coincidence.
+
+A failed check names the branch and project, and blocks only the rebuild. The
+message also says how to continue. If an ACD is newer than its preview, the
+engineer selects **Generate preview** on that branch. If the project files are
+newer than the ACD, a new preview would replace them with older content. The
+engineer then merges without a new ACD and selects **Rebuild ACD** on the
+receiving branch. This also works in Sync, where the other branch is shared. The
+merge stays available, in line with the optional-preview policy above.
+
+If IOFabrik cannot read a branch for these checks, for example because it has too
+many files, the merge keeps the result that Git prepared.
+
 ## Capability and licensing
 
 `SettingsService.GetFeatures().ldsdk.enabled` controls generation availability.
