@@ -303,7 +303,6 @@ export enum ACDPreviewStatus {
     ACDPreviewVerified = "verified",
     ACDPreviewMissing = "missing",
     ACDPreviewStale = "stale",
-    ACDPreviewUntrusted = "untrusted",
     ACDPreviewInvalid = "invalid",
     ACDPreviewOversized = "oversized",
     ACDPreviewUnsafe = "unsafe",

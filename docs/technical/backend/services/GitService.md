@@ -126,7 +126,7 @@ Git, SDK, cache, or revision lookup. It validates the complete XML before
 returning a projection, including when only a header is requested. The query
 checks UTF-8, XML 1.0 characters and declarations, duplicate attributes, depth,
 input and output size, streaming work, cancellation, and its deadline.
-It leaves the supplied original and signed inventory unchanged.
+It leaves the supplied original and inventory unchanged.
 
 Large ACD comparisons use two bounded transfers. For responses with more
 than 64 MiB of payload, `ReadACDComparisonField` delivers each large field

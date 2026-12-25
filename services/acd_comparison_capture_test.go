@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 // Public bridge-contract shapes keep the initial missing-query failure runnable.
@@ -89,7 +88,6 @@ func updateACDComparisonFixture(t *testing.T, repo, preview, value string) {
 			manifest.Files = append(manifest.Files, entry)
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 }
 func assertACDRevisionBytes(t *testing.T, revision acdRevisionContract, wanted map[string][]byte) {
@@ -218,7 +216,7 @@ func TestCaptureACDComparisonMissingPreviewIsNotAbsence(t *testing.T) {
 }
 
 func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
-	for _, kind := range []string{"stale", "unsigned", "manifest", "payload", "missing-manifest", "oversized", "pointer"} {
+	for _, kind := range []string{"stale", "manifest", "payload", "missing-manifest", "oversized", "pointer"} {
 		t.Run(kind, func(t *testing.T) {
 			repo, preview := acdComparisonFixture(t)
 			wanted := ACDPreviewInvalid
@@ -226,13 +224,6 @@ func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
 			case "stale":
 				writeActionFile(t, repo, browseACD, []byte("changed source"))
 				wanted = ACDPreviewStale
-			case "unsigned":
-				data, _ := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
-				var m acdpair.Manifest
-				_ = json.Unmarshal(data, &m)
-				m.Signature = acdpair.Signature{}
-				writeBrowseManifest(t, preview, m)
-				wanted = ACDPreviewUntrusted
 			case "manifest":
 				writeActionFile(t, preview, acdpair.ManifestName, []byte("{}"))
 			case "payload":
@@ -427,7 +418,6 @@ func TestCaptureACDComparisonSelectedPhysicalPathUsesRenamedProjectContext(t *te
 					manifest.Files = append(manifest.Files, file)
 				}
 			}
-			acdpairtest.Sign(&manifest)
 			writeBrowseManifest(t, directory, manifest)
 			oldSource, currentSource := browseACD, newSource
 			request := FileComparisonRequest{Kind: surface, OldRef: oldOID}
@@ -623,7 +613,6 @@ func TestCaptureACDComparisonHistoricalUnicodeAlias(t *testing.T) {
 			manifest.Files = append(manifest.Files, file)
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 	runGitCmd(t, repo, "add", ".")
 	runGitCmd(t, repo, "commit", "-m", "Controlled portable-name collision")

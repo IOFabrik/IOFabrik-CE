@@ -20,7 +20,8 @@ references and loose objects is optional.
 
 `UpdateBackgroundTask` and `RunTaskNow` accept only `TaskMaintenance`.
 `GetTaskStatuses` reports the last result, next run, and run and error counts.
-Maintenance respects the active review and preview locks. It cannot download
+Maintenance does not start during an active review. It changes only Git
+storage, so it does not stop or discard an ACD preview. It cannot download
 missing Git objects.
 
 Project settings cannot schedule branch or LFS downloads. Recreating a

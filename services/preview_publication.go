@@ -335,7 +335,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	}
 	relativeSource, err := filepath.Rel(before.Root, before.Destination)
 	if err != nil || acdpair.Preview(manifest.Source.Path) != filepath.ToSlash(relativeSource) || !acdpair.SafeSourcePath(manifest.Source.Path) {
-		return fmt.Errorf("signed preview source locator does not match destination")
+		return fmt.Errorf("preview source locator does not match destination")
 	}
 	if err := ldsdkprotocol.ValidateArtifacts(newRoot, manifest); err != nil {
 		return err
