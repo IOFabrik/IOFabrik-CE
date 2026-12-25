@@ -59,19 +59,17 @@ function comparisonContext(revision: DocumentDiff['oldRevision'], result: L5XDoc
 
 function RenderEntityDetails({
   entity,
-  isDarkMode,
   onOpen,
   compact,
   showDeveloperDetails,
   ...documents
 }: {
   entity: L5XDiffRenderableEntity;
-  isDarkMode: boolean;
   onOpen: ComparisonOpenView;
   compact: boolean;
   showDeveloperDetails: boolean;
 } & SourceDocuments): JSX.Element {
-  if (entity.kind === 'navigation') return <NavigationComparisonInspector entity={entity} isDarkMode={isDarkMode} onOpen={onOpen}
+  if (entity.kind === 'navigation') return <NavigationComparisonInspector entity={entity} onOpen={onOpen}
     compact={compact} showDeveloperDetails={showDeveloperDetails} />;
   if (entity.kind === 'routine') {
     return (
@@ -81,7 +79,7 @@ function RenderEntityDetails({
             <SourceAttributeComparison {...documents} oldValue={entity.oldRoutine} newValue={entity.newRoutine} />
           </div>
         </PropertiesDisclosure>}
-        <div className="min-h-0 flex-1"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} compact={compact} /></div>
+        <div className="min-h-0 flex-1"><RoutineDiffInspector entity={entity} compact={compact} /></div>
       </div>
     );
   }
@@ -108,7 +106,7 @@ function buildL5XComparisonView(comparison: DocumentDiff) {
 
 function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange, sharedNavigation, routineSelection,
   onPrettyStateChange, onShowRaw, onRetry }: L5XLayoutDiffViewerProps): JSX.Element {
-  const { theme, developerModeEnabled } = useLayout();
+  const { developerModeEnabled } = useLayout();
   const { bundle, viewModel } = useMemo(() => buildL5XComparisonView(comparison), [comparison]);
   const [showNavigator, setShowNavigator] = useState(true);
   const isShared = Boolean(sharedNavigation);
@@ -166,19 +164,6 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     </> : null);
     return () => onParserNoticesChange?.(null);
   }, [bundle, onParserNoticesChange]);
-
-  const isDarkMode = useMemo(() => {
-    if (theme === 'dark') {
-      return true;
-    }
-    if (theme === 'light') {
-      return false;
-    }
-    if (typeof document !== 'undefined') {
-      return document.documentElement.classList.contains('dark');
-    }
-    return false;
-  }, [theme]);
 
   const {
     tabs,
@@ -277,11 +262,11 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
 
   const comparisonContents = <div className="relative flex-1 min-h-0 overflow-hidden">
     {fbdEntities.map(entity => <div key={entity.tab.id} className={entity.tab.id === renderedTabId ? 'h-full' : 'hidden'}>
-      <RenderEntityDetails entity={entity} isDarkMode={isDarkMode} onOpen={handleOpenContext} compact={isShared}
+      <RenderEntityDetails entity={entity} onOpen={handleOpenContext} compact={isShared}
         showDeveloperDetails={developerModeEnabled} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
     </div>)}
     {activeFbd ? null : activeEntity ? (
-      <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode} onOpen={handleOpenContext} compact={isShared}
+      <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} onOpen={handleOpenContext} compact={isShared}
         showDeveloperDetails={developerModeEnabled} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
     ) : (
       <div className="flex h-full items-center justify-center bg-theme-surface px-4 text-theme-secondary">
@@ -300,7 +285,7 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
           <div className="flex h-full min-h-0 overflow-hidden">
             {showNavigator ? (
               <aside className="w-72 min-h-0 overflow-hidden bg-theme-surface shrink-0">
-                <L5XProjectOrganizer programs={[]} className="h-full border-0">
+                <L5XProjectOrganizer className="h-full border-0">
                   <L5XDiffNavigator tree={viewModel.navigationTree ?? []} activeTabId={activeTabId} onSelect={handleOpenItem} />
                 </L5XProjectOrganizer>
               </aside>

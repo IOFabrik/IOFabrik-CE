@@ -85,19 +85,14 @@ it('keeps the paired L5X Controller Tags reference working through the normal ca
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: 'Controller.L5X', absoluteFilePath: '/repo/Controller.L5X', fileStatus: 'modified' })} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
-  const visited = new Set<string>();
-  for (const controller of screen.getAllByRole('button', { name: 'Controller C' })) {
-    fireEvent.click(controller);
-    const context = screen.getByRole('region', { name: 'Controller C context' });
-    const link = within(context).getByRole('button', { name: 'Controller Tags' });
-    const side = ['Previous version', 'Current version'].find(label => within(context).getByRole('region', { name: label }).contains(link))!;
-    visited.add(side);
-    fireEvent.click(link);
+  for (const side of ['Previous version', 'Current version']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Controller C' }));
+    const context = within(screen.getByRole('region', { name: 'Controller C context' })).getByRole('region', { name: side });
+    fireEvent.click(within(context).getByRole('button', { name: 'Controller Tags' }));
     const tags = within(screen.getByRole('region', { name: 'Controller Tags context' })).getByRole('region', { name: side });
     expect(within(tags).getByRole('table', { name: 'Tags' })).toHaveTextContent('11');
     expect(tags).not.toHaveTextContent('99');
   }
-  expect([...visited].sort()).toEqual(['Current version', 'Previous version']);
   expect(bridge.file).toHaveBeenCalledOnce();
   expect(bridge.capture).not.toHaveBeenCalled();
 });

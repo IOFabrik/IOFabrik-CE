@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"iofabrik/internal/acdpair"
@@ -18,7 +20,7 @@ type comparisonCaptureFence struct {
 	expected     *ComparisonWatchBaseline
 	dependencies map[comparisonWatchScope]string
 	inputs       map[string]string // Digests only. Never retain project bytes in a lease.
-	snapshot     bool
+	snapshot     bool              // The lease state starts the capture and local bytes finish it.
 	changed      bool
 }
 
@@ -57,31 +59,33 @@ func (g *GitService) comparisonCaptureWatch(ctx context.Context, repo string, re
 		}
 	}
 	fence := &comparisonCaptureFence{service: f, lease: w}
-	// A newly acquired source lease already covers the ACD, preview, attributes
-	// and Git administration paths. Only a verified pair can use this shortcut.
-	if acd && request.Kind == "working" && request.Status == "modified" && request.OldPath == "" && acdpair.SafeSourcePath(request.Path) &&
-		!w.unavailable && w.revision == 1 && w.identity != "" && w.gitIdentity != "" && w.contentBaseline == "" && len(w.scopes) == originalScopes {
-		fence.snapshot = true
-		fence.expected = comparisonWatchBaseline(f.comparisonStateLocked(w))
-		fence.inputs = map[string]string{"git": w.gitIdentity}
-	}
-	healthy := !w.unavailable
+	// The lease covers the source, attributes and Git administration paths, so
+	// its state can start the capture without reading the same inputs again. A
+	// working ACD also needs a verified pair, because other files decide its owner.
+	reuse := w.contentBaseline == "" && (!acd || request.Kind != "working" ||
+		request.Status == "modified" && request.OldPath == "" && acdpair.SafeSourcePath(request.Path))
+	fresh := w.revision == 1 && w.identity != "" && len(w.scopes) == originalScopes
+	state := f.comparisonStateLocked(w)
 	f.mu.Unlock()
-	if healthy && !fence.snapshot {
-		checked := f.CheckComparisonWatch(ctx, w.id)
-		if checked.State == "released" {
-			return nil, fmt.Errorf("comparison monitoring released")
-		}
-		if checked.State == "watching" {
-			fence.expected = comparisonWatchBaseline(checked)
-			if err := fence.captureInputs(ctx); err != nil {
-				return nil, err
-			}
-		}
-
+	if state.State == "watching" && !(reuse && fresh) {
+		state = f.CheckComparisonWatch(ctx, w.id)
+	}
+	if state.State == "released" {
+		return nil, fmt.Errorf("comparison monitoring released")
+	}
+	if state.State != "watching" {
 		// Failed monitoring may still accompany inspectable immutable originals, but
 		// never a baseline that claims continuous native coverage.
+		return fence, nil
 	}
+	fence.expected = comparisonWatchBaseline(state)
+	if !reuse {
+		return fence, fence.captureInputs(ctx)
+	}
+	f.mu.Lock()
+	fence.snapshot = true
+	fence.inputs = map[string]string{"git": w.gitIdentity}
+	f.mu.Unlock()
 	return fence, nil
 }
 func (fence *comparisonCaptureFence) sample(ctx context.Context) error {
@@ -157,18 +161,27 @@ func (fence *comparisonCaptureFence) finishSnapshot(ctx context.Context) (*Compa
 	w.op.Lock()
 	defer w.op.Unlock()
 	f.mu.Lock()
+	if f.comparisonWatches[w.id] == w && w.unavailable && !fence.changed {
+		f.mu.Unlock()
+		return nil, nil
+	}
 	if f.comparisonWatches[w.id] != w || !comparisonWatchMatches(f.comparisonStateLocked(w), fence.expected) {
 		f.mu.Unlock()
 		return nil, fmt.Errorf("comparison monitoring changed")
 	}
 	scopes := append([]comparisonWatchScope(nil), w.scopes...)
 	f.mu.Unlock()
-	inputs, err := comparisonContentPaths(ctx, w.repo, scopes, make(map[string]string), fence.inputs)
+	siblings, acd := fence.inputs["siblings:"+w.request.Path]
+	var verified map[string]string
+	if acd {
+		verified = fence.inputs // Only a verified ACD refuses hard links.
+	}
+	inputs, err := comparisonContentPaths(ctx, w.repo, scopes, make(map[string]string), verified)
 	if err != nil {
 		return nil, err
 	}
 	// A case alias can be ignored by Git and absent from the watched paths.
-	if comparisonACDSiblings(ctx, w.repo, w.request.Path) != fence.inputs["siblings:"+w.request.Path] {
+	if acd && comparisonACDSiblings(ctx, w.repo, w.request.Path) != siblings {
 		return nil, fmt.Errorf("comparison ownership changed")
 	}
 	for name, captured := range fence.inputs {
@@ -198,14 +211,20 @@ func comparisonWatchMatches(state ComparisonWatchState, baseline *ComparisonWatc
 	return baseline != nil && state.State == "watching" && state.LeaseID == baseline.LeaseID && state.Revision == baseline.Revision && state.Identity == baseline.Identity
 }
 
-// bindInputScope arms a discovered captured input before its bytes are read.
+// bindInputScopes arms discovered captured inputs before their bytes are read.
 // Missing inputs use ancestor sentinels; LFS payload scopes are exact files.
-func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope comparisonWatchScope) error {
-	if fence == nil {
+// Pass all inputs together: each call checks the watch twice and can read every input.
+func (fence *comparisonCaptureFence) bindInputScopes(ctx context.Context, scopes ...comparisonWatchScope) error {
+	if fence == nil || len(scopes) == 0 {
 		return nil
 	}
 	fail := func() error { fence.changed = true; return fmt.Errorf("comparison dependency changed") }
-	before := fence.service.CheckComparisonWatch(ctx, fence.lease.id)
+	service := fence.service
+	gitIdentity := ""
+	if fence.snapshot {
+		gitIdentity = fence.inputs["git"]
+	}
+	before := service.checkComparisonWatch(ctx, fence.lease.id, gitIdentity)
 	if before.State == "released" {
 		return fail()
 	}
@@ -215,27 +234,21 @@ func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope c
 	if !comparisonWatchMatches(before, fence.expected) {
 		return fail()
 	}
-	service := fence.service
 	service.mu.Lock()
-	found := false
-	for _, existing := range fence.lease.scopes {
-		if existing == scope {
-			found = true
-			break
+	for _, scope := range scopes {
+		if !slices.Contains(fence.lease.scopes, scope) {
+			fence.lease.scopes = append(fence.lease.scopes, scope)
 		}
 	}
-	if !found {
-		fence.lease.scopes = append(fence.lease.scopes, scope)
-	}
 	service.mu.Unlock()
-	after := service.CheckComparisonWatch(ctx, fence.lease.id)
+	after := service.checkComparisonWatch(ctx, fence.lease.id, gitIdentity)
 	if after.State == "released" {
 		return fail()
 	}
 	if after.State != "watching" {
 		return nil
 	}
-	// Adding an input changes the metadata fingerprint once. Native events are
+	// Adding inputs changes the metadata fingerprint once. Native events are
 	// additional generations and must never be acknowledged by that expansion.
 	generation, err := strconv.ParseUint(before.Revision, 10, 64)
 	if err != nil {
@@ -247,19 +260,24 @@ func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope c
 	if after.Revision != strconv.FormatUint(generation, 10) {
 		return fail()
 	}
-	observed, _, err := comparisonMetadata(ctx, fence.lease.repo, []comparisonWatchScope{scope})
-	if err != nil {
-		service.failComparisonWatch(fence.lease)
-		return nil
-	}
 	if fence.dependencies == nil {
 		fence.dependencies = map[comparisonWatchScope]string{}
 	}
-	if previous, exists := fence.dependencies[scope]; exists && previous != observed {
-		return fail()
+	for _, scope := range scopes {
+		observed, _, err := comparisonMetadata(ctx, fence.lease.repo, []comparisonWatchScope{scope})
+		if err != nil {
+			service.failComparisonWatch(fence.lease)
+			return nil
+		}
+		if previous, exists := fence.dependencies[scope]; exists && previous != observed {
+			return fail()
+		}
+		fence.dependencies[scope] = observed
 	}
-	fence.dependencies[scope] = observed
 	fence.expected = comparisonWatchBaseline(after)
+	if fence.snapshot {
+		return nil
+	}
 	return fence.captureInputs(ctx)
 }
 
@@ -314,7 +332,7 @@ func (fence *comparisonCaptureFence) capturedPair(old, current string) {
 	fence.capturedInput("pair", fmt.Sprintf("%q:%q", old, current))
 }
 
-func (fence *comparisonCaptureFence) capturedRevision(repo string, revision ComparisonRevision) {
+func (fence *comparisonCaptureFence) capturedRevision(ctx context.Context, repo string, revision ComparisonRevision) {
 	if fence == nil {
 		return
 	}
@@ -326,6 +344,20 @@ func (fence *comparisonCaptureFence) capturedRevision(repo string, revision Comp
 	}
 	if revision.State == "absent" {
 		fence.capturedInput(name, "absent")
+	}
+	if revision.State == "unavailable" && fence.snapshot {
+		// The revision withholds a damaged or oversized file. Hash the file now, so
+		// that the second read confirms the state of the bytes in the baseline.
+		info, err := os.Lstat(name)
+		if err == nil {
+			var digest string
+			if digest, err = comparisonContentFile(ctx, name, info, false); err == nil {
+				fence.capturedInput(name, digest)
+			}
+		}
+		if err != nil {
+			fence.service.failComparisonWatch(fence.lease)
+		}
 	}
 }
 
@@ -359,16 +391,8 @@ func (fence *comparisonCaptureFence) immutableInputUnavailable() {
 }
 
 func (fence *comparisonCaptureFence) bindReadPath(ctx context.Context, name string) error {
-	return fence.bindInputScope(ctx, comparisonWatchScope{path: name})
+	return fence.bindInputScopes(ctx, comparisonWatchScope{path: name})
 }
 func (fence *comparisonCaptureFence) bindWorkingPath(ctx context.Context, repo, name string) error {
-	if fence == nil {
-		return nil
-	}
-	for _, scope := range comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: name}) {
-		if err := fence.bindInputScope(ctx, scope); err != nil {
-			return err
-		}
-	}
-	return nil
+	return fence.bindInputScopes(ctx, comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: name})...)
 }

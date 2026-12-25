@@ -68,6 +68,86 @@ describe('shared comparison hierarchy', () => {
     expect(flatten(model.navigationTree!).filter(node => node.data?.type === 'trend').map(node => node.label)).toEqual(['Velocity', 'Speed']);
   });
 
+  describe('entry locations', () => {
+    const locations = (model: ReturnType<typeof compare>['model'], root: string) => {
+      const paths: string[] = [];
+      const visit = (nodes: OrganizerNode[], ancestors: string[]) => nodes.forEach(node => {
+        const path = [...ancestors, `${node.label}${node.notice === 'Previous version location.' ? ' (previous)' : ''}${node.change ? ` {${node.change.kind}}` : ''}`];
+        if (node.selectionId) paths.push(path.join(' > '));
+        visit(node.children ?? [], path);
+      });
+      visit(model.navigationTree.filter(node => node.label === root), []);
+      return paths;
+    };
+    const entity = (model: ReturnType<typeof compare>['model'], label: string) => flatten(model.navigationTree)
+      .filter(node => node.label === label && node.selectionId).map(node => model.entitiesByTabId[node.selectionId!]);
+    const secondTask = '<Task Name="OtherTask" Type="PERIODIC" Rate="10"><ScheduledPrograms/></Task></Tasks>';
+
+    it('lists every unchanged entry once and compares it with its previous version', () => {
+      const source = navigationSource()
+        .replace('<DataTypes/>', '<DataTypes><DataType Name="Recipe" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0"/></Members></DataType></DataTypes>')
+        .replace('<AddOnInstructionDefinitions/>', '<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="Valve"><Parameters/><LocalTags/><Routines><Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0"><Text>NOP();</Text></Rung></RLLContent></Routine></Routines></AddOnInstructionDefinition></AddOnInstructionDefinitions>');
+      for (const after of [source, source.replace('OTE(Shared)', 'XIC(Shared)')]) {
+        const { model } = compare(source, after);
+        expect(flatten(model.navigationTree).filter(node => node.notice === 'Previous version location.').map(node => node.label)).toEqual([]);
+        const entries = Object.values(model.entitiesByTabId) as L5XDiffNavigationEntity[];
+        expect(entries.filter(entry => entry.pairing !== 'matched').map(entry => entry.tab.title)).toEqual([]);
+        expect(entries.every(entry => entry.oldSelection && entry.newSelection)).toBe(true);
+      }
+    });
+
+    it('lists an unchanged task once above a changed routine', () => {
+      const { model } = compare(navigationSource(), navigationSource().replace('OTE(Shared)', 'XIC(Shared)'));
+      expect(locations(model, 'Tasks')).toEqual([
+        'Tasks > MainTask',
+        'Tasks > MainTask > MainProgram',
+        'Tasks > MainTask > MainProgram > Parameters and Local Tags',
+        'Tasks > MainTask > MainProgram > a1_MainRoutine {modified}',
+        'Tasks > Unscheduled > Folder',
+        'Tasks > Unscheduled > Folder > Parameters and Local Tags',
+      ]);
+    });
+
+    it('shows the previous location of a program that moved to another task', () => {
+      const before = navigationSource().replace('</Tasks>', secondTask);
+      const after = before.replace('<ScheduledProgram Name="MainProgram"/>', '')
+        .replace('<ScheduledPrograms/>', '<ScheduledPrograms><ScheduledProgram Name="MainProgram"/></ScheduledPrograms>');
+      const { model } = compare(before, after);
+      expect(locations(model, 'Tasks').filter(path => path.includes('Task ') && path.split(' > ').length < 4)).toEqual([
+        'Tasks > MainTask {modified}',
+        'Tasks > MainTask {modified} > MainProgram (previous)',
+        'Tasks > OtherTask {modified}',
+        'Tasks > OtherTask {modified} > MainProgram',
+      ]);
+      expect(new Set(entity(model, 'MainProgram')).size).toBe(1);
+      expect(entity(model, 'MainProgram')[0]).toMatchObject({ pairing: 'matched' });
+    });
+
+    it('keeps a removed data type apart from an Add-On Instruction that takes its name', () => {
+      const type = '<DataType Name="Valve" Family="NoFamily" Class="User"><Members><Member Name="Open" DataType="BOOL" Dimension="0"/></Members></DataType>';
+      const aoi = '<AddOnInstructionDefinition Name="Valve"><Parameters/><LocalTags/><Routines/></AddOnInstructionDefinition>';
+      const { model } = compare(navigationSource().replace('<DataTypes/>', `<DataTypes>${type}</DataTypes>`),
+        navigationSource().replace('<AddOnInstructionDefinitions/>', `<AddOnInstructionDefinitions>${aoi}</AddOnInstructionDefinitions>`));
+      expect(locations(model, 'Assets').filter(path => path.startsWith('Assets > Data Types') && path.includes('Valve'))).toEqual([
+        'Assets > Data Types > User Defined > Valve (previous) {removed}',
+        'Assets > Data Types > Add-On Defined > Valve',
+      ]);
+    });
+
+    it('shows added, removed and renamed tasks beside an unchanged task', () => {
+      const one = navigationSource(), two = one.replace('</Tasks>', secondTask);
+      const tasks = (before: string, after: string) => locations(compare(before, after).model, 'Tasks')
+        .filter(path => path.split(' > ').length === 2 && !path.includes('Folder'));
+      expect(tasks(one, two)).toEqual(['Tasks > MainTask', 'Tasks > OtherTask {added}']);
+      expect(tasks(two, one)).toEqual(['Tasks > MainTask', 'Tasks > OtherTask (previous) {removed}']);
+      const renamed = two.replace('Name="OtherTask"', 'Name="RenamedTask"');
+      expect(tasks(two, renamed)).toEqual(['Tasks > MainTask', 'Tasks > RenamedTask {added}', 'Tasks > OtherTask (previous) {removed}']);
+      const { model } = compare(two, renamed);
+      expect(entity(model, 'RenamedTask')).toMatchObject([{ pairing: 'new-only' }]);
+      expect(entity(model, 'OtherTask')).toMatchObject([{ pairing: 'old-only' }]);
+    });
+  });
+
   it('does not pair a removed program with a surviving program that shared its UID', () => {
     const before = navigationSource().replace('Name="Folder" UId="10"', 'Name="Folder" UId="20"');
     const after = before.replace(/<Program Name="MainProgram"[\s\S]*?<\/Program>/, '');

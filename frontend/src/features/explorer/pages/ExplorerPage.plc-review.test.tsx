@@ -174,12 +174,12 @@ it('forwards actual commit-tab activation and releases the PLC registration afte
   }));
   fireEvent.click(await screen.findByRole('button', { name: 'Preview' }));
   await screen.findByRole('table', { name: 'Structured Text comparison' });
-  expect(mocks.check).toHaveBeenCalledOnce();
+  expect(mocks.check).not.toHaveBeenCalled();
   act(() => layout.setActiveExplorerTab('file-browser'));
   act(() => window.dispatchEvent(new Event('focus')));
-  expect(mocks.check).toHaveBeenCalledOnce();
+  expect(mocks.check).not.toHaveBeenCalled();
   act(() => layout.setActiveExplorerTab('snapshot-tab'));
-  await waitFor(() => expect(mocks.check).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
   expect(mocks.capture).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Back to commit' }));
   await screen.findByRole('button', { name: 'Preview' });

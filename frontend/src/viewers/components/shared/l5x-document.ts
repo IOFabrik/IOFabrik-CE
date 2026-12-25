@@ -32,10 +32,3 @@ export function toL5XDocumentResult(result: ParseResult<PlcDocument>): L5XDocume
     controller: resource?.kind === 'controller' ? resource.data : null,
   };
 }
-
-/** An encoded target can have context resources without a normalized target. */
-export function hasEncodedOnlyTargets(result: L5XDocumentResult): boolean {
-  const document = result.data;
-  return Boolean(document?.targetIds.length &&
-    document.targetIds.every(id => document.encodedData.some(item => item.sourcePath === id)));
-}

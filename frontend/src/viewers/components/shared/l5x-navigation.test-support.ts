@@ -22,7 +22,7 @@ export const navigationSource = (value = '7') => `<RSLogix5000Content SchemaRevi
 <AddOnInstructionDefinitions/><DataTypes/>
 <Trends><Trend Name="Speed"><Pens/></Trend></Trends>
 <Modules>
- <Module Name="Local" CatalogNumber="1756-L73" Category="Processor" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="false" SafetyEnabled="false"><Ports><Port Id="1" Type="ICP" Address="0" Upstream="false"><Bus Size="17"/></Port></Ports></Module>
+ <Module Name="Local" CatalogNumber="1756-L73" ProductType="14" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="false" SafetyEnabled="false"><Ports><Port Id="1" Type="ICP" Address="0" Upstream="false"><Bus Size="17"/></Port></Ports></Module>
  <Module Name="InputCard" CatalogNumber="1756-IB16" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="false" SafetyEnabled="false"><Ports><Port Id="1" Type="ICP" Address="2" Upstream="true"/></Ports></Module>
 </Modules>
 </Controller></RSLogix5000Content>`;
