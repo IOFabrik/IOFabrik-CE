@@ -8,18 +8,15 @@ import {
   RawRoutineViewer,
   VirtualizedLadderDiagram,
   type FBDDiagramDiagnostic,
-  type InstructionContext,
   type NormalizedFBDBody,
   type NormalizedRoutine,
 } from "ladder-visualizer";
 
 import { ICON_SIZES } from "../../../../shared/constants";
-import { IOFABRIK_LADDER_THEME } from "./theme";
 
 interface L5XRoutineViewerProps {
   routine: NormalizedRoutine;
   document?: PlcDocument;
-  instructionContext?: InstructionContext;
   sourceAction?: ReactNode;
   fbdSheetIndex?: number;
   onFbdSheetIndexChange?: (sheetIndex: number) => void;
@@ -112,7 +109,6 @@ function FBDRoutineViewer({
           width="100%"
           height="100%"
           className="h-full w-full"
-          theme={IOFABRIK_LADDER_THEME}
           showControls
           showBackground
           showMiniMap={false}
@@ -127,7 +123,6 @@ function FBDRoutineViewer({
 /** Shared routine renderer used by program-owned and AOI-owned tabs. */
 const RoutineContent = memo(function RoutineContent({
   routine,
-  instructionContext,
   fbdSheetIndex,
   onFbdSheetIndexChange,
 }: L5XRoutineViewerProps) {
@@ -143,8 +138,6 @@ const RoutineContent = memo(function RoutineContent({
     return (
       <VirtualizedLadderDiagram
         routine={routine}
-        instructionContext={instructionContext}
-        theme={IOFABRIK_LADDER_THEME}
         className="h-full"
       />
     );

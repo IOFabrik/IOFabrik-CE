@@ -26,6 +26,7 @@ import type { L5XRoutineSelection } from '../../registry/diff-registry';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { canCacheViewerText, invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
+import L5XEntityNavigator from '../shared/L5XEntityNavigator';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
 import PlcViewerShell from '../shared/PlcViewerShell';
 import { organizerSelectionId } from '../shared/l5x-organizer-model';
@@ -37,8 +38,6 @@ import {
   TagTable,
   ControllerInfo,
   ModuleInfoTable,
-  registerAOIsFromController,
-  clearAOIs,
   type NormalizedDataType,
   type NormalizedTag,
   type NormalizedController,
@@ -200,15 +199,6 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   const requestedRoutine = routineSelection?.id;
   const reportRoutine = routineSelection?.onSelect;
   const documentRecords = useMemo(() => document ? buildDocumentRecords(document, ambiguousProgramUids) : [], [document, ambiguousProgramUids]);
-
-  // Register AOIs when controller data is available (from cache or fresh load)
-  useEffect(() => {
-    clearAOIs();
-    if (controller) {
-      // Re-register AOIs - needed for proper parameter labels
-      registerAOIsFromController(controller);
-    }
-  }, [controller]);
 
   // ============================================================================
   // Navigator Event Handlers
@@ -555,15 +545,10 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
     <PlcViewerShell tabs={tabs} activeTabId={activeTabId} onTabSelect={selectTab} onTabClose={closeTab}
       showNavigator={showNavigator} onToggleNavigator={toggleNavigator}
       tabsLabel="L5X views" navigator={<>
-        {controller && <L5XProjectOrganizer
-          controller={controller}
-          document={document}
-          programs={controller.programs}
-          onOpen={handleOpen}
-          activeTabData={activeTabData}
-          ambiguousProgramUids={ambiguousProgramUids}
-          className="flex-1"
-        />}
+        {controller && <L5XProjectOrganizer className="flex-1">
+          <L5XEntityNavigator controller={controller} document={document} onOpen={handleOpen}
+            activeTabData={activeTabData} ambiguousProgramUids={ambiguousProgramUids} />
+        </L5XProjectOrganizer>}
         {developerModeEnabled && <div className="mt-auto shrink-0 border-t border-shell-divider p-2" role="group" aria-label="Developer navigation">
           <Button size="sm" variant="ghost" className="w-full justify-start"
             onClick={() => openTab({ type: 'document', selection: { kind: 'source' } }, 'Document')}>Document</Button>

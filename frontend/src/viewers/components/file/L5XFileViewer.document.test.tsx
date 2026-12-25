@@ -15,7 +15,7 @@ vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => layout }));
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadTextFile: vi.fn() }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('../shared/ViewerHeader', () => ({ ViewerHeader: ({ extraContent }: { extraContent: React.ReactNode }) => <div>{extraContent}</div> }));
-vi.mock('../shared/L5XProjectOrganizer', () => ({ default: ({ controller }: { controller: { name: string } }) => <div>{controller.name} navigation</div> }));
+vi.mock('../shared/L5XEntityNavigator', () => ({ default: ({ controller }: { controller: { name: string } }) => <div>{controller.name} navigation</div> }));
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
   return { ...actual, parseDocumentString: vi.fn(actual.parseDocumentString) };

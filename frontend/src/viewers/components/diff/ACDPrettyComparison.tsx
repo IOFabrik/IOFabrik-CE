@@ -36,14 +36,13 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   navigation: ReturnType<typeof buildBoundedCapturedACDNavigation>;
   initialTarget?: { selection: IndexedACDSelection; itemId?: string };
   requestFilePath: string;
-  isDarkMode: boolean;
   hasRaw: boolean;
   onRawSelect: (selection: ACDRawSelection) => void;
   onShowRaw: () => void;
   sharedNavigation?: SharedPlcNavigation;
   routineSelection?: ACDRoutineSelection;
   onPrettyStateChange?: (state: PlcComparisonState) => void;
-}>(function ACDPrettyComparison({ comparison, navigation, initialTarget, requestFilePath, isDarkMode, hasRaw, onRawSelect, onShowRaw: showRaw,
+}>(function ACDPrettyComparison({ comparison, navigation, initialTarget, requestFilePath, hasRaw, onRawSelect, onShowRaw: showRaw,
   sharedNavigation, routineSelection, onPrettyStateChange }, ref) {
   const { developerModeEnabled } = useLayout();
   const initialSelection = initialTarget?.selection;
@@ -187,7 +186,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
       {projectChange && <p role="status" className="shrink-0 border-b border-theme-default p-3 text-sm font-medium">{projectChange}</p>}
       {activeTabId && !selection ? <p className="p-4 text-sm text-theme-secondary">The selected entry is absent from this comparison.</p> : null}
       {selection && <div key={activeTabId} className="min-h-0 flex-1">
-        {selection?.collection ? <ACDIndexedCollection selection={selection} comparison={comparison} isDarkMode={isDarkMode} showDeveloperDetails={developerModeEnabled}
+        {selection?.collection ? <ACDIndexedCollection selection={selection} comparison={comparison} showDeveloperDetails={developerModeEnabled}
           onSelectionChange={onCollectionSelectionChange} onTagSelect={onTagSelect}
           initialExpandedId={selection.id === initialSelection?.id ? initialTarget?.itemId : undefined}
           onShowRaw={hasRaw ? (item, subjectId) => showRawForSelection(showRaw, item, subjectId) : undefined} />
@@ -198,7 +197,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
                     actions={<Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry comparison</Button>}>
                     <p>The selected PLC details could not be loaded.</p>
                   </PlcProblemState>
-                : selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode} showDeveloperDetails={developerModeEnabled} compact={shared}
+                : selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} showDeveloperDetails={developerModeEnabled} compact={shared}
                 renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect}
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
                 : <LoadingState message="Loading captured PLC entry…" />}

@@ -27,8 +27,8 @@ function declarationIndex(rows: ProgramDeclarationRow[]) {
 
 export function comparisonDeclarationRows(entity: L5XDiffNavigationEntity): Row[] {
   const oldProgram = selectedProgram(entity, 'old'), newProgram = selectedProgram(entity, 'new');
-  const oldDocument = entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined;
-  const newDocument = entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined;
+  const oldDocument = entity.oldContext.state === 'available' ? entity.oldContext.document : undefined;
+  const newDocument = entity.newContext.state === 'available' ? entity.newContext.document : undefined;
   const previous = oldProgram ? programDeclarationRows(oldProgram, oldDocument) : [];
   const current = newProgram ? programDeclarationRows(newProgram, newDocument) : [];
   const oldEntry = declarationIndex(previous);
@@ -60,7 +60,7 @@ export const ProgramDeclarationComparison = memo(function ProgramDeclarationComp
   })), [entity]);
   return <section className="h-full min-h-0 overflow-hidden p-4" aria-label="Parameters and Local Tags comparison">
     <TagChangeTable title="Program declaration changes" pairs={pairs} showUsage
-      oldDocument={entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined}
-      newDocument={entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined} />
+      oldDocument={entity.oldContext.state === 'available' ? entity.oldContext.document : undefined}
+      newDocument={entity.newContext.state === 'available' ? entity.newContext.document : undefined} />
   </section>;
 });

@@ -66,7 +66,7 @@ it('retains neutral RLL edit bodies in captured originals while refusing their c
     for (const side of [comparison.previous, comparison.current]) {
       expect(new TextDecoder().decode(side.original(`Projects/Plant.preview/${routinePath}`))).toBe(source);
     }
-    render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
+    render(<ACDBoundedDetails detail={detail} />);
     expect(screen.getAllByText(/Separate routine edit body views are unavailable/)).toHaveLength(2);
     for (const side of ['Previous', 'Current']) {
       expect(screen.getByRole('region', { name: `${side} version routine source` })).not.toHaveTextContent(/CurrentOnly|PendingOnly/);

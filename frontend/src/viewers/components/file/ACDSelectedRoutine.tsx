@@ -71,7 +71,7 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw, 
           )}
           {result !== 'unreadable' && result.routine && (
             <div className="min-h-0 flex-1 overflow-hidden">
-              <L5XRoutineViewer routine={result.routine} instructionContext={result.instructionContext}
+              <L5XRoutineViewer routine={result.routine}
                 fbdSheetIndex={fbdSheetIndex} onFbdSheetIndexChange={onFbdSheetIndexChange} />
             </div>
           )}

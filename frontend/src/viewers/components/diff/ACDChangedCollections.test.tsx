@@ -36,7 +36,7 @@ it.each(declarationCollectionScenarios)('shows and searches only Tag10 for one e
     const item = comparison.bounded.current.items.find(item => item.name === 'Tag10' && item.kind === scenario.kind)!;
     const resolve = vi.fn(comparison.bounded.resolve), selected = vi.fn();
     const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve } };
-    const view = render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={tracked} isDarkMode={false} onSelectionChange={selected} />);
+    const view = render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={tracked} onSelectionChange={selected} />);
     expect(screen.getByRole('button', { name: 'Expand Tag10' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Expand Tag20' })).not.toBeInTheDocument();
     const search = screen.getByRole('searchbox', { name: 'Find a declaration' });
@@ -65,7 +65,7 @@ it.each(['added', 'removed'] as const)('keeps only the applicable captured side 
     const side = kind === 'added' ? 'current' : 'previous';
     const item = comparison.bounded[side].items.find(item => item.name === 'Tag10')!;
     const resolve = vi.fn(comparison.bounded.resolve);
-    render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={{ ...comparison, bounded: { ...comparison.bounded, resolve } }} isDarkMode={false} />);
+    render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={{ ...comparison, bounded: { ...comparison.bounded, resolve } }} />);
     expect(screen.queryByRole('button', { name: 'Expand Tag20' })).not.toBeInTheDocument();
     expect(resolve).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Expand Tag10' }));
@@ -109,7 +109,7 @@ it('keeps an ambiguous counterpart inspectable in Raw without inventing a change
     expect(comparison.subjects[0].summary).toMatchObject({ state: 'unavailable', itemChanges: [] });
     const item = comparison.bounded.current.items.find(item => item.path === path)!;
     const raw = vi.fn();
-    render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={comparison} isDarkMode={false} initialExpandedId={item.id} onShowRaw={raw} />);
+    render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={comparison} initialExpandedId={item.id} onShowRaw={raw} />);
     fireEvent.click(await screen.findByRole('button', { name: 'View Raw Diff' }));
     expect(raw).toHaveBeenCalledWith(expect.objectContaining({ path }), undefined);
     expect(new TextDecoder().decode(comparison.current.original(`${comparison.current.metadata.previewPath}/${path}`))).toBe(current);
@@ -124,7 +124,7 @@ it('cancels and releases the previous expanded pair before opening another decla
     const item = comparison.bounded.current.items.find(item => item.name === 'Tag10')!;
     const resolve = vi.fn((_id: string, _signal?: AbortSignal) => new Promise<BoundedPreviewDetail>(() => {}));
     const releaseDetail = vi.fn(comparison.bounded.releaseDetail);
-    const view = render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={{ ...comparison, bounded: { ...comparison.bounded, resolve, releaseDetail } }} isDarkMode={false} />);
+    const view = render(<ACDIndexedCollection selection={collectionFor(comparison, item)} comparison={{ ...comparison, bounded: { ...comparison.bounded, resolve, releaseDetail } }} />);
     expect(resolve).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Expand Tag10' }));
     await waitFor(() => expect(resolve).toHaveBeenCalledOnce());
