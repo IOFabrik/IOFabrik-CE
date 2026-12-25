@@ -135,9 +135,31 @@ func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID
 	return s.checkLocalMerge(draft, draft.prepared.Tree)
 }
 
+// PlanLocalMergeRebuild lists the projects that need a new ACD after these
+// choices. It saves nothing.
+func (s *IntegrationSessionService) PlanLocalMergeRebuild(repoPath, reviewID string, choices []LocalMergeChoice) ACDRebuildPlan {
+	release := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer release()
+	draft, completed := s.localMergeDraft(repoPath, reviewID)
+	if draft == nil || completed != nil {
+		return ACDRebuildPlan{OperationResult: failedOp("This review has expired. Refresh the review to prepare it again.")}
+	}
+	runner := s.git.forMergeRead()
+	tree, failure := draft.prepared.resolveTree(runner, draft.repoPath, choices, nil)
+	if failure != "" {
+		return ACDRebuildPlan{OperationResult: failedOp(failure)}
+	}
+	return draft.prepared.plan(runner, draft.repoPath, tree, draft.branches())
+}
+
+func (d *localMergeDraft) branches() [2]string {
+	return [2]string{d.review.TargetBranch, d.review.SourceBranch}
+}
+
 // ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
 // target. Only that local branch changes, and only if both branch tips still match.
-func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID string, choices []LocalMergeChoice) LocalMergeReviewStatus {
+// The commit includes the built ACDs of the projects in verified.
+func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID string, choices []LocalMergeChoice, verified ...string) LocalMergeReviewStatus {
 	if mergeRepositoryOverridden() {
 		return localMergeStatus("blocked", "repository_override", reviewEnvironmentError)
 	}
@@ -164,6 +186,10 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	if failure != "" {
 		return localMergeStatus("blocked", "choices_invalid", failure)
 	}
+	tree, outside, failure := draft.prepared.addVerified(runner, draft.repoPath, tree, verified, draft.branches())
+	if failure != "" {
+		return localMergeStatus("blocked", "acd_unavailable", failure)
+	}
 	var status LocalMergeReviewStatus
 	if tree == draft.prepared.TargetTree {
 		if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
@@ -180,13 +206,15 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
+		saved, undo := saveOutsideGit(draft.repoPath, outside)
 		if !draft.advanceTarget(runner, message, result) {
+			undo()
 			if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 				return status
 			}
 			return localMergeStatus("blocked", "ref_locked", "The target branch is busy. Wait for the other operation to finish, then try again.")
 		}
-		status = localMergeStatus("applied", "", fmt.Sprintf("Merge saved on %s.", draft.review.TargetBranch))
+		status = localMergeStatus("applied", "", fmt.Sprintf("Merge saved on %s.", draft.review.TargetBranch)+saved)
 		status.ResultRevision = result
 		s.publishMutation(draft.repoPath)
 	}

@@ -33,6 +33,14 @@ type ACDRebuild struct {
 	Mentions []DeletedItem `json:"mentions"`
 }
 
+// ACDRebuildPlan lists the projects in one merge result that need a new ACD.
+// Tree identifies the exact files to build from.
+type ACDRebuildPlan struct {
+	OperationResult
+	Tree     string       `json:"tree"`
+	Projects []ACDRebuild `json:"projects"`
+}
+
 type DeletedItem struct {
 	Name  string   `json:"name"`
 	Files []string `json:"files"`
@@ -385,6 +393,32 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 	}
 	slices.SortFunc(projects, func(a, b ACDRebuild) int { return strings.Compare(a.Project, b.Project) })
 	return projects, nil
+}
+
+func (p *preparedMerge) plan(runner *CommandRunner, repo, tree string, names [2]string) ACDRebuildPlan {
+	projects, err := p.rebuilds(runner, repo, tree, names)
+	if err != nil {
+		return ACDRebuildPlan{OperationResult: failedOp(unreadableACD)}
+	}
+	return ACDRebuildPlan{OperationResult: successOp(""), Tree: tree, Projects: projects}
+}
+
+// addVerified adds the ACDs that the engineer confirmed. Projects that must not
+// be rebuilt are refused here too, because the SDK cannot detect missing files.
+func (p *preparedMerge) addVerified(runner *CommandRunner, repo, tree string, verified []string, names [2]string) (string, map[string]string, string) {
+	if len(verified) == 0 {
+		return tree, nil, ""
+	}
+	plan := p.plan(runner, repo, tree, names)
+	if !plan.Success {
+		return "", nil, plan.Error
+	}
+	for _, project := range verified {
+		if !slices.ContainsFunc(plan.Projects, func(planned ACDRebuild) bool { return planned.Project == project && planned.Blocked == "" }) {
+			return "", nil, "The merged project changed. Go back to the review and select Rebuild ACD again."
+		}
+	}
+	return addBuiltACDs(runner, repo, tree, verified)
 }
 
 // missingFile names a file that disappeared without a deletion on one branch or

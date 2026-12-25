@@ -16,9 +16,10 @@ import * as $models from "./models.js";
 /**
  * ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
  * target. Only that local branch changes, and only if both branch tips still match.
+ * The commit includes the built ACDs of the projects in verified.
  */
-export function ApplyLocalMergeReview(repoPath: string, reviewID: string, choices: $models.LocalMergeChoice[]): $CancellablePromise<$models.LocalMergeReviewStatus> {
-    return $Call.ByID(3092838401, repoPath, reviewID, choices).then(($result: any) => {
+export function ApplyLocalMergeReview(repoPath: string, reviewID: string, choices: $models.LocalMergeChoice[], ...verified: string[]): $CancellablePromise<$models.LocalMergeReviewStatus> {
+    return $Call.ByID(3092838401, repoPath, reviewID, choices, verified).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -65,12 +66,22 @@ export function GetProjectSession(repoPath: string): $CancellablePromise<$models
 }
 
 /**
+ * PlanLocalMergeRebuild lists the projects that need a new ACD after these
+ * choices. It saves nothing.
+ */
+export function PlanLocalMergeRebuild(repoPath: string, reviewID: string, choices: $models.LocalMergeChoice[]): $CancellablePromise<$models.ACDRebuildPlan> {
+    return $Call.ByID(1281128877, repoPath, reviewID, choices).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
  * PrepareLocalMergeReview captures whole-branch evidence for the current app session.
  * merge-tree writes Git objects without checking out files, changing refs or staging paths.
  */
 export function PrepareLocalMergeReview(repoPath: string, expectedSourceBranch: string, targetBranch: string): $CancellablePromise<$models.LocalMergeReview> {
     return $Call.ByID(2323859842, repoPath, expectedSourceBranch, targetBranch).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -80,7 +91,7 @@ export function PrepareLocalMergeReview(repoPath: string, expectedSourceBranch: 
  */
 export function PrepareSync(repo: string): $CancellablePromise<$models.SyncPreview> {
     return $Call.ByID(3993233236, repo).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -146,5 +157,6 @@ const $$createType0 = $models.LocalMergeReviewStatus.createFrom;
 const $$createType1 = $models.OperationResult.createFrom;
 const $$createType2 = $models.LocalMergeBranches.createFrom;
 const $$createType3 = $models.IntegrationSessionSnapshot.createFrom;
-const $$createType4 = $models.LocalMergeReview.createFrom;
-const $$createType5 = $models.SyncPreview.createFrom;
+const $$createType4 = $models.ACDRebuildPlan.createFrom;
+const $$createType5 = $models.LocalMergeReview.createFrom;
+const $$createType6 = $models.SyncPreview.createFrom;

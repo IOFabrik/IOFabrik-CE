@@ -37,6 +37,7 @@ export {
 };
 
 export {
+    ACDBuild,
     ACDComparisonCapture,
     ACDComparisonFile,
     ACDComparisonFileDiff,
@@ -45,6 +46,8 @@ export {
     ACDPreviewSnapshot,
     ACDPreviewStatus,
     ACDPreviewXMLProjectionRequest,
+    ACDRebuild,
+    ACDRebuildPlan,
     AppFeatures,
     AppSettings,
     BackgroundTaskConfig,
@@ -69,6 +72,7 @@ export {
     ComparisonWatchState,
     DataLocations,
     DebugStats,
+    DeletedItem,
     DetectedIdentity,
     DirectoryContents,
     FileBase64Result,

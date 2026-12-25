@@ -17,11 +17,20 @@ import (
 )
 
 const (
-	Version        = 3
-	HelperVersion  = "0.3.2"
+	Version        = 4
+	HelperVersion  = "0.4.0"
 	FormatVersion  = 2
 	VendorRevision = "923a9675a53637515c8a5088ff7eed41a9b3eb82"
 	maxResultBytes = acdpair.MaxManifestBytes
+
+	// OperationExport generates a preview from an ACD. OperationRebuild builds
+	// an ACD from project files that the app placed in InputDirectory.
+	OperationExport  = "exportExplode"
+	OperationRebuild = "rebuild"
+	InputDirectory   = "input"
+	RebuiltACD       = "rebuilt.ACD"
+	// UncheckedSafetyLock marks a safety lock or signature in Result.Unchecked.
+	UncheckedSafetyLock = "safetyLock"
 )
 
 // Request is written to request.json in a fresh, private operation directory.
@@ -29,7 +38,7 @@ type Request struct {
 	ProtocolVersion int    `json:"protocolVersion"`
 	OperationID     string `json:"operationId"`
 	Operation       string `json:"operation"`
-	SourceACDPath   string `json:"sourceAcdPath"`
+	SourcePath      string `json:"sourcePath"`
 	WorkDirectory   string `json:"workDirectory"`
 }
 
@@ -44,6 +53,10 @@ type Result struct {
 	DiagnosticReference string            `json:"diagnosticReference"`
 	SDKCleanupConfirmed bool              `json:"sdkCleanupConfirmed"`
 	Manifest            *acdpair.Manifest `json:"manifest"`
+	// Differences names the files that made a rebuild fail its comparison.
+	Differences []string `json:"differences"`
+	// Unchecked names content in a rebuilt ACD that could not be compared.
+	Unchecked []string `json:"unchecked"`
 }
 
 // Progress identifies stages without claiming percentage accuracy. Publication
@@ -72,6 +85,8 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 		DiagnosticReference string            `json:"diagnosticReference"`
 		SDKCleanupConfirmed *bool             `json:"sdkCleanupConfirmed"`
 		Manifest            *acdpair.Manifest `json:"manifest"`
+		Differences         []string          `json:"differences"`
+		Unchecked           []string          `json:"unchecked"`
 	}
 
 	if err := acdpair.Decode(data, &wire); err != nil {
@@ -80,24 +95,37 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 	if wire.Success == nil || wire.SDKCleanupConfirmed == nil {
 		return result, errors.New("incomplete helper result")
 	}
-	if request.ProtocolVersion != Version || request.Operation != "exportExplode" || request.OperationID == "" ||
+	if request.ProtocolVersion != Version || request.OperationID == "" ||
+		request.Operation != OperationExport && request.Operation != OperationRebuild ||
 		wire.ProtocolVersion != Version || wire.OperationID != request.OperationID {
 		return result, errors.New("incompatible helper result identity")
 	}
 	result = Result{wire.ProtocolVersion, wire.OperationID, *wire.Success, wire.OutputRoot,
-		wire.FailureCode, wire.DiagnosticReference, *wire.SDKCleanupConfirmed, wire.Manifest}
+		wire.FailureCode, wire.DiagnosticReference, *wire.SDKCleanupConfirmed, wire.Manifest, wire.Differences, wire.Unchecked}
+	for _, name := range result.Unchecked {
+		if name != UncheckedSafetyLock && !acdpair.SafePath(name) {
+			return Result{}, errors.New("unsafe helper result path")
+		}
+	}
+	for _, name := range result.Differences {
+		if !acdpair.SafePath(name) {
+			return Result{}, errors.New("unsafe helper result path")
+		}
+	}
 
 	if result.Success != processSucceeded {
 		return Result{}, errors.New("helper result contradicts process exit")
 	}
 	if !result.Success {
 		if result.FailureCode == "" || result.OutputRoot != "" || result.Manifest != nil ||
+			len(result.Unchecked) != 0 || len(result.Differences) != 0 && result.FailureCode != "contentDiffers" ||
 			(result.DiagnosticReference != "" && result.DiagnosticReference != "diagnostics.log") {
 			return Result{}, errors.New("invalid helper failure result")
 		}
 		return result, nil
 	}
-	if !result.SDKCleanupConfirmed || result.FailureCode != "" || result.DiagnosticReference != "" ||
+	if !result.SDKCleanupConfirmed || result.FailureCode != "" || len(result.Differences) != 0 ||
+		len(result.Unchecked) != 0 && request.Operation != OperationRebuild || result.DiagnosticReference != "" ||
 		!filepath.IsAbs(request.WorkDirectory) ||
 		!samePath(result.OutputRoot, filepath.Join(request.WorkDirectory, "output")) {
 		return Result{}, errors.New("invalid helper success result")
@@ -111,6 +139,20 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 	}
 	if err := ValidateArtifacts(result.OutputRoot, *result.Manifest); err != nil {
 		return Result{}, err
+	}
+	if request.Operation == OperationRebuild {
+		name := filepath.Join(request.WorkDirectory, RebuiltACD)
+		if err := requirePhysicalPath(name); err != nil {
+			return Result{}, err
+		}
+		file, err := os.Open(name)
+		if err != nil {
+			return Result{}, err
+		}
+		defer file.Close()
+		if digest, err := acdpair.Hash(file); err != nil || digest != result.Manifest.Source.Digest || digest.SizeBytes == 0 {
+			return Result{}, errors.New("rebuilt ACD does not match its preview")
+		}
 	}
 
 	return result, nil

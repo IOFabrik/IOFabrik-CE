@@ -13,7 +13,7 @@ name union; payload declarations live with their backend services.
 | `folder-closed` | Empty string | `main.go` | Close the current repository through the native menu |
 | `files-changed` | `FileChangeEvent` | FileWatcherService | Report one filesystem change after coalescing |
 | `git-progress` | `ProgressUpdate` | ProgressService | Report Git progress and raw output for optional logs |
-| `preview-progress` | `ProgressUpdate` | PreviewGenerationService | Report preview-generation stages without percentages |
+| `preview-progress` | `ProgressUpdate` | PreviewGenerationService | Report preview-generation and ACD-rebuild stages without percentages |
 | `local-bin:progress` | `LocalBinProgress` | LocalBinService | Report supporting-tool preparation |
 | `file:reveal-in-finder` | Empty string | `main.go` | Handle the native reveal-folder menu action |
 | `file:open-in-terminal` | Empty string | `main.go` | Handle the native terminal menu action |

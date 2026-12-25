@@ -102,7 +102,7 @@ viewer's usual error handling.
 
 ## Generating a preview
 
-Only **Generate preview** invokes the helper. For `Projects/Controller.ACD`, the
+Only **Generate preview** and **Rebuild ACD** invoke the helper. For `Projects/Controller.ACD`, the
 action targets the sibling `Projects/Controller.preview/` directory. Generation
 stages nothing and creates no commit. After an ACD rename, the next request uses
 the new sibling location.
@@ -211,7 +211,8 @@ outdated preview can hide changes, so the project is listed as blocked instead.
   part of a conflict that the engineer resolved. The SDK builds an incomplete
   project without reporting an error.
 - The names of deleted items are searched in the remaining files. Matches are
-  listed as a warning only, because a name can match by coincidence.
+  listed as a warning only, because a name can match by coincidence. The rebuild
+  window shows the list at every step, also when the new ACD is **Verified**.
 
 A failed check names the branch and project, and blocks only the rebuild. The
 message also says how to continue. If an ACD is newer than its preview, the
@@ -223,6 +224,29 @@ merge stays available, in line with the optional-preview policy above.
 
 If IOFabrik cannot read a branch for these checks, for example because it has too
 many files, the merge keeps the result that Git prepared.
+
+### Building and saving the ACD
+
+`PreviewGenerationService.BuildACD` builds one project from the files of a Git
+tree. It changes no project files. The helper compares the new ACD with those
+files. The app keeps the ACD and its preview under
+`%LOCALAPPDATA%\IOFabrik\LDSDK\rebuilt\<key>`. The key includes the repository,
+the tree and the project, so a changed branch or choice never selects an earlier
+build. A build survives an app restart. The next build removes folders that are
+older than seven days. IOFabrik checks a kept build against its manifest
+before each use, and builds it again if a file is missing or damaged.
+
+`OpenBuiltACD` opens a new copy in Studio 5000 each time. Changes saved in a copy
+never reach the commit or a later copy. After the engineer selects **Yes, I verified it**, the merge
+adds the ACD and its preview to the resolved tree and checks the stored objects
+with `acdpair.ValidateGroup`. One commit then contains the merged files, the
+ACD and the matching preview. An ACD that the branch stores in Git LFS stays in
+Git LFS.
+
+If Git does not track the ACD, the commit contains only the merged files and
+preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
+replaces an existing file. It writes this file before the commit and removes it
+if the commit is refused, so a saved preview always has its ACD.
 
 ## Capability and licensing
 

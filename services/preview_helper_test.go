@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"iofabrik/internal/ldsdkprotocol"
 )
 
 func TestPreviewHelperUpgradeIgnoresPreviousVersionCache(t *testing.T) {
@@ -20,7 +22,7 @@ func TestPreviewHelperUpgradeIgnoresPreviousVersionCache(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(old, "LDSDK.Helper.exe"), []byte("previous helper"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	current := filepath.Join(LocalBinRootPath(), "ldsdk", "0.3.2")
+	current := filepath.Join(LocalBinRootPath(), "ldsdk", ldsdkprotocol.HelperVersion)
 	installTestPreviewHelper(t, current)
 	resolved, err := resolvePreviewHelper()
 	if err != nil || resolved != filepath.Join(current, "LDSDK.Helper.exe") {
@@ -55,7 +57,7 @@ func installTestPreviewHelper(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(data)
-	payload := previewHelperPayload{Version: "0.3.2"}
+	payload := previewHelperPayload{Version: ldsdkprotocol.HelperVersion}
 	payload.Files = append(payload.Files, struct {
 		Path   string `json:"path"`
 		Bytes  int64  `json:"bytes"`

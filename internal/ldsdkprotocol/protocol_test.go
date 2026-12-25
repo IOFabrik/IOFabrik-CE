@@ -38,8 +38,8 @@ func completeResult(t *testing.T) (Request, Result) {
 			manifest.Generator.ConfigurationSHA256 = f.SHA256
 		}
 	}
-	return Request{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", "exportExplode", filepath.Join(work, "Example.ACD"), work},
-		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, "", "", true, &manifest}
+	return Request{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", OperationExport, filepath.Join(work, "Example.ACD"), work},
+		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, "", "", true, &manifest, nil, nil}
 }
 
 func marshal(t *testing.T, result Result) []byte {
@@ -234,4 +234,58 @@ func fixtureInventory(t *testing.T, root string) []acdpair.File {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files
+}
+
+func TestRebuildResultBindsTheNewACD(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Request, *Result)
+		valid  bool
+	}{
+		{"complete", func(*Request, *Result) {}, true},
+		{"unchecked content", func(_ *Request, r *Result) {
+			r.Unchecked = []string{UncheckedSafetyLock, acdpair.RootPath}
+		}, true},
+		{"unsafe path", func(_ *Request, r *Result) { r.Unchecked = []string{"../private.xml"} }, false},
+		{"differences", func(_ *Request, r *Result) { r.Differences = []string{acdpair.RootPath} }, false},
+		{"unchecked preview", func(q *Request, r *Result) {
+			q.Operation, r.Unchecked = OperationExport, []string{UncheckedSafetyLock}
+		}, false},
+		{"changed ACD", func(q *Request, _ *Result) {
+			if err := os.WriteFile(filepath.Join(q.WorkDirectory, RebuiltACD), []byte("other!"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"missing ACD", func(q *Request, _ *Result) {
+			if err := os.Remove(filepath.Join(q.WorkDirectory, RebuiltACD)); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request, result := completeResult(t)
+			request.Operation = OperationRebuild
+			if err := os.WriteFile(filepath.Join(request.WorkDirectory, RebuiltACD), []byte("source"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&request, &result)
+			if _, err := ValidateResult(marshal(t, result), request, true); (err == nil) != tc.valid {
+				t.Fatalf("valid = %v, error %v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestRebuildFailureCanNameDifferences(t *testing.T) {
+	request, _ := completeResult(t)
+	request.Operation = OperationRebuild
+	failure := Result{ProtocolVersion: Version, OperationID: request.OperationID, FailureCode: "contentDiffers",
+		SDKCleanupConfirmed: true, Differences: []string{acdpair.RootPath}}
+	if got, err := ValidateResult(marshal(t, failure), request, false); err != nil || len(got.Differences) != 1 {
+		t.Fatalf("got %+v, error %v", got, err)
+	}
+	failure.FailureCode = "buildFailed"
+	if _, err := ValidateResult(marshal(t, failure), request, false); err == nil {
+		t.Fatal("accepted differences for another failure")
+	}
 }

@@ -120,7 +120,7 @@ describe('shared review apply', () => {
     expect(confirm).toBeDisabled();
     fireEvent.click(confirm);
     expect(onApply).toHaveBeenCalledTimes(1);
-    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ evidence, choices: {} }));
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ evidence, choices: {} }), []);
 
     rejectApply?.(new Error('Save failed.'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Save failed.');

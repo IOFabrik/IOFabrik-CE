@@ -2,7 +2,7 @@
 
 `internal/ldsdkprotocol` defines the request, progress, result and artifact
 contract for the Windows x64 conversion helper. The current protocol version
-is `3`, compatible helper version is `0.3.2`, vendor revision is
+is `4`, compatible helper version is `0.4.0`, vendor revision is
 `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
 The [helper source](https://github.com/IOFabrik/LDSDK-Service) lives in a separate
@@ -10,9 +10,11 @@ repository. The app enables LDSDK by default through
 the backend capability described in [Optional ACD previews](ACD%20Pairing.md).
 A registered application-license provider can override that default.
 
-Only **Generate preview** invokes the helper. On Windows x64, the app validates
-the result and publishes a sibling `<stem>.preview` folder. Save and other Git
-operations do not invoke the helper or require valid previews. Installer
+Only **Generate preview** and **Rebuild ACD** invoke the helper. On Windows x64,
+the app validates the result. A preview is published as a sibling
+`<stem>.preview` folder. A rebuilt ACD waits in app storage until the engineer
+confirms it. Save and other Git operations do not invoke the helper or require
+valid previews. Installer
 redistribution remains a separate release prerequisite.
 
 ## Invocation and storage
@@ -44,15 +46,20 @@ helper result does not authorize publication.
 
 ```json
 {
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "operationId": "561feb87-cc9f-4615-aa3d-6e0743521078",
   "operation": "exportExplode",
-  "sourceAcdPath": "C:\\Projects\\Example\\Controller.ACD",
+  "sourcePath": "C:\\Projects\\Example\\Controller.ACD",
   "workDirectory": "C:\\Users\\engineer\\AppData\\Local\\IOFabrik\\LDSDK\\operations\\561feb87-cc9f-4615-aa3d-6e0743521078"
 }
 ```
 
-The helper opens a short-lived read handle that denies concurrent writes and
+For `exportExplode`, `sourcePath` is the selected ACD. For `rebuild`, the app
+writes the `RSLogix5000Content` files of one saved tree to
+`<workDirectory>\input` and names that folder in `sourcePath`. It copies the
+stored bytes without checkout filters.
+
+In an `exportExplode` operation, the helper opens a short-lived read handle that denies concurrent writes and
 replacement while it copies the source to `input.ACD`. It exports the private
 copy to `export.L5X`, then calls the pinned vendor exploder with its default
 configuration and persistence service.
@@ -64,7 +71,8 @@ files, create commits or publish a preview folder.
 
 Stdout contains newline-delimited JSON records with `protocolVersion`,
 `operationId` and `stage`. The helper reports `copy`, `export` and `explode`
-stages without percentages. The app handles publication. SDK messages and
+stages for a preview, and `reconstruct`, `build`, `export` and `explode` stages
+for a rebuild, without percentages. The app handles publication. SDK messages and
 exceptions go to `diagnostics.log` in private operation storage, separate from
 stdout.
 
@@ -72,18 +80,20 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
 
 ```json
 {
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "operationId": "561feb87-cc9f-4615-aa3d-6e0743521078",
   "success": true,
   "outputRoot": "C:\\Users\\engineer\\AppData\\Local\\IOFabrik\\LDSDK\\operations\\561feb87-cc9f-4615-aa3d-6e0743521078\\output",
   "failureCode": null,
   "diagnosticReference": null,
   "sdkCleanupConfirmed": true,
+  "differences": null,
+  "unchecked": null,
   "manifest": {
     "schemaVersion": 2,
     "source": { "path": "", "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
     "generator": {
-      "helperVersion": "0.3.2",
+      "helperVersion": "0.4.0",
       "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
       "formatVersion": 2,
       "configurationSha256": "<SHA-256 of export-options.yaml>"
@@ -106,6 +116,12 @@ including vendor options and helper-written `.gitattributes`. Each entry has a
 raw SHA-256 digest and byte size. The app hashes every artifact independently and
 rejects missing, extra, changed, duplicate or unsafe entries.
 
+A rebuild also writes `<workDirectory>\rebuilt.ACD`. Then `manifest.source`
+hashes that new ACD, and the output is the preview that the SDK exported from it.
+`unchecked` lists content that could not be compared: `safetyLock` or a path in
+the output. A `contentDiffers` failure lists the differing paths in
+`differences`. The app rejects either list in any other result.
+
 `outputRoot` must equal `<workDirectory>\output`. It may contain only
 `.gitattributes` and the `RSLogix5000Content` vendor subtree, including its root
 XML document, options and generated components. The options must select schema
@@ -113,7 +129,8 @@ XML document, options and generated components. The options must select schema
 bypass.
 
 After SDK work settles, the helper removes the temporary ACD and complete L5X
-files. They are never output artifacts.
+files. They are never output artifacts. A successful rebuild keeps
+`rebuilt.ACD`.
 
 `ValidateResult` checks the size-limited JSON result, process outcome, compatible
 identities, manifest, artifact location, physical file tree, root
@@ -141,7 +158,11 @@ paths and raw diagnostics out of user-facing error messages.
 | `platformUnavailable` | Conversion requires Windows x64. |
 | `invalidRequest`, `invalidWorkDirectory`, `invalidSource`, `unsafePath` | Validation refused the request. |
 | `validateFailed`, `copyFailed`, `exportFailed`, `explodeFailed` | The named stage failed; consult private diagnostics. |
-| `sourceChanged` | The private ACD changed during export; no provenance or output is accepted. |
+| `sourceChanged` | The private ACD or project files changed during the operation; no provenance or output is accepted. |
+| `invalidInput` | The project files are incomplete or cannot be reconstructed. |
+| `buildFailed`, `invalidBuild` | The SDK did not build a complete ACD. |
+| `versionUnavailable` | The Logix Designer version of the project is not installed. |
+| `contentDiffers` | The new ACD does not match the project files. |
 | `invalidExport`, `invalidOutput` | The completed artifacts did not satisfy the pinned contract. |
 
 A per-user file handle denies sharing so only one helper can run at a time.
@@ -152,8 +173,9 @@ directory has its recorded filesystem identity. The next attempt can proceed
 on the same Windows boot, including after reopening the app.
 
 A returned SDK error can supply a recognized, safe reason for the notification.
-A missing result after helper exit and a five-minute timeout have separate retry
-guidance. A timed-out attempt cannot publish. Normal app exit still waits for
+A missing result after helper exit and a timeout have separate retry
+guidance. A preview can take five minutes. A rebuild can take ten minutes,
+because it opens the project twice. A timed-out attempt cannot publish. Normal app exit still waits for
 generation. The last published preview stays available until a replacement
 passes validation and publication succeeds.
 

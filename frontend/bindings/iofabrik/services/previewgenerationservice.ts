@@ -14,12 +14,23 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
+ * BuildACD builds the ACD of one project from the files in a tree, and keeps it
+ * in app storage. It changes no project files. The same tree returns the ACD
+ * that is already built.
+ */
+export function BuildACD(repoPath: string, tree: string, project: string, operationID: string): $CancellablePromise<$models.ACDBuild> {
+    return $Call.ByID(1770448998, repoPath, tree, project, operationID).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * DiscardPreview prevents an in-flight request from publishing after the user
  * closes or changes the open project. SDK cleanup finishes independently.
  */
 export function DiscardPreview(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(701156096, repoPath).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -29,7 +40,17 @@ export function DiscardPreview(repoPath: string): $CancellablePromise<$models.Op
  */
 export function GeneratePreview(repoPath: string, sourcePath: string, operationID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(767279127, repoPath, sourcePath, operationID).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
+    });
+}
+
+/**
+ * OpenBuiltACD opens a new copy each time. Nothing saved in Studio 5000 can
+ * change the ACD that IOFabrik checked, or be mistaken for it later.
+ */
+export function OpenBuiltACD(repoPath: string, tree: string, project: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1412993342, repoPath, tree, project).then(($result: any) => {
+        return $$createType1($result);
     });
 }
 
@@ -38,4 +59,5 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
 }
 
 // Private type creation functions
-const $$createType0 = $models.OperationResult.createFrom;
+const $$createType0 = $models.ACDBuild.createFrom;
+const $$createType1 = $models.OperationResult.createFrom;

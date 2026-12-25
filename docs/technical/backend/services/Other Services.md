@@ -99,11 +99,13 @@ The completion event uses `Component: "toolchain"`, `Phase: "done"`, `Percent: 1
 
 ## PreviewGenerationService
 
-`services/preview_generation_service.go` generates a preview from an ACD through the Logix Designer SDK helper. The service checks the LDSDK capability gate and requires Windows x64 and the SDK service. It runs one generation request at a time and emits `preview-progress` events for the current stage.
+`services/preview_generation_service.go` generates a preview from an ACD, and `services/acd_build.go` builds an ACD from saved project files, through the Logix Designer SDK helper. The service checks the LDSDK capability gate and requires Windows x64 and the SDK service. It runs one request at a time and emits `preview-progress` events for the current stage.
 
 | Method | Purpose |
 |--------|---------|
 | `GeneratePreview(repoPath, sourcePath, operationID)` | Validate the project, run the SDK helper, and publish the completed preview |
+| `BuildACD(repoPath, tree, project, operationID)` | Build and check one ACD from the files in a Git tree, and keep it in app storage |
+| `OpenBuiltACD(repoPath, tree, project)` | Open a copy of the built ACD in Studio 5000 |
 | `DiscardPreview(repoPath)` | Prevent a pending request from publishing after the project changes or closes |
 
 The service validates the source and preview destination, checks for interrupted SDK work, and coordinates publication with repository mutations. `SetApp()` reconciles interrupted preview publication at startup. `ServiceShutdown()` waits for active work to finish.

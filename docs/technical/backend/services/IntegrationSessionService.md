@@ -89,6 +89,10 @@ files or touching the project's index. Drafts last for the app session.
 `ApplyLocalMergeReview` validates the whole-file choices and advances the
 local target to one squash commit. The user stays on the source branch.
 
+`PlanLocalMergeRebuild` lists the projects that need a new ACD after the choices.
+The saved commit includes the built ACDs of the projects that the engineer
+confirmed. See [Merging projects that both branches changed](../../infrastructure/ACD%20Pairing.md#merging-projects-that-both-branches-changed).
+
 ## Snapshot Restore
 
 `StartRestore` requires saved work on the checked-out branch. It prepares

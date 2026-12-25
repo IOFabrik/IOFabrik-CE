@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import {
-  ApplyLocalMergeReview, GetLocalMergeBranches, GetLocalMergeReviewStatus, PrepareLocalMergeReview,
+  ApplyLocalMergeReview, GetLocalMergeBranches, GetLocalMergeReviewStatus, PlanLocalMergeRebuild, PrepareLocalMergeReview,
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import type {
-  LocalMergeBranches, LocalMergeReview, LocalMergeReviewStatus,
+import {
+  ACDRebuildPlan, type LocalMergeBranches, type LocalMergeChoice, type LocalMergeReview, type LocalMergeReviewStatus,
 } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
@@ -28,6 +28,11 @@ const readBranches = async (project: string): Promise<LocalMergeBranches> => {
 function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvidence {
   return { revision: review.id, worktreeId: review.worktreeId, repoPath, files: review.files.map(reviewFile) };
 }
+
+const chosenVersions = ({ evidence, choices }: ReviewSession): LocalMergeChoice[] => (evidence?.files ?? []).flatMap(file => {
+  const side = choices[file.id];
+  return file.conflicted && side ? [{ path: file.path, side }] : [];
+});
 
 export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: {
   repoPath: string | null;
@@ -152,15 +157,15 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     return () => { active = false; clearTimeout(timer); };
   }, [repoPath, revision, refreshStatus, reportResult, repoStatus?.branch, repoStatus?.hasChanges, operationInProgress, isSyncing]);
 
-  const apply = useCallback(async (session: ReviewSession): Promise<void> => {
+  const planRebuild = useCallback((session: ReviewSession): Promise<ACDRebuildPlan> =>
+    Promise.resolve(PlanLocalMergeRebuild(repoPath ?? '', session.evidence?.revision ?? '', chosenVersions(session)))
+      .catch(() => new ACDRebuildPlan({ error: 'Could not check whether a project needs a new ACD. Go back to the review and try again.' })), [repoPath]);
+
+  const apply = useCallback(async (session: ReviewSession, verified: string[]): Promise<void> => {
     if (!repoPath || !session.evidence) throw new Error('Refresh the review before merging.');
-    const { revision, files } = session.evidence;
-    const choices = files.flatMap(file => {
-      const side = session.choices[file.id];
-      return file.conflicted && side ? [{ path: file.path, side }] : [];
-    });
+    const { revision } = session.evidence;
     unconfirmed.current.delete(revision);
-    const result = await ApplyLocalMergeReview(repoPath, revision, choices).catch(() => {
+    const result = await ApplyLocalMergeReview(repoPath, revision, chosenVersions(session), ...verified).catch(() => {
       unconfirmed.current.add(revision);
       throw new Error('Could not confirm whether the merge saved. Checking again.');
     });
@@ -181,6 +186,7 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     loadEvidence={loadEvidence}
     onBack={onBack}
     onApply={apply}
+    onPlanRebuild={planRebuild}
     onTaskOutcome={onBack}
     onReviewRevisionChange={trackRevision}
     completedRevision={completedRevision}
