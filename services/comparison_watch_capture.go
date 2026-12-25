@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -169,12 +170,16 @@ func (fence *comparisonCaptureFence) finishSnapshot(ctx context.Context) (*Compa
 	}
 	scopes := append([]comparisonWatchScope(nil), w.scopes...)
 	f.mu.Unlock()
-	inputs, err := comparisonContentPaths(ctx, w.repo, scopes, make(map[string]string), fence.inputs)
+	siblings, acd := fence.inputs["siblings:"+w.request.Path]
+	var verified map[string]string
+	if acd {
+		verified = fence.inputs // Only a verified ACD refuses hard links.
+	}
+	inputs, err := comparisonContentPaths(ctx, w.repo, scopes, make(map[string]string), verified)
 	if err != nil {
 		return nil, err
 	}
 	// A case alias can be ignored by Git and absent from the watched paths.
-	siblings, acd := fence.inputs["siblings:"+w.request.Path]
 	if acd && comparisonACDSiblings(ctx, w.repo, w.request.Path) != siblings {
 		return nil, fmt.Errorf("comparison ownership changed")
 	}
@@ -328,7 +333,7 @@ func (fence *comparisonCaptureFence) capturedPair(old, current string) {
 	fence.capturedInput("pair", fmt.Sprintf("%q:%q", old, current))
 }
 
-func (fence *comparisonCaptureFence) capturedRevision(repo string, revision ComparisonRevision) {
+func (fence *comparisonCaptureFence) capturedRevision(ctx context.Context, repo string, revision ComparisonRevision) {
 	if fence == nil {
 		return
 	}
@@ -340,6 +345,20 @@ func (fence *comparisonCaptureFence) capturedRevision(repo string, revision Comp
 	}
 	if revision.State == "absent" {
 		fence.capturedInput(name, "absent")
+	}
+	if revision.State == "unavailable" && fence.snapshot {
+		// The revision withholds a damaged or oversized file. Hash the file now, so
+		// that the second read confirms the state of the bytes in the baseline.
+		info, err := os.Lstat(name)
+		if err == nil {
+			var digest string
+			if digest, err = comparisonContentFile(ctx, name, info, false); err == nil {
+				fence.capturedInput(name, digest)
+			}
+		}
+		if err != nil {
+			fence.service.failComparisonWatch(fence.lease)
+		}
 	}
 }
 

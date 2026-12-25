@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -178,7 +179,7 @@ func TestComparisonCaptureRejectsUncapturedFinalBytes(t *testing.T) {
 func TestComparisonCaptureRejectsRestoredBytesAroundDifferentOriginal(t *testing.T) {
 	repo, git, watcher, state := comparisonWatchFixture(t, "Controller.L5X")
 	source := filepath.Join(repo, "Controller.L5X")
-	a, b := []byte("\xef\xbb\xbfA\r\n\xffx\n"), []byte("\xef\xbb\xbfB\r\n\xfey\n")
+	a, b := []byte("\xef\xbb\xbfA\r\nüx\n"), []byte("\xef\xbb\xbfB\r\nýy\n")
 	delivered, allowNative := make(chan struct{}, 1), make(chan struct{})
 	watcher.comparisonEmit = func(ComparisonWatchState) {
 		select {
@@ -292,33 +293,111 @@ func TestComparisonRejectsGitChangesAfterTheLastCommand(t *testing.T) {
 				repo := load.prepare(t)
 				git, watcher := comparisonWatchACDServices(t)
 				request := comparisonWatchAcquireACD(t, watcher, repo, load.request)
-				watcher.mu.Lock()
-				native := watcher.comparisonWatches[request.WatchLeaseID].watcher
-				watcher.mu.Unlock()
-				for _, directory := range native.WatchList() {
-					if err := native.Remove(directory); err != nil {
-						t.Fatal(err)
-					}
-				}
-				directory := t.TempDir()
-				armed, applied := filepath.Join(directory, "armed"), filepath.Join(directory, "applied")
-				wrapper, realGit := filepath.Join(directory, "git"), GitPath()
-				script := "#!/bin/sh\ncase \"$*\" in\n*'diff --no-index'*) : > '" + armed + "' ;;\n*'check-attr'*) if test -e '" + armed + "'; then\n'" + realGit + "' \"$@\"\nstatus=$?\n" +
-					"cd '" + repo + "' && env -i PATH=\"$PATH\" HOME=\"$HOME\" sh -c '" + change + "' </dev/null >/dev/null 2>&1 && echo x >> '" + applied + "'\nexit $status\nfi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
-				if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
-					t.Fatal(err)
-				}
-				saved := resolvedGit
-				resolvedGit = wrapper
-				defer func() { resolvedGit = saved }()
+				stopNativeComparisonEvents(t, watcher, request.WatchLeaseID)
+				applied := changeAfterLastComparisonCommand(t, repo, "diff --no-index", change)
 				identity, baseline, failed := load.capture(t, git, repo, request, nil)
-				if data, err := os.ReadFile(applied); err != nil || string(data) != "x\n" {
-					t.Fatalf("the change was not applied once after the last check: %q", data)
-				}
+				applied()
 				if !failed || baseline != nil || identity != "" {
 					t.Fatal("published a comparison that changed before publication")
 				}
 			})
+		}
+	}
+}
+
+// The capture withholds the bytes of a damaged L5X file, but it still must notice
+// that the file on disk is no longer the one it reported.
+func TestComparisonRejectsRepairedL5XAfterTheLastCommand(t *testing.T) {
+	const damaged, repaired = "<Tag Name=\"\xff\xff\"/>\n", "<Tag Name=\"ok\"/>\n"
+	for _, change := range []string{"true", "cp -p Repaired.txt Plant.L5X"} {
+		t.Run(change, func(t *testing.T) {
+			repo := comparisonLoads()[0].prepare(t)
+			writeComparisonFile(t, repo, "Plant.L5X", damaged)
+			writeComparisonFile(t, repo, "Repaired.txt", repaired)
+			info, err := os.Stat(filepath.Join(repo, "Plant.L5X"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(filepath.Join(repo, "Repaired.txt"), info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			git, watcher := comparisonWatchACDServices(t)
+			request := comparisonWatchAcquireACD(t, watcher, repo, comparisonLoads()[0].request)
+			stopNativeComparisonEvents(t, watcher, request.WatchLeaseID)
+			// A withheld file has no patch, so arm at the lookup of the saved version.
+			applied := changeAfterLastComparisonCommand(t, repo, "ls-tree -z", change)
+			got := git.CaptureFileComparison(t.Context(), repo, request)
+			applied()
+			if change == "true" {
+				if got.HasError || got.WatchBaseline == nil || got.NewRevision.Error != unsupportedTextEncoding {
+					t.Fatalf("a damaged file has no monitored comparison: %#v", got)
+				}
+				if state := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID); state.State != "watching" || state.Changed {
+					t.Fatalf("an unchanged damaged file is reported as changed: %+v", state)
+				}
+			} else if !got.HasError || got.WatchBaseline != nil {
+				t.Fatalf("a repaired file kept the damaged result: %#v", got)
+			}
+		})
+	}
+}
+
+func TestComparisonWatchAcceptsHardLinks(t *testing.T) {
+	for _, load := range comparisonLoads()[:2] {
+		t.Run(load.name, func(t *testing.T) {
+			repo, links := load.prepare(t), t.TempDir()
+			// git-lfs links objects from a reference repository. Users can link projects.
+			paths := []string{filepath.Join(repo, load.request.Path)}
+			objects, err := filepath.Glob(filepath.Join(repo, ".git/lfs/objects/*/*/*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, path := range append(paths, objects...) {
+				if err := os.Link(path, filepath.Join(links, strconv.Itoa(i))); err != nil {
+					t.Skip("hard links are unavailable:", err)
+				}
+			}
+			git, watcher := comparisonWatchACDServices(t)
+			request := comparisonWatchAcquireACD(t, watcher, repo, load.request)
+			if got := git.CaptureFileComparison(t.Context(), repo, request); got.HasError || got.WatchBaseline == nil {
+				t.Fatalf("a hard link prevents the comparison: %#v", got)
+			}
+		})
+	}
+}
+
+func stopNativeComparisonEvents(t *testing.T, watcher *FileWatcherService, id string) {
+	t.Helper()
+	watcher.mu.Lock()
+	native := watcher.comparisonWatches[id].watcher
+	watcher.mu.Unlock()
+	for _, directory := range native.WatchList() {
+		if err := native.Remove(directory); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Every capture ends with check-attr. Run the change right after the check-attr
+// that follows the arming command. The result fails unless that happened once.
+func changeAfterLastComparisonCommand(t *testing.T, repo, arm, change string) (applied func()) {
+	t.Helper()
+	directory := t.TempDir()
+	armed, done := filepath.Join(directory, "armed"), filepath.Join(directory, "done")
+	wrapper, realGit := filepath.Join(directory, "git"), GitPath()
+	script := "#!/bin/sh\ncase \"$*\" in\n*'" + arm + "'*) : > '" + armed + "' ;;\n*'check-attr'*) if test -e '" + armed + "'; then\n'" + realGit + "' \"$@\"\nstatus=$?\n" +
+		"cd '" + repo + "' && env -i PATH=\"$PATH\" HOME=\"$HOME\" sh -c '" + change + "' </dev/null >/dev/null 2>&1 && echo x >> '" + done + "'\nexit $status\nfi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	saved := resolvedGit
+	resolvedGit = wrapper
+	t.Cleanup(func() { resolvedGit = saved })
+	return func() {
+		t.Helper()
+		resolvedGit = saved
+		if data, err := os.ReadFile(done); err != nil || string(data) != "x\n" {
+			t.Fatalf("the change was not applied once after the last check: %q", data)
 		}
 	}
 }

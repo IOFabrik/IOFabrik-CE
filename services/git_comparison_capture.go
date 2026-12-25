@@ -646,7 +646,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false, request.Kind == "local-merge" && status == "added"),
 		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working", request.Kind == "local-merge" && status == "deleted")}
 	if request.Kind == "working" {
-		watchFence.capturedRevision(repoPath, result.NewRevision)
+		watchFence.capturedRevision(ctx, repoPath, result.NewRevision)
 	}
 	if result.OldRevision.State == "unavailable" && result.OldRevision.SourceKind == ComparisonSourceUnavailable {
 		watchFence.immutableInputUnavailable()
