@@ -289,6 +289,51 @@ func configurePreviewSave(t *testing.T, root string) {
 	}
 }
 
+// Background upkeep only repacks Git storage. A preview must start and publish
+// while it runs, because nothing in the project has changed.
+func TestPreviewGeneratesDuringUpkeep(t *testing.T) {
+	s, root, source := previewTestService(t)
+	runGitCmd(t, root, "commit", "--allow-empty", "-m", "Base")
+	settings := NewRepositorySettingsService()
+	newTestIntegrationService(t).GuardProjectWrites(NewFileSystemService(), s, NewLFSService(), settings)
+
+	// Hold upkeep inside its own Git command until both previews are done.
+	hooks := t.TempDir()
+	entered, resume := filepath.Join(hooks, "entered"), filepath.Join(hooks, "resume")
+	hook := "#!/bin/sh\n: > '" + filepath.ToSlash(entered) + "'\nwhile [ ! -e '" + filepath.ToSlash(resume) + "' ]; do sleep 0.1; done\n"
+	writeActionFile(t, hooks, "reference-transaction", []byte(hook))
+	if err := os.Chmod(filepath.Join(hooks, "reference-transaction"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, root, "config", "core.hooksPath", filepath.ToSlash(hooks))
+
+	upkeep := make(chan OperationResult, 1)
+	s.runHelper = previewFakeHelper(t, func(ldsdkprotocol.Request) {
+		go func() {
+			upkeep <- settings.runMaintenance(root, MaintenanceSettings{CommitGraph: true, PackRefs: true, LooseObjects: true})
+		}()
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(entered); err == nil {
+				return
+			}
+		}
+		t.Error("upkeep did not start")
+	})
+	during := generateTestPreview(t, s, root, source)
+	s.runHelper = previewFakeHelper(t, nil)
+	next := generateTestPreview(t, s, root, source)
+	writeActionFile(t, hooks, "resume", nil)
+	if result := <-upkeep; !result.Success {
+		t.Error("upkeep failed", result)
+	}
+	if !during.Success {
+		t.Error("upkeep discarded a running preview:", during.Error)
+	}
+	if !next.Success {
+		t.Error("upkeep refused a new preview:", next.Error)
+	}
+}
+
 func TestPreviewUserOperationsDiscardPendingOutput(t *testing.T) {
 	for _, operation := range []string{"save", "switch-back", "delete-source", "rename-source", "delete-project", "edit-source", "edit-preview", "delete-preview", "close-project"} {
 		t.Run(operation, func(t *testing.T) {
