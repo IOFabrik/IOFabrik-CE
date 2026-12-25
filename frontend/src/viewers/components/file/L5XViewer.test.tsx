@@ -1135,10 +1135,6 @@ describe('L5XViewer refresh behavior', () => {
       width: '100%',
       height: '100%',
       className: 'h-full w-full',
-      showControls: true,
-      showBackground: true,
-      showMiniMap: false,
-      interactive: true,
       sheetIndex: 0,
     });
     expect(props.onDiagnostics).toEqual(expect.any(Function));
@@ -1166,10 +1162,6 @@ describe('L5XViewer refresh behavior', () => {
       width: '100%',
       height: '100%',
       className: 'h-full w-full',
-      showControls: true,
-      showBackground: true,
-      showMiniMap: false,
-      interactive: true,
     });
   });
 

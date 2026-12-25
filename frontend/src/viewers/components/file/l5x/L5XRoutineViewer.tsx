@@ -110,10 +110,6 @@ function FBDRoutineViewer({
           width="100%"
           height="100%"
           className="h-full w-full"
-          showControls
-          showBackground
-          showMiniMap={false}
-          interactive
           onDiagnostics={handleDiagnostics}
         />
       </div>
