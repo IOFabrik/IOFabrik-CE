@@ -27,7 +27,7 @@ describe('canonical module presentation', () => {
   it('keeps missing and ambiguous parents reachable without fabricating buses', () => {
     const { controller } = navigationDocument();
     controller.modules = [module('Same'), module('Same'), module('Ambiguous', { parentModuleName: 'Same' }),
-      module('Missing', { parentModuleName: 'Absent' }), module('NoBus', { ports: [{ id: 1, type: 'ICP', address: '0', upstream: false }] })];
+      module('Missing', { parentModuleName: 'Absent' }), module('NoBus', { ports: [{ id: 1, type: 'Backplane', address: '0', upstream: false }] })];
     const tree = ioNodes(controller);
     expect(tree.map(node => node.label)).toEqual(['Same', 'Same', 'NoBus', 'Unresolved relationships']);
     expect(tree[tree.length - 1]?.children?.map(node => node.label)).toEqual(['Ambiguous', 'Missing']);

@@ -492,6 +492,10 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
 			return result
 		}
+		if damagedL5X(name, data) {
+			result.Error, result.SourceKind = unsupportedTextEncoding, ComparisonSourceFile
+			return result
+		}
 		result.State, result.Content, result.Error, result.SourceKind = "present", string(data), "", ComparisonSourceFile
 		return result
 	}
@@ -530,6 +534,10 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 		if readErr.Error() == "LFS payload is unavailable" {
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
 		}
+		return result
+	}
+	if damagedL5X(name, content) {
+		result.Error, result.SourceKind = unsupportedTextEncoding, ComparisonSourceFile
 		return result
 	}
 	result.gitMode = fields[0]
@@ -638,7 +646,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false, request.Kind == "local-merge" && status == "added"),
 		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working", request.Kind == "local-merge" && status == "deleted")}
 	if request.Kind == "working" {
-		watchFence.capturedRevision(repoPath, result.NewRevision)
+		watchFence.capturedRevision(ctx, repoPath, result.NewRevision)
 	}
 	if result.OldRevision.State == "unavailable" && result.OldRevision.SourceKind == ComparisonSourceUnavailable {
 		watchFence.immutableInputUnavailable()
@@ -655,9 +663,6 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	}
 	if afterRead != nil {
 		afterRead()
-	}
-	if !g.comparisonReplacementPolicyUnchanged(ctx, repoPath) {
-		return failedFileCapture(retry)
 	}
 	// Check the file scope, mutable refs, and current bytes again. Never publish a
 	// patch from a later read alongside Pretty or originals from an earlier read.
@@ -681,9 +686,6 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if result.OldRevision.State == "unavailable" || result.NewRevision.State == "unavailable" {
 		status = "modified"
 	}
-	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
-		return failedFileCapture(retry)
-	}
 	// Preserve binary bytes across JSON using the same verified local read.
 	// A later revision read could fetch LFS content or run project filters.
 	if ext := strings.ToLower(filepath.Ext(currentName)); request.Kind == "local-merge" && (imageDiffExtensions[ext] || ext == ".pdf") {
@@ -698,6 +700,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		}
 	}
 	result.FileDiff = g.capturedTextPatches(ctx, []capturedPatchInput{{old: result.OldRevision, current: result.NewRevision, status: status}})[0]
+	// Every read above used this policy, so one check after the last read covers them.
 	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
 		return failedFileCapture(retry)
 	}

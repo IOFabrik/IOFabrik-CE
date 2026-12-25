@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildInlineDiffModel,
+  buildRungModel,
   diffControllers,
-  measureRoutineDiffRowHeight,
+  layoutRung,
   type Instruction,
   type NormalizedController,
   type NormalizedProgram,
@@ -89,7 +90,7 @@ describe('buildRoutineDiffRenderModel', () => {
     const entity = getRoutineEntity(controller(['A', 'B', 'C', 'D']), controller(['C', 'X', 'D']), 'Main', 'Motor');
     const model = buildRoutineDiffRenderModel(entity);
 
-    expect(model.rows.map(row => [row.rungNumber, row.state, (row.newRung ?? row.oldRung)?.raw])).toEqual([
+    expect(model.rows.map(row => [row.rungNumber, row.kind, (row.newRung ?? row.oldRung)?.raw])).toEqual([
       [0, 'removed', 'XIC(A)OTE(Output);'],
       [1, 'removed', 'XIC(B)OTE(Output);'],
       [1, 'added', 'XIC(X)OTE(Output);'],
@@ -121,7 +122,7 @@ describe('buildRoutineDiffRenderModel', () => {
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Motor');
     const renderModel = buildRoutineDiffRenderModel(entity);
 
-    expect(renderModel.rows.map((row) => [row.rungNumber, row.state])).toEqual([
+    expect(renderModel.rows.map((row) => [row.rungNumber, row.kind])).toEqual([
       [1, 'modified'],
       [2, 'added'],
     ]);
@@ -145,7 +146,7 @@ describe('buildRoutineDiffRenderModel', () => {
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Startup');
     const renderModel = buildRoutineDiffRenderModel(entity);
 
-    expect(renderModel.rows.map((row) => row.state)).toEqual(['added', 'added']);
+    expect(renderModel.rows.map((row) => row.kind)).toEqual(['added', 'added']);
     expect(renderModel.rows.map(row => row.newRung?.raw)).toEqual(['XIC(A)OTE(B)', 'XIC(B)OTE(C)']);
   });
 
@@ -166,11 +167,11 @@ describe('buildRoutineDiffRenderModel', () => {
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Shutdown');
     const renderModel = buildRoutineDiffRenderModel(entity);
 
-    expect(renderModel.rows.map((row) => row.state)).toEqual(['removed', 'removed']);
+    expect(renderModel.rows.map((row) => row.kind)).toEqual(['removed', 'removed']);
     expect(renderModel.rows.map(row => row.oldRung?.raw)).toEqual(['XIC(A)OTL(B)', 'XIC(B)OTU(C)']);
   });
 
-  it('stores measured library-owned heights for modified and non-modified rows', () => {
+  it('takes row heights from the library for modified and added rungs', () => {
     const oldModifiedRung = makeRung(0, 'XIC(Start)OTE(Run)', [
       instruction('XIC', 'input', ['StartPB']),
       instruction('OTE', 'output', ['RunCommand']),
@@ -199,21 +200,9 @@ describe('buildRoutineDiffRenderModel', () => {
     const renderModel = buildRoutineDiffRenderModel(entity);
 
     expect(renderModel.rows).toHaveLength(2);
-    expect(renderModel.rows[0]?.measuredHeight).toBe(
-      measureRoutineDiffRowHeight({
-        state: 'modified',
-        inlineDiffModel: buildInlineDiffModel({
-          oldRung: oldModifiedRung,
-          newRung: newModifiedRung,
-          rungNumber: 0,
-        }),
-      }),
+    expect(renderModel.rows[0].estimatedHeight).toBe(
+      layoutRung(buildInlineDiffModel({ oldRung: oldModifiedRung, newRung: newModifiedRung, rungNumber: 0 }), 800).height,
     );
-    expect(renderModel.rows[1]?.measuredHeight).toBe(
-      measureRoutineDiffRowHeight({
-        state: 'added',
-        rung: addedRung,
-      }),
-    );
+    expect(renderModel.rows[1].estimatedHeight).toBe(layoutRung(buildRungModel(addedRung, 'added'), 800).height);
   });
 });

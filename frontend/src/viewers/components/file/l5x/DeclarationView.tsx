@@ -94,8 +94,6 @@ export const DeclarationDetails = memo(function DeclarationDetails({ declaration
   declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument; sourcePath?: string;
   sourceElements?: readonly PlcSourceElement[];
 }) {
-  const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
-    : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   const referencedType = findReferencedDataType(catalog, declaration.dataType);
   return <>
     <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table"
@@ -108,8 +106,8 @@ export const DeclarationDetails = memo(function DeclarationDetails({ declaration
     <h3 className="text-xs font-semibold">Comments</h3>
     <DeclarationComments comments={declaration.comments} onOpen={onOpen} />
     <h3 className="text-xs font-semibold">Defaults</h3>
-    {defaults === undefined ? <MetadataPropertyList fields={[{ label: 'Default value', value: 'defaultValue' in declaration ? declaration.defaultValue : undefined }]} onOpen={onOpen} />
-      : <DataRepresentations data={defaults} catalog={catalog} onOpen={onOpen} />}
+    {declaration.defaultData === undefined ? <MetadataPropertyList fields={[{ label: 'Default value', value: 'defaultValue' in declaration ? declaration.defaultValue : undefined }]} onOpen={onOpen} />
+      : <DataRepresentations data={declaration.defaultData} catalog={catalog} onOpen={onOpen} />}
   </>;
 });
 

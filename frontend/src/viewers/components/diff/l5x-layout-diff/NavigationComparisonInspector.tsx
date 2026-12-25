@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
-import { createInstructionContextFromController, findSourceElement, SourceAttributeInspector, TagTable,
+import { findSourceElement, SourceAttributeInspector, TagTable,
   type NormalizedAOI, type NormalizedDataType, type NormalizedModule, type NormalizedProgram,
   type NormalizedRoutine, type NormalizedTag, type NormalizedTask, type NormalizedTrend, type PlcDocument } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
@@ -9,7 +9,7 @@ import ControllerCollections, { TrendDetails } from '../../file/l5x/ControllerCo
 import OrderedItems from '../../file/l5x/OrderedItems';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
 import { DataTypeTable } from '../../file/l5x/DataTypeTable';
-import { dataTypeNameKey, findReferencedDataType } from '../../file/l5x/data-type-reference';
+import { nameKey, findReferencedDataType } from '../../file/l5x/data-type-reference';
 import type { TabData } from '../../file/l5x/useTabs';
 import { EntityDiffInspector } from './EntityDiffInspector';
 import { SourceAttributeComparison } from './SourceAttributeComparison';
@@ -31,53 +31,36 @@ export function isFbdNavigation(entity: L5XDiffNavigationEntity): boolean {
     && ['routine', 'aoi-routine'].includes(selection.data.type) && (selection.value as NormalizedRoutine).type === 'FBD');
 }
 
-const SourceLocation = memo(function SourceLocation({ selection, context, label }: {
-  selection?: L5XComparisonSelection; context: L5XComparisonContext; label: string;
-}) {
+const SourceLocation = memo(function SourceLocation({ selection, label }: { selection?: L5XComparisonSelection; label: string }) {
   if (!selection) return null;
-  const locations = [...new Set(selection.origins.map(origin => origin.filePath))];
-  const availability = context.state === 'available' ? context.preview?.availability.filter(file =>
-    locations.includes(file.path) && file.state !== 'available') ?? [] : [];
   return <section aria-label={`${label} source location`} className="min-w-0 space-y-1 text-xs text-theme-secondary">
     <h3 className="font-semibold">{label}</h3>
-    {locations.map(path => <p key={path} className="break-all">{path}</p>)}
     {selection.sourcePath && <p className="break-all">{selection.sourcePath}</p>}
-    {availability.map(file => <section key={file.path} role="status" aria-label={`${label} ${file.path} availability`}>
-      <p>{file.state === 'partial' ? 'Some exported details are unavailable. Supported content remains inspectable.'
-        : 'Structured content is unavailable for this source. Use Raw to inspect it.'}</p>
-      <ul className="max-h-32 overflow-auto">{file.diagnostics.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
-    </section>)}
   </section>;
 });
 
-const RoutineContext = memo(function RoutineContext({ document, routine, instructionContext }: {
+const RoutineContext = memo(function RoutineContext({ document, routine }: {
   document?: PlcDocument; routine: NormalizedRoutine;
-  instructionContext?: ReturnType<typeof createInstructionContextFromController>;
 }) {
   const notice = useMemo(() => {
     const resource = document && unique(document.resources.filter(item => item.kind === 'routine' && item.data === routine));
-    // Normalized ST/RLL content combines edit bodies. Only the library's changed
-    // routine records expose independent bodies, so context must retain Raw recovery.
     return routineBodyNotice(routine, document?.sourceElements, resource?.sourcePath);
   }, [document, routine]);
   return notice ? <p role="status" className="p-3 text-xs text-theme-secondary">{notice}</p>
-    : <L5XRoutineViewer document={document} routine={routine} instructionContext={instructionContext} />;
+    : <L5XRoutineViewer document={document} routine={routine} />;
 });
 
 /** All detail values are the selected originals. Symbolic related links require a unique target in this revision. */
 const ContextDetails = memo(function ContextDetails({ context, selection, side, label, onOpen }: {
   context: AvailableContext; selection: L5XComparisonSelection; side: Side; label: string; onOpen: OpenView;
 }) {
-  const { controller } = context;
-  const document = context.document ?? context.preview?.parseResult.data;
+  const { controller, document } = context;
   const { data, value } = selection;
   const catalog = useMemo(() => {
-    const declared = new Set(controller.dataTypes.map(type => dataTypeNameKey(type.name)));
-    return [...controller.dataTypes, ...(controller.dataTypeCatalog ?? []).filter(type => !declared.has(dataTypeNameKey(type.name)))];
+    const declared = new Set(controller.dataTypes.map(type => nameKey(type.name)));
+    return [...controller.dataTypes, ...(controller.dataTypeCatalog ?? []).filter(type => !declared.has(nameKey(type.name)))];
   }, [controller]);
   const [missingTarget, setMissingTarget] = useState(false);
-  const instructionContext = useMemo(() => data.type === 'routine' || data.type === 'aoi-routine'
-    ? createInstructionContextFromController(controller) : undefined, [controller, data.type]);
   const open = useCallback((data: TabData, title: string, original?: object) => {
     // Existing declaration views supply a source datatype reference by name, not an object.
     const target = original ?? (data.type === 'data-type' ? findReferencedDataType(catalog, data.dataTypeName) : undefined);
@@ -95,10 +78,9 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
       const links: ReactNode[] = [];
       if (data.target.kind === 'module') {
         const module = value as NormalizedModule;
-        const parents = controller.modules.filter(candidate => module.parentModuleName !== undefined
-          ? candidate.name === module.parentModuleName : candidate.id === module.parentId);
-        if (module.parentModuleName !== undefined || module.parentId !== undefined) links.push(link('Parent module',
-          { type: 'metadata', target: { kind: 'module', name: module.parentModuleName ?? '' } }, unique(parents)));
+        const { parentModuleName } = module;
+        if (parentModuleName !== undefined) links.push(link('Parent module', { type: 'metadata', target: { kind: 'module', name: parentModuleName } },
+          unique(controller.modules.filter(candidate => nameKey(candidate.name) === nameKey(parentModuleName)))));
         links.push(link('Module configuration', { type: 'module', moduleName: module.name, moduleId: module.id }, module));
         for (const name of new Set(module.connections.flatMap(connection => [connection.inputDataType, connection.outputDataType]))) {
           if (name) links.push(link(`Data type: ${name}`, { type: 'data-type', dataTypeName: name }, findReferencedDataType(catalog, name)));
@@ -169,7 +151,7 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
     case 'watch-lists': details = <ControllerCollections controller={controller} type="watch-lists" document={document} />; break;
     case 'trend': details = <TrendDetails trend={value as NormalizedTrend} document={document} />; break;
     case 'routine':
-    case 'aoi-routine': details = <div className="h-96"><RoutineContext document={document} routine={value as NormalizedRoutine} instructionContext={instructionContext} /></div>; break;
+    case 'aoi-routine': details = <div className="h-96"><RoutineContext document={document} routine={value as NormalizedRoutine} /></div>; break;
     default: details = properties;
   }
   const collection = ['controller-tags', 'program-declarations', 'aoi-parameters', 'aoi-local-tags'].includes(data.type);
@@ -190,18 +172,18 @@ const ContextSide = memo(function ContextSide({ context, selection, side, label,
 });
 
 export const NavigationComparisonInspector = memo(function NavigationComparisonInspector({
-  entity, isDarkMode, onOpen, compact = false, showDeveloperDetails = false,
+  entity, onOpen, compact = false, showDeveloperDetails = false,
 }: {
-  entity: L5XDiffNavigationEntity; isDarkMode: boolean; onOpen: OpenView; compact?: boolean; showDeveloperDetails?: boolean;
+  entity: L5XDiffNavigationEntity; onOpen: OpenView; compact?: boolean; showDeveloperDetails?: boolean;
 }) {
   const data = entity.newSelection?.data ?? entity.oldSelection?.data;
-  const oldDocument = entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined;
-  const newDocument = entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined;
+  const oldDocument = entity.oldContext.state === 'available' ? entity.oldContext.document : undefined;
+  const newDocument = entity.newContext.state === 'available' ? entity.newContext.document : undefined;
   const compactRoutine = compact && entity.changes.length === 1 && entity.changes[0]?.kind === 'routine';
   const showSourceHeader = !compactRoutine || entity.pairing === 'uncertain';
   const sourceLocations = <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-theme-default p-3 xl:grid-cols-2">
-    <SourceLocation selection={entity.oldSelection} context={entity.oldContext} label="Previous version" />
-    <SourceLocation selection={entity.newSelection} context={entity.newContext} label="Current version" />
+    <SourceLocation selection={entity.oldSelection} label="Previous version" />
+    <SourceLocation selection={entity.newSelection} label="Current version" />
   </div>;
   let details: ReactNode;
   if (entity.changes.length && data?.type === 'program-declarations') details = <ProgramDeclarationComparison entity={entity} />;
@@ -221,7 +203,7 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
             <SourceAttributeComparison oldDocument={oldDocument} newDocument={newDocument} oldValue={change.oldRoutine} newValue={change.newRoutine} />
           </div>
         </PropertiesDisclosure>}
-        <div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} isDarkMode={isDarkMode} compact={compactRoutine} /></div>
+        <div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} compact={compactRoutine} /></div>
       </div> : <EntityDiffInspector entity={change} oldDocument={oldDocument} newDocument={newDocument} />}
     </div>)}
   </div>;

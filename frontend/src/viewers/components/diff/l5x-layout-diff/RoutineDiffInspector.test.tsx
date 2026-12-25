@@ -2,9 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildInlineDiffModel,
+  buildRungModel,
   diffControllers,
-  measureRoutineDiffRowHeight,
-  parseString,
+  layoutRung,
   type Instruction,
   type NormalizedController,
   type NormalizedProgram,
@@ -15,7 +15,7 @@ import {
 import { buildL5XDiffLayoutViewModel, buildRoutineSemanticId, buildTabId } from './adapter';
 import { RoutineDiffInspector } from './RoutineDiffInspector';
 import type { L5XDiffRoutineEntity } from './types';
-import { controller, routineXml } from './routine-fixtures.test-support';
+import { controller, parseController, routineXml, sourceXml } from './routine-fixtures.test-support';
 
 const useVirtualizerMock = vi.hoisted(() => vi.fn());
 
@@ -155,7 +155,7 @@ describe('RoutineDiffInspector', () => {
       kind: 'removed', rungNumber: deletedIndex, oldRung: oldRungs[deletedIndex], propertyChanges: [],
     }];
 
-    render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    render(<RoutineDiffInspector entity={entity} />);
 
     expect(screen.getByText(`Rung #${deletedIndex}`)).toBeInTheDocument();
     expect(screen.getByText(`Output${deletedIndex}`)).toBeInTheDocument();
@@ -164,7 +164,7 @@ describe('RoutineDiffInspector', () => {
 
   it('renders modified rungs with the shared inline diff surface instead of split old and new cards', () => {
     function revision(contact: string, source: string, comment: string): NormalizedController {
-      const result = parseString(`
+      return parseController(`
         <RSLogix5000Content TargetName="Controller" TargetType="Controller" SoftwareRevision="34.01">
           <Controller Name="Controller" ProcessorType="1756-L73">
             <Programs><Program Name="Main"><Routines><Routine Name="Motor" Type="RLL">
@@ -175,15 +175,13 @@ describe('RoutineDiffInspector', () => {
             </Routine></Routines></Program></Programs>
           </Controller>
         </RSLogix5000Content>
-      `, 'l5x');
-      if (!result.data) throw new Error('Fixture did not parse');
-      return result.data;
+      `);
     }
 
     const oldController = revision('Local:1:I.Data.0', 'Source_A', 'Original permissive comment');
     const newController = revision('Local:2:I.Data.1', 'Source_B', 'Updated permissive comment for operators');
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Motor');
-    const { container } = render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    const { container } = render(<RoutineDiffInspector entity={entity} />);
 
     expect(container.querySelector('[data-inline-diff-rung="0"]')).not.toBeNull();
     expect(container.querySelector('[data-inline-diff-native-text="label"]')).not.toBeNull();
@@ -192,6 +190,16 @@ describe('RoutineDiffInspector', () => {
     expect(container.querySelector('[data-inline-diff-text-change="comment"]')).toBeNull();
     expect(screen.queryByText('Old')).toBeNull();
     expect(screen.queryByText('New')).toBeNull();
+  });
+
+  it('names rungs of a changed routine that cannot be read completely', () => {
+    const rungs = (last: string) => controller('program', `<Routine Name="Logic" Type="RLL"><RLLContent>
+      <Rung Number="0" Type="N"><Text><![CDATA[XIC(Start)7OTE(Run);]]></Text></Rung>
+      <Rung Number="1" Type="N"><Text><![CDATA[OTE(${last});]]></Text></Rung></RLLContent></Routine>`);
+    render(<RoutineDiffInspector entity={getRoutineEntity(rungs('Before'), rungs('After'), 'Shared', 'Logic')} />);
+    for (const side of ['Previous', 'Current']) {
+      expect(screen.getByText(`${side} version: This rung cannot be read completely: 0. Use Raw to inspect the original.`)).toBeVisible();
+    }
   });
 
   it('uses library-measured row heights for modified and added routine virtualization', () => {
@@ -234,7 +242,7 @@ describe('RoutineDiffInspector', () => {
     });
 
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Motor');
-    render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    render(<RoutineDiffInspector entity={entity} />);
 
     const virtualizerOptions = useVirtualizerMock.mock.calls[0]?.[0] as
       | { estimateSize: (index: number) => number }
@@ -242,21 +250,9 @@ describe('RoutineDiffInspector', () => {
 
     expect(virtualizerOptions).toBeDefined();
     expect(virtualizerOptions?.estimateSize(0)).toBe(
-      measureRoutineDiffRowHeight({
-        state: 'modified',
-        inlineDiffModel: buildInlineDiffModel({
-          oldRung: oldModifiedRung,
-          newRung: newModifiedRung,
-          rungNumber: 0,
-        }),
-      }),
+      layoutRung(buildInlineDiffModel({ oldRung: oldModifiedRung, newRung: newModifiedRung, rungNumber: 0 }), 800).height,
     );
-    expect(virtualizerOptions?.estimateSize(1)).toBe(
-      measureRoutineDiffRowHeight({
-        state: 'added',
-        rung: addedRung,
-      }),
-    );
+    expect(virtualizerOptions?.estimateSize(1)).toBe(layoutRung(buildRungModel(addedRung, 'added'), 800).height);
   });
 
   it('renders measured routine rows with the data-index attribute required by TanStack dynamic measurement', () => {
@@ -299,7 +295,7 @@ describe('RoutineDiffInspector', () => {
     });
 
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Motor');
-    const { container } = render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    const { container } = render(<RoutineDiffInspector entity={entity} />);
 
     expect(container.querySelector('[data-index="0"]')).not.toBeNull();
     expect(container.querySelector('[data-index="1"]')).not.toBeNull();
@@ -354,7 +350,7 @@ describe('RoutineDiffInspector', () => {
     });
 
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Motor');
-    const { container } = render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    const { container } = render(<RoutineDiffInspector entity={entity} />);
 
     await waitFor(() => {
       expect(container.querySelector('[data-inline-diff-rung="0"]')?.getAttribute('width')).toBe('640');
@@ -362,12 +358,28 @@ describe('RoutineDiffInspector', () => {
 
     clientWidthSpy.mockRestore();
   });
+
+  it.each(['added', 'removed'] as const)('gives an %s rung with a long comment exactly the height of its drawing', kind => {
+    const clientWidthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
+    const rung = makeRung(0, 'XIC(Start)OTE(Run);', [instruction('XIC', 'input', ['Start']), instruction('OTE', 'output', ['Run'])],
+      'This rung starts the pump after all permissives are true. '.repeat(20));
+    const withRungs = (rungs: NormalizedRung[]) => makeController({ programs: [makeProgram('Main', { routines: [makeRoutine('Motor', rungs)] })] });
+    const entity = kind === 'added' ? getRoutineEntity(withRungs([]), withRungs([rung]), 'Main', 'Motor')
+      : getRoutineEntity(withRungs([rung]), withRungs([]), 'Main', 'Motor');
+    const { container } = render(<RoutineDiffInspector entity={entity} />);
+    const drawing = container.querySelector('[data-inline-diff-rung="0"]')!;
+    const numberWidth = Number(drawing.querySelectorAll('rect')[1].getAttribute('width'));
+    expect(Number(drawing.getAttribute('height'))).toBe(layoutRung(buildRungModel(rung, kind), 640 - numberWidth).height);
+    expect(drawing.closest('[style*="height"]')).toBe(drawing.closest('.relative.w-full'));
+    clientWidthSpy.mockRestore();
+  });
+
   it('preserves shared inline diff behavior for AOI-owned RLL routines', () => {
     const oldController = controller('aoi', routineXml('RLL'));
     const newController = controller('aoi', routineXml('RLL', 'new'));
     const model = buildL5XDiffLayoutViewModel({ oldController, newController, diff: diffControllers(oldController, newController) });
     const entity = Object.values(model.entitiesByTabId)[0] as L5XDiffRoutineEntity;
-    const view = render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    const view = render(<RoutineDiffInspector entity={entity} />);
     expect(view.container.querySelector('[data-inline-diff-rung="0"]')).not.toBeNull();
     expect(screen.getByText('AOI Shared / Logic')).toBeInTheDocument();
     expect(screen.getByText('oldOutput')).toBeInTheDocument();
@@ -375,20 +387,18 @@ describe('RoutineDiffInspector', () => {
   });
 
   it.each(['program', 'aoi'] as const)('renders each %s RLL source with its own AOI parameter labels when definitions change', ownerKind => {
-    const oldAOI = controller('aoi', '').aois[0];
-    oldAOI.parameters = [{ name: 'OldParameter', tagType: 'Base', dataType: 'DINT', usage: 'Input',
-      required: true, visible: true, externalAccess: 'ReadWrite' }];
-    const newAOI = structuredClone(oldAOI);
-    newAOI.parameters[0].name = 'NewParameter';
-    const oldRoutine = makeRoutine('Logic', [makeRung(0, 'Shared(Instance,OldValue)', [instruction('Shared', 'aoi', ['Instance', 'OldValue'])])]);
-    const newRoutine = makeRoutine('Logic', [makeRung(0, 'Shared(Instance,NewValue)', [instruction('Shared', 'aoi', ['Instance', 'NewValue'])])]);
-    if (ownerKind === 'aoi') { oldAOI.routines = [oldRoutine]; newAOI.routines = [newRoutine]; }
-    const oldController = makeController({ aois: [oldAOI], programs: ownerKind === 'program' ? [makeProgram('Shared', { routines: [oldRoutine] })] : [] });
-    const newController = makeController({ aois: [newAOI], programs: ownerKind === 'program' ? [makeProgram('Shared', { routines: [newRoutine] })] : [] });
+    const revision = (parameter: string, value: string) => {
+      const definition = `<AddOnInstructionDefinition Name="Shared"><Parameters><Parameter Name="${parameter}" TagType="Base" DataType="DINT" Usage="Input" Required="true" Visible="true"/></Parameters><LocalTags/><Routines/></AddOnInstructionDefinition>`;
+      const call = routineXml('RLL').replace(/XIC.*;/, `Shared(Instance,${value});`);
+      const xml = sourceXml(ownerKind, call, 'Owner');
+      return parseController(ownerKind === 'aoi' ? xml.replace('<AddOnInstructionDefinitions>', `$&${definition}`)
+        : xml.replace('<Programs>', `<AddOnInstructionDefinitions>${definition}</AddOnInstructionDefinitions>$&`));
+    };
+    const oldController = revision('OldParameter', 'OldValue'), newController = revision('NewParameter', 'NewValue');
     const model = buildL5XDiffLayoutViewModel({ oldController, newController, diff: diffControllers(oldController, newController) });
-    const entity = Object.values(model.entitiesByTabId)[0] as L5XDiffRoutineEntity;
-    const view = render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
-    expect(view.container.querySelector('[data-inline-diff-rung="0"]')).toBeNull();
+    const entity = Object.values(model.entitiesByTabId).find(item => item.kind === 'routine') as L5XDiffRoutineEntity;
+    const view = render(<RoutineDiffInspector entity={entity} />);
+    expect(view.container.querySelectorAll('[data-inline-diff-rung="0"]')).toHaveLength(2);
     expect(screen.getByText('Previous version')).toBeInTheDocument();
     expect(screen.getByText('Current version')).toBeInTheDocument();
     expect(screen.getByText('OldParameter')).toBeInTheDocument();

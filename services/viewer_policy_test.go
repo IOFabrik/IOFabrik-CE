@@ -47,6 +47,30 @@ func TestOversizedViewerSourcesWithholdBytes(t *testing.T) {
 	}
 }
 
+func TestReadTextFileReportsDamagedL5X(t *testing.T) {
+	root, damaged, valid := t.TempDir(), "<Tag Name=\"Pump\xff\"/>", "<Tag Name=\"Größe\"/>"
+	svc := NewFileSystemService()
+	read := func(name, content string) ReadTextFileResult {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return svc.ReadTextFile(filepath.Join(root, name))
+	}
+	for _, name := range []string{"Main.L5X", "main.l5x"} {
+		if got := read(name, damaged); got.Success || !got.UnsupportedEncoding || got.Error != unsupportedTextEncoding || got.Content != "" {
+			t.Fatalf("damaged %s was delivered: %#v", name, got)
+		}
+		if got := read(name, valid); !got.Success || got.UnsupportedEncoding || got.Content != valid {
+			t.Fatalf("valid %s was not delivered: %#v", name, got)
+		}
+	}
+	for _, name := range []string{"notes.txt", "export.xml"} {
+		if got := read(name, damaged); !got.Success || got.Content != damaged {
+			t.Fatalf("%s no longer reads as before: %#v", name, got)
+		}
+	}
+}
+
 func TestOversizedViewerPointerStopsBeforeDownload(t *testing.T) {
 	repo := createTestRepo(t)
 	defer cleanupTestRepo(t, repo)

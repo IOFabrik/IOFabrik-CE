@@ -15,7 +15,7 @@ vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => layout }));
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadTextFile: vi.fn() }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('../shared/ViewerHeader', () => ({ ViewerHeader: ({ extraContent }: { extraContent: React.ReactNode }) => <div>{extraContent}</div> }));
-vi.mock('../shared/L5XProjectOrganizer', () => ({ default: ({ controller }: { controller: { name: string } }) => <div>{controller.name} navigation</div> }));
+vi.mock('../shared/L5XEntityNavigator', () => ({ default: ({ controller }: { controller: { name: string } }) => <div>{controller.name} navigation</div> }));
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
   return { ...actual, parseDocumentString: vi.fn(actual.parseDocumentString) };
@@ -43,7 +43,7 @@ describe('L5X file document results', () => {
     const view = render(<L5XFileViewer filePath={filePath} />);
     expect(screen.getByText(/This viewer is intended for reference only/)).toBeVisible();
     await waitFor(() => expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status', status));
-    expect(screen.queryByText(/Some content needs source inspection|parser notices?/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Some content needs source inspection|vendor-specific content/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'report observed bugs here' })).toHaveLength(1);
     expect(parseDocumentString).toHaveBeenCalledTimes(1);
     expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status');
@@ -78,6 +78,25 @@ describe('L5X file document results', () => {
     expect(reportLink).toHaveAttribute('href', 'https://github.com/orgs/IOFabrik/discussions');
     fireEvent.click(reportLink);
     expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/orgs/IOFabrik/discussions');
+  });
+
+  it('names hidden edits, damaged rungs and unknown access without Developer Mode', async () => {
+    const rungs = Array.from({ length: 12 }, (_, number) => `<Rung Number="${number}" Type="N"><Text><![CDATA[XIC(Start)7OTE(Run);]]></Text></Rung>`).join('');
+    const content = `<RSLogix5000Content SoftwareRevision="35.01" TargetType="Routine" TargetName="Logic"><Controller Name="C">
+      <Tags><Tag Name="Start" TagType="Base" DataType="BOOL" ExternalAccess="Sometimes"/></Tags>
+      <Programs><Program Name="P"><Routines><Routine Use="Target" Name="Logic" Type="RLL">
+        <RLLContent OnlineEditType="PendingEdits"/><RLLContent OnlineEditType="Original">${rungs}</RLLContent>
+      </Routine></Routines></Program></Programs></Controller></RSLogix5000Content>`;
+    vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content });
+    render(<L5XFileViewer filePath={filePath} />);
+    expect(await screen.findByText('This routine has online edits. These bodies are not shown: PendingEdits. Use Raw to inspect them.')).toBeVisible();
+    expect(screen.getByText('These rungs cannot be read completely: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 and 2 more. Use Raw to inspect the original.')).toBeVisible();
+    fireEvent.click(screen.getByText('14 parser notices'));
+    const footer = screen.getByText('14 parser notices').closest('footer')!;
+    expect(footer).toHaveTextContent('Tag Start has the unknown external access "Sometimes".');
+    expect(footer).toHaveTextContent('These bodies are not shown: PendingEdits.');
+    expect(footer).toHaveTextContent('rung 11 cannot be read completely.');
+    expect(footer).not.toHaveTextContent('vendor-specific content');
   });
 
   it('keeps developer notices in the footer and opens source records from Raw without reparsing', async () => {

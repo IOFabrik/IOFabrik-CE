@@ -64,26 +64,34 @@ func (g *GitService) comparisonLFSRenames(ctx context.Context, repo string, file
 			}
 		}
 	}
-	if len(previous) == 0 {
+	added := []string{}
+	for _, file := range files {
+		if file.Status == "added" {
+			added = append(added, file.Path)
+		}
+	}
+	if len(previous) == 0 || len(added) == 0 {
 		return files, nil
 	}
-	for _, file := range files {
-		if file.Status != "added" {
-			continue
-		}
-		attr := g.comparisonGit(ctx, repo, "check-attr", "-z", "filter", "--", file.Path)
-		values := strings.Split(attr.Stdout, "\x00")
-		if !attr.Success {
+	queryCtx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	defer cancel()
+	attrs := g.runner.RunWithContextAndStdin(queryCtx, repo, strings.Join(added, "\x00")+"\x00", GitPath(), "check-attr", "-z", "--stdin", "filter")
+	fields := strings.Split(strings.TrimSuffix(attrs.Stdout, "\x00"), "\x00")
+	if !attrs.Success || len(fields) != 3*len(added) {
+		return nil, fmt.Errorf("source attributes are unavailable")
+	}
+	for i, name := range added {
+		if fields[3*i] != name || fields[3*i+1] != "filter" {
 			return nil, fmt.Errorf("source attributes are unavailable")
 		}
-		if len(values) != 4 || values[0] != file.Path || values[1] != "filter" || values[2] != "lfs" {
+		if fields[3*i+2] != "lfs" {
 			continue
 		}
-		digest, err := comparisonWorkingDigest(ctx, repo, file.Path)
+		digest, err := comparisonWorkingDigest(ctx, repo, name)
 		if err != nil {
 			return nil, err
 		}
-		current[file.Path] = []byte(fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", digest.SHA256, digest.SizeBytes))
+		current[name] = []byte(fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", digest.SHA256, digest.SizeBytes))
 	}
 	if len(current) == 0 {
 		return files, nil
