@@ -325,6 +325,10 @@ Change markers use the prepared `itemChanges` records. Physical file ownership
 can include unchanged inline declarations and does not mark every owner as changed.
 Selecting a routine compares its logical pair once across its actual Git file
 subjects. Physical-file selection belongs to Raw.
+When an ACD moved with its preview, Pretty compares files that have the same path
+inside the two preview folders. Git pairs moved files by their contents, also
+across projects, so its pair counts only when the previous preview has no file at
+that path. Raw always shows the Git records.
 Selected models retain owner-scoped source provenance from their captured side.
 Related links resolve
 only unique references within their own revision. Duplicate names and ambiguous
