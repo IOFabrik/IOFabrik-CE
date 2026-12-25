@@ -6,6 +6,7 @@ import { buildRoutineDiffRenderModel, type L5XDiffRoutineRow } from './routine-r
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './types';
 import { RoutineContentDiff } from './RoutineContentDiff';
 import { RoutineEditComparison } from './RoutineEditComparison';
+import { RoutineNotice } from '../../file/l5x/RoutineNotice';
 
 const OVERSCAN_ROWS = 6;
 /** Each drawing shows the background of its card. */
@@ -141,6 +142,11 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
           </div>
         </div>
       ) : null}
+
+      {model.rows.length > 0 && <>
+        {entity.oldRoutine && <RoutineNotice routine={entity.oldRoutine} label="Previous version" />}
+        {entity.newRoutine && <RoutineNotice routine={entity.newRoutine} label="Current version" />}
+      </>}
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {model.rows.length === 0 ? (

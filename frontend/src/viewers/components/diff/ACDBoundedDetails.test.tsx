@@ -100,6 +100,19 @@ describe('captured selected comparison details', () => {
       }
     });
 
+  it('names an unknown external access without Developer Mode and leaves other notices out', () => {
+    const current = declaration('200', 'current');
+    const diagnostics = [{ code: 'UNSUPPORTED_PREVIEW_EXTERNAL_ACCESS', path: 'Delay.xml', message: 'Tag Delay has the unknown external access "Sometimes".' },
+      { code: 'PARTIAL_PREVIEW_DECLARATION', path: 'Delay.xml', message: 'Some value representations are preserved.' }];
+    const comparison = detail({ previous: declaration('100', 'previous'), changes: [], changeKind: 'modified',
+      current: { ...current, declaration: { ...current.declaration!, diagnostics } } });
+    render(<ACDBoundedDetails detail={comparison} />);
+    fireEvent.click(screen.getByText('Current version notices'));
+    expect(screen.getByText('Tag Delay has the unknown external access "Sometimes".')).toBeVisible();
+    expect(screen.queryByText('Some value representations are preserved.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Previous version notices')).not.toBeInTheDocument();
+  });
+
   it('reuses declaration changes and inspects each projection without inventing a complete document', () => {
     const comparison = detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [], changeKind: 'modified' });
     const view = render(<ACDBoundedDetails detail={comparison} />);

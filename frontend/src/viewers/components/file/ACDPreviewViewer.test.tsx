@@ -733,7 +733,7 @@ describe('Explorer ACD preview', () => {
     expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', descriptorPath, 0, Buffer.byteLength(descriptor));
   });
 
-  it('renders every ST online-edit body and keeps each original available in Raw', async () => {
+  it('renders the original ST body, names the online edit and keeps each original available in Raw', async () => {
     const originalPath = routines + 'Logic.Original.st';
     const pendingPath = routines + 'Logic.Pending.st';
     const original = 'OriginalCounter := 1;\r\n';
@@ -750,7 +750,9 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
     fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
     expect(await screen.findByText('OriginalCounter', { exact: true })).toBeVisible();
-    expect(await screen.findByText('PendingCounter', { exact: true })).toBeVisible();
+    expect(screen.getByText('This routine has online edits. These bodies are not shown: Pending. Use Raw to inspect them.')).toBeVisible();
+    expect(screen.queryByText(/Routine Logic has online edits/)).not.toBeInTheDocument();
+    expect(screen.queryByText('PendingCounter', { exact: true })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + (routines + 'Logic.xml') })).toHaveAttribute('aria-pressed', 'true');
     for (const [path, text] of [[originalPath, original], [pendingPath, pending]]) {

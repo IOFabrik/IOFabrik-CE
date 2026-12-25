@@ -13,6 +13,7 @@ import {
 } from "ladder-visualizer";
 
 import { ICON_SIZES } from "../../../../shared/constants";
+import { RoutineNotice } from "./RoutineNotice";
 
 interface L5XRoutineViewerProps {
   routine: NormalizedRoutine;
@@ -167,6 +168,7 @@ export const L5XRoutineViewer = memo(function L5XRoutineViewer(props: L5XRoutine
       {showProperties && <div className="h-80 py-3"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={props.document} value={props.routine} /></div>}
     </details>}
     {props.sourceAction && <div className="shrink-0 border-b border-theme-default px-2 py-1">{props.sourceAction}</div>}
+    <RoutineNotice routine={props.routine} />
     <div className="min-h-0 flex-1"><RoutineContent {...props} /></div>
   </div>;
 });

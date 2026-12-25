@@ -17,6 +17,7 @@ import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
 import { routineBodyNotice } from './l5x-layout-diff/routine-body-availability';
 import { DataTypeMemberChanges } from './l5x-layout-diff/EntityDiffInspector';
+import { namesOmittedContent } from '../shared/content-warnings';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import { PropertiesDisclosure } from '../shared/PropertiesDisclosure';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
@@ -60,10 +61,11 @@ function ExportedAttributes({ entry, compare, renderContextActions }: { entry: B
 }
 
 function SideDiagnostics({ label, value, showDeveloperDetails }: { label: string; value?: BoundedPreviewValue; showDeveloperDetails: boolean }) {
-  const diagnostics = resultOf(value)?.diagnostics ?? [];
+  const all = resultOf(value)?.diagnostics ?? [];
+  if (all.length && !supported(value)) return <ACDParserStatus label={label} diagnostics={all} />;
+  // A routine names the content that it leaves out itself.
+  const diagnostics = showDeveloperDetails ? all : value?.routine ? [] : all.filter(namesOmittedContent);
   if (!diagnostics.length) return null;
-  if (!supported(value)) return <ACDParserStatus label={label} diagnostics={diagnostics} />;
-  if (!showDeveloperDetails) return null;
   return <details className="text-xs text-theme-secondary">
     <summary>{label} notices</summary>
     <ul className="max-h-32 space-y-1 overflow-auto">{diagnostics.slice(0, 20).map((issue, index) => <li key={index}>

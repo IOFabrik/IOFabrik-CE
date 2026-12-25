@@ -192,6 +192,16 @@ describe('RoutineDiffInspector', () => {
     expect(screen.queryByText('New')).toBeNull();
   });
 
+  it('names rungs of a changed routine that cannot be read completely', () => {
+    const rungs = (last: string) => controller('program', `<Routine Name="Logic" Type="RLL"><RLLContent>
+      <Rung Number="0" Type="N"><Text><![CDATA[XIC(Start)7OTE(Run);]]></Text></Rung>
+      <Rung Number="1" Type="N"><Text><![CDATA[OTE(${last});]]></Text></Rung></RLLContent></Routine>`);
+    render(<RoutineDiffInspector entity={getRoutineEntity(rungs('Before'), rungs('After'), 'Shared', 'Logic')} />);
+    for (const side of ['Previous', 'Current']) {
+      expect(screen.getByText(`${side} version: This rung cannot be read completely: 0. Use Raw to inspect the original.`)).toBeVisible();
+    }
+  });
+
   it('uses library-measured row heights for modified and added routine virtualization', () => {
     const oldModifiedRung = makeRung(
       0,

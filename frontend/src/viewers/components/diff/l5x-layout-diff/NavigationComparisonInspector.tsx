@@ -44,8 +44,6 @@ const RoutineContext = memo(function RoutineContext({ document, routine }: {
 }) {
   const notice = useMemo(() => {
     const resource = document && unique(document.resources.filter(item => item.kind === 'routine' && item.data === routine));
-    // Normalized ST/RLL content combines edit bodies. Only the library's changed
-    // routine records expose independent bodies, so context must retain Raw recovery.
     return routineBodyNotice(routine, document?.sourceElements, resource?.sourcePath);
   }, [document, routine]);
   return notice ? <p role="status" className="p-3 text-xs text-theme-secondary">{notice}</p>

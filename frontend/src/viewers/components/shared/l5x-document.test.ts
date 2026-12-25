@@ -46,7 +46,10 @@ describe('shared L5X document adapter', () => {
   it.each([33, 34, 35])('retains usable partial v%i content, source metadata, fragments and mappings', version => {
     const result = parseL5XDocument(fixture(`document-envelope-v${version}`));
     expect(result.status).toBe('partial');
-    expect(result.controller?.programs[0].routines[0].rungs).toHaveLength(2);
+    const [routine] = result.controller!.programs[0].routines;
+    expect(routine.rungs).toHaveLength(1);
+    expect(routine.editBodies).toHaveLength(2);
+    expect(routine.editBodies![0].rungs).toBe(routine.rungs);
     expect(result.data?.source.targetType).toBe('Routine');
     expect(result.data?.resources.filter(item => item.kind === 'dataType').map(item => item.role)).toEqual(['context', 'reference']);
     expect(result.data?.fragments).toContainEqual(expect.objectContaining({ value: 'FixtureOwner' }));
