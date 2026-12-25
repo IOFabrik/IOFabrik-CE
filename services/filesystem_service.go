@@ -149,10 +149,11 @@ type OpenFileResult struct {
 
 // ReadTextFileResult contains the result of reading a text file
 type ReadTextFileResult struct {
-	TooLarge bool   `json:"tooLarge,omitempty"`
-	Success  bool   `json:"success"`
-	Content  string `json:"content,omitempty"`
-	Error    string `json:"error,omitempty"`
+	TooLarge            bool   `json:"tooLarge,omitempty"`
+	UnsupportedEncoding bool   `json:"unsupportedEncoding,omitempty"`
+	Success             bool   `json:"success"`
+	Content             string `json:"content,omitempty"`
+	Error               string `json:"error,omitempty"`
 }
 
 // ReadTextFile reads the content of a text file
@@ -179,6 +180,9 @@ func (f *FileSystemService) ReadTextFile(path string) ReadTextFileResult {
 			Success: false,
 			Error:   "Failed to read file: " + err.Error(),
 		}
+	}
+	if damagedL5X(path, content) {
+		return ReadTextFileResult{UnsupportedEncoding: true, Error: unsupportedTextEncoding}
 	}
 
 	return ReadTextFileResult{

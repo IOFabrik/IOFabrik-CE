@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { diffControllers, parseString, type NormalizedController, type NormalizedDataType, type NormalizedProgram,
+import { diffControllers, type NormalizedController, type NormalizedDataType, type NormalizedProgram,
   type NormalizedProgramLocalTag, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
 import { parseL5XDocument } from '../../shared/l5x-document';
 import { buildL5XDiffLayoutViewModel } from './adapter';
 import { EntityDiffInspector } from './EntityDiffInspector';
+import { parseController } from './routine-fixtures.test-support';
 import type { L5XDiffRenderableEntity } from './types';
 
 function controller(overrides: Partial<NormalizedController> = {}): NormalizedController {
@@ -25,9 +26,7 @@ function show(entity: L5XDiffRenderableEntity | undefined, documents: { oldDocum
   return render(<EntityDiffInspector entity={entity} {...documents} />);
 }
 function fixture(name: string) {
-  const result = parseString(readFileSync(`src/viewers/components/shared/__fixtures__/l5x/${name}.L5X`, 'utf8'), 'l5x');
-  if (!result.data) throw new Error('Fixture did not parse');
-  return result.data;
+  return parseController(readFileSync(`src/viewers/components/shared/__fixtures__/l5x/${name}.L5X`, 'utf8'));
 }
 
 describe('entity comparisons from the public diff contract', () => {

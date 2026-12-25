@@ -198,16 +198,6 @@ const requiredACDBehaviors = ['structured-text', 'aoi-definition-context', 'hist
   'identical-snapshots', 'stale-working-source', 'direct-fbd-and-structured-text'];
 const requiredL5XBehaviors = ['temperature-control-history', 'saved-data-history', 'description-only-history'];
 const navigationTitles = [
-  'keeps real equal-name AOI routines distinct by exact owner and sidecar origin',
-  'opens a native AOI local datatype link with the exported original rather than its catalog clone',
-  'retains Local slot zero, moved module ancestors and removed original modules',
-  'retains exact cyclic module sources when the public reader marks their typed family unavailable',
-  'retains duplicate declaration references and distinct source occurrences inside exact owners',
-  'keeps moved and removed task program originals inspectable at their own source locations',
-  'keeps missing historical context unavailable while current exact originals remain selectable',
-  'preserves exact captured Raw bytes and physical paths independently of navigation matching',
-  'uses only direct public FBD property records while each full context retains its own AOI definition',
-  'renders supplied FBD direct labels with neutral per-side actual ports and no normalized overlay',
   'opens the real ACD organizer and unchanged context through production routing with one capture',
   'browses both exact nested native port addresses independently on each captured side',
 ];

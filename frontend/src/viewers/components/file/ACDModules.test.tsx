@@ -13,7 +13,7 @@ const descendants = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(n
 async function moduleSource() {
   const module = `${root}/Modules/PhysicalDevice.xml`;
   const processor = `${root}/Modules/Local.xml`;
-  const processorXML = '<Module Name="Local" CatalogNumber="1756-L73" ParentModule="Local" ParentModPortId="1"><Ports><Port Id="1" Type="ICP" Address="0" Upstream="true"><Bus Size="17"/></Port></Ports></Module>';
+  const processorXML = '<Module Name="Local" CatalogNumber="1756-L73" ProductType="14" ParentModule="Local" ParentModPortId="1"><Ports><Port Id="1" Type="ICP" Address="0" Upstream="true"><Bus Size="17"/></Port></Ports></Module>';
   const projection = '<Module Name="Rack" CatalogNumber="1734-AENT" ParentModule="Local" ParentModPortId="1"><Ports><Port Id="1" Type="ICP" Address="2" Upstream="true"/><Port Id="2" Type="PointIO"><Bus Size="16"/></Port></Ports><Communications><ConfigTag ConfigSize="14" FutureConfig="actual"/><Connections><Connection Name="Main" RPI="12000" FutureConnection="exact"><InputTag DataType="AB:Input:I:0"/></Connection></Connections></Communications></Module>';
   const originals = { [module]: projection.replace('<ConfigTag ConfigSize="14" FutureConfig="actual"/>', '<ConfigTag ConfigSize="14" FutureConfig="actual"><Data>PRIVATE_VALUES</Data></ConfigTag>'), [processor]: processorXML };
   const files: Record<string, string> = {

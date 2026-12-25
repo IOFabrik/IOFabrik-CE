@@ -80,7 +80,7 @@ export function PairedReviewDiff({ pairs, mode, selection, selectionTitle, onSel
     onAvailability(pending, rawRequired, opened);
   }, [mode, onAvailability, pairs, panels]);
 
-  return <PlcViewerShell navigator={<L5XProjectOrganizer programs={[]} className="h-full border-0">
+  return <PlcViewerShell navigator={<L5XProjectOrganizer className="h-full border-0">
     <L5XDiffNavigator tree={tree} activeTabId={active} onSelect={onSelect} />
   </L5XProjectOrganizer>}
     showNavigator={navigatorOpen} onToggleNavigator={() => setNavigatorOpen(open => !open)}

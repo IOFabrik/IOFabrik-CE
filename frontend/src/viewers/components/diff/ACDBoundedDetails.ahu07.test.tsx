@@ -38,7 +38,7 @@ it('renders the controlled AHU07 preset edit once using the installed bounded se
       { path: 'TIMER_Heartbeat.PRE', previous: { dataType: 'DINT', value: '500' },
         current: { dataType: 'DINT', value: '200' }, fields: ['value'] },
     ]);
-    render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
+    render(<ACDBoundedDetails detail={detail} />);
     const table = screen.getByRole('table', { name: 'Member changes' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(2);

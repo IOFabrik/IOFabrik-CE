@@ -78,7 +78,7 @@ it('uses reported AOI declaration records in organizer navigation and leaves for
   });
   const entity = Object.values(model.entitiesByTabId).find(item => item.newSelection?.data.type === 'aoi-parameters');
   if (!entity || entity.kind !== 'navigation') throw new Error('Expected AOI declaration navigation');
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={() => {}} />);
+  render(<NavigationComparisonInspector entity={entity} onOpen={() => {}} />);
   const table = screen.getByRole('table', { name: 'AOI parameter changes' });
   expect(table).toHaveTextContent('Known');
   expect(table).toHaveTextContent('DINT');
@@ -106,7 +106,7 @@ for (const type of ['ST', 'RLL'] as const) it.each(['added', 'removed'] as const
     expect(edit.state).toBe('changed');
     expect(edit.diff!.kind).toBe(kind);
     if (type === 'ST') expect(edit.diff!.stDiff).toBeUndefined();
-    render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    render(<RoutineDiffInspector entity={entity} />);
     const selector = screen.getByRole('combobox', { name: 'Routine edit body' });
     const option = within(selector).getByRole('option', { name: 'PendingEdits' });
     fireEvent.change(selector, { target: { value: option.getAttribute('value') } });
