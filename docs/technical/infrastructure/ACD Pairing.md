@@ -256,7 +256,8 @@ if the commit is refused, so a saved preview always has its ACD.
 differ, the ACD that the manifest describes does not contain the saved project
 files, and Explorer shows **Out of date: rebuild needed**. The result comes only
 from the current commit, so it survives a restart and is the same on every
-computer. It disappears when a commit contains a matching manifest and files.
+computer. It disappears when a commit contains a matching manifest and files, and
+stays when the project is moved or renamed.
 
 The check ignores unsaved files and invalid manifests. It also ignores a
 difference between the ACD and its manifest, because an ACD that was saved
