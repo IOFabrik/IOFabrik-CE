@@ -13,6 +13,10 @@ Selecting a supported file loads the complete content on demand. A small
 patch cannot bypass an oversized original. A larger patch fails independently
 of the original files. Encoding for transport does not count toward the limit.
 
+L5X text must be valid UTF-8. Go reports a damaged L5X file as unavailable and
+withholds its text. JSON would replace the damaged bytes, and the viewer could
+not show that the text differs from the file. Other text files still open.
+
 `reviewCapabilities` in `viewer-registry.ts` selects the review format and
 available modes. A generated ACD file uses its project for comparisons and
 the selected file for a merged preview. Workflow code supplies the revisions,
@@ -264,9 +268,8 @@ Full-file browsing retains its selected-content delivery. Capture size limits,
 path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
 
-ACD detail jobs apply separate XML processing budgets to the two revisions
-and their dependency projections. A separate
-100,000-object guard bounds retained models. Complete original XML validation
+Each ACD detail job has one budget of 300,000 XML elements for both revisions
+and their dependency projections. Complete original XML validation
 uses a streaming scan, independently bounded by input bytes, depth, time,
 cancellation, and token visits. Scanning a large value body does not require
 materializing that body as a JavaScript object graph. A budget failure remains
@@ -322,6 +325,10 @@ Change markers use the prepared `itemChanges` records. Physical file ownership
 can include unchanged inline declarations and does not mark every owner as changed.
 Selecting a routine compares its logical pair once across its actual Git file
 subjects. Physical-file selection belongs to Raw.
+When an ACD moved with its preview, Pretty compares files that have the same path
+inside the two preview folders. Git pairs moved files by their contents, also
+across projects, so its pair counts only when the previous preview has no file at
+that path. Raw always shows the Git records.
 Selected models retain owner-scoped source provenance from their captured side.
 Related links resolve
 only unique references within their own revision. Duplicate names and ambiguous
@@ -411,17 +418,23 @@ watch Git inputs because replacement refs can affect even a full commit ID.
 The hook subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
 and identity. Notification generations and metadata identity fence capture races.
-For a modified working ACD, the backend verifies the manifests, source
-hashes, and preview contents on both sides. If the same paths exist on both
-sides and the verified differences agree with Git, those captured bytes supply
-the watch baseline. A local hash pass catches edits that preserve timestamps
-while native notifications are delayed. The backend checks the lease, metadata,
-refs, and Git policy. Renames, incomplete verification, and mismatched change
-lists keep the full discovery and read checks.
+The lease records the paths, metadata, and Git identity when monitoring starts.
+A capture starts from that record. It finishes with one Git policy check and a
+local pass over the hashes of the captured bytes and the metadata of the Git
+control files. This pass catches edits that preserve timestamps while native
+notifications are delayed. The captured bytes supply the watch baseline.
+A modified working ACD also needs verified manifests, source hashes, and preview
+contents on both sides, and differences that agree with Git. The two manifests
+list every preview file, so preview files can be added, removed, or renamed.
+An ACD that is added, removed, or renamed, incomplete verification, and mismatched
+change lists keep the full discovery and read checks.
 
-ACD publishes the prepared view without an unconditional second watch check.
-Focus and relevant invalidations during preparation queue a background check.
-L5X still checks the watch before publication.
+Every Git command starts at least one process, which is slow on Windows.
+`git_comparison_command_count_test.go` limits the commands for each kind of
+comparison. Do not add a check that repeats an answer the capture already has.
+
+The prepared view is published without a second watch check. Focus and relevant
+invalidations during preparation queue a background check.
 Relevant notifications request bounded verification of all captured input scopes,
 including every file under the working `RSLogix5000Content` tree. Verified source,
 preview, or Git changes latch an outdated notice. Filesystem timestamps and
@@ -622,10 +635,12 @@ shared external-browser helper. The notice remains visible in Pretty and Raw
 modes and while file/comparison content loads or shows an error.
 
 The footer also owns the file/comparison **View Raw** action. The former top
-parser-status banner is removed. Supplemental parser notices and expandable details
-appear in this footer only while Developer Mode is enabled, including while
-viewing Raw. Comparison notices keep their Previous version / Current version
-labels. The structured viewers supply their existing notices to the shell's
+parser-status banner is removed. Warnings about hidden online edits, rungs that
+cannot be read and unknown external access always appear in this footer, because
+the view leaves that content out. A review shows the viewer without a header, and
+these warnings then appear below the content. Other parser notices need Developer
+Mode, including while viewing Raw. Comparison notices keep their Previous
+version / Current version labels. The structured viewers supply their existing notices to the shell's
 footer slot without parsing again; reloads and unmounts clear that slot. Inspecting
 a source record from Raw switches back to Pretty and opens the record.
 Fatal ACD comparison errors use the ordinary comparison notice area and remain
@@ -656,9 +671,13 @@ Git text conversion behavior. Original-text status preserves decoded whitespace,
 line endings, comments, CDATA, and attribute order independently of typed results.
 Original-source status, comparison limits and Raw access share the same bottom
 footer and remain visible in ordinary use, including when typed changes are
-present or Raw is selected. Supplemental L5X parser diagnostics require Developer
-Mode. Fatal ACD comparison errors remain visible in ordinary mode.
+present or Raw is selected. Fatal ACD comparison errors remain visible in ordinary mode.
 Neither zero typed changes nor identical text certifies project equivalence.
+
+Every view of a routine shows one body. `RoutineNotice` names the online edits
+that it leaves out and the rungs that cannot be read. It reads the model, because
+the library sends no warning about online edits in an ACD comparison. A changed
+routine with online edits has a selector for its bodies.
 
 Request adapters retain `textDiffSource` separately from the file sides so
 additions and deletions identify the intended working, commit, or ref comparison.
@@ -677,8 +696,9 @@ Choose **Preview** in Explorer to inspect the generated files beside an ACD.
 **Open** and double-click launch the default app. You can browse a verified
 preview offline without installing or licensing the Logix Designer SDK.
 
-The backend captures at most 2,048 files and 300 MB in total from the sibling
-`.preview` folder. It checks the manifest, file inventory, and ACD digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
+The backend captures at most 10,000 files and 300 MB in total from the sibling
+`.preview` folder. It checks the manifest, file inventory, and ACD digest. The
+viewer adapts the verified immutable snapshot to Ladder Visualizer's
 metadata index. The common PLC shell provides a collapsible organizer and
 reusable content tabs. Controller, task, and program names open actual exported
 properties. Expand controls reveal children without changing the active tab.

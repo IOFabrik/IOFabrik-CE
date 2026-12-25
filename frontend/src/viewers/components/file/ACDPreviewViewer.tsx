@@ -270,7 +270,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
         if (reason) return problem(() => showRawForSelection(showRaw));
         if (!content?.index || !content.source) return <CheckingPreview showProgress={showLoadingProgress} />;
         const index = content.index, source = content.source;
-        const navigator = <L5XProjectOrganizer programs={[]} className="flex-1">
+        const navigator = <L5XProjectOrganizer className="flex-1">
           <L5XNavigationTree tree={organizer?.tree ?? []} selectedId={activeId} onSelect={node => {
             const entry = node.selectionId && organizer?.selections.get(node.selectionId);
             if (entry) open(entry);

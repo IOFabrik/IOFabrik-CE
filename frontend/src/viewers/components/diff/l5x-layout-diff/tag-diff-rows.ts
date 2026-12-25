@@ -1,4 +1,4 @@
-import { valuesEqual, type NormalizedDecoratedTagValue, type NormalizedTag, type NormalizedTagData, type NormalizedTagComment } from 'ladder-visualizer';
+import { valuesEqual, type NormalizedDecoratedTagValue, type NormalizedTag, type NormalizedTagComment } from 'ladder-visualizer';
 import type { Declaration } from '../../file/l5x/DeclarationView';
 
 type Tag = Declaration | NormalizedTag;
@@ -89,8 +89,7 @@ function snapshot(tag: Tag, usage?: string) {
 
   const { name, comments, ...metadata } = tag;
   const root = node(name);
-  const data: NormalizedTagData | NormalizedTagData[] | undefined = 'data' in tag ? tag.data : 'defaultData' in tag ? tag.defaultData : undefined;
-  const representations = Array.isArray(data) ? data : data ? [data] : [];
+  const representations = ('data' in tag ? tag.data : 'defaultData' in tag ? tag.defaultData : undefined) ?? [];
   const values = representations.flatMap(rep => rep.values);
   const fallback = 'value' in tag ? tag.value : 'defaultValue' in tag ? tag.defaultValue : undefined;
   const raw = representations.filter(rep => rep.text !== undefined);

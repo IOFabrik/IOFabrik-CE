@@ -201,6 +201,30 @@ func TestACDSnapshotRequiresGitAndVerifiedBytesToAgree(t *testing.T) {
 		t.Fatal("renamed inputs require full discovery")
 	}
 	files[1].OldPath = ""
+	// Git must agree about each added, removed and renamed preview file.
+	folder := acdpair.Preview(browseACD) + "/" + acdpair.ContentRoot + "/"
+	removed, added := folder+"Removed.xml", folder+"Added.xml"
+	old.bytes[removed], current.bytes[added] = []byte("C"), []byte("D")
+	for _, tc := range []struct {
+		name  string
+		files []FileStatus
+		want  bool
+	}{
+		{"added and removed", []FileStatus{{Path: added, Status: "added"}, {Path: removed, Status: "deleted"}}, true},
+		{"renamed", []FileStatus{{Path: added, OldPath: removed, Status: "renamed"}}, true},
+		{"copied", []FileStatus{{Path: added, OldPath: removed, Status: "copied"}}, false},
+		{"renamed to another folder", []FileStatus{{Path: added, Status: "added"}, {Path: "Removed.xml", OldPath: removed, Status: "renamed"}}, false},
+		{"renamed from another folder", []FileStatus{{Path: added, OldPath: "Added.xml", Status: "renamed"}, {Path: removed, Status: "deleted"}}, false},
+		{"removed file is missing in Git", []FileStatus{{Path: added, Status: "added"}}, false},
+		{"added file is missing in Git", []FileStatus{{Path: removed, Status: "deleted"}}, false},
+		{"removed file is modified in Git", []FileStatus{{Path: added, Status: "added"}, {Path: removed, Status: "modified"}}, false},
+	} {
+		if got := verifiedACDChanges(browseACD, old, current, append(files[:2:2], tc.files...)); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
+	}
+	delete(old.bytes, removed)
+	delete(current.bytes, added)
 	current.bytes[name] = old.bytes[name]
 	if verifiedACDChanges(browseACD, old, current, files) {
 		t.Fatal("byte-identical Git changes require full discovery")

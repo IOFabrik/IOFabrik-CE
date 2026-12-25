@@ -20,7 +20,6 @@ import { ACDPrettyComparison, type ACDPrettyHandle } from './ACDPrettyComparison
 import { ACDOriginalSource } from './ACDOriginalSource';
 import type { ACDRawSelection } from './acd-comparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
-import { useLayout } from '../../../context/LayoutContext';
 
 const reviewPaths = (comparison: BoundedCapturedComparison) => [comparison.previous.metadata.sourcePath, comparison.previous.metadata.previewPath,
   comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath,
@@ -58,7 +57,6 @@ function ACDDiffPresentation({ request, review, working, generation }: {
   working?: boolean;
   generation?: PreviewGeneration;
 }) {
-  const { theme } = useLayout();
   const comparison = review.value;
   const prettyRef = useRef<ACDPrettyHandle>(null);
   const selectedPath = request.filePath.replace(/\\/g, '/');
@@ -103,14 +101,14 @@ function ACDDiffPresentation({ request, review, working, generation }: {
         .find((id): id is string => id !== undefined && navigation.changedIds.has(id));
       if (id) return { selection, itemId: id };
     }
-    const selection = !comparison.subjects.length || isShared ? selections[0] : undefined;
+    const unchanged = comparison.subjects.every(subject => subject.summary?.source === 'identical');
+    const selection = unchanged || isShared ? selections[0] : undefined;
     return selection ? { selection } : undefined;
   }, [comparison, navigation, selectedPath, isShared]);
   const initialSelection = initialTarget?.selection;
   const sourcePath = comparison?.current.metadata.sourcePath;
   const canRecover = generation && comparison?.current.metadata.state === 'present'
     && ['missing', 'stale'].includes(comparison.current.metadata.status);
-  const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
   const showLoadingProgress = isPreviewProgressFile(request.filePath);
   const retry = request.capture && <Button size="sm" variant="outline" onClick={review.refresh}>Retry comparison</Button>;
   const pending = review.error ? <PlcProblemState actions={retry}><p>{review.error}</p></PlcProblemState>
@@ -170,7 +168,7 @@ function ACDDiffPresentation({ request, review, working, generation }: {
         {requestedSubject?.summary?.diagnostics.length ? <ACDParserStatus label="Comparison" diagnostics={requestedSubject.summary.diagnostics} /> : null}
       </>}
     </PlcProblemState> : <ACDPrettyComparison key={comparison.identity} ref={prettyRef} comparison={comparison} navigation={navigation!}
-      initialTarget={initialTarget} requestFilePath={selectedPath} isDarkMode={isDarkMode} hasRaw={hasRaw}
+      initialTarget={initialTarget} requestFilePath={selectedPath} hasRaw={hasRaw}
       sharedNavigation={sharedPlcNavigation} routineSelection={request.acdRoutineSelection} onPrettyStateChange={onPrettyStateChange}
       onRawSelect={setRawSelection} onShowRaw={showRaw} /> : pending}
     raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} contextSource={rawContext}
@@ -184,7 +182,6 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const captureRequest = useMemo(() => normalized,
     [normalized.kind, normalized.path, normalized.oldPath, normalized.oldRef, normalized.newRef, normalized.status]);
   const review = useCapturedPlcReview({ repoPath: request.repoPath, request: captureRequest, capture: CaptureACDComparison,
-    watchMode: 'on-change',
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const working = captureRequest.kind === 'working';
   const sourcePath = review.value?.current.metadata.sourcePath;

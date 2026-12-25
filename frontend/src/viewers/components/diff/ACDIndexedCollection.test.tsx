@@ -21,7 +21,7 @@ it.each(['previous', 'current'] as const)('keeps a %s context collection unexpan
   const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
     .find(selection => selection.collection?.side === side && selection.title === 'Controller Tags')!;
   const selection = { ...collection, contextSide: side, collection: { side, items: collection.collection!.items } };
-  const view = render(<ACDIndexedCollection selection={selection} comparison={tracked} isDarkMode={false} />);
+  const view = render(<ACDIndexedCollection selection={selection} comparison={tracked} />);
   expect(screen.getByRole('button', { name: 'Expand Value' })).toBeVisible();
   expect(resolve).not.toHaveBeenCalled();
   view.unmount(); comparison.dispose();
@@ -38,7 +38,7 @@ it('opens both unchanged parameter defaults through the captured collection with
   const item = comparison.bounded.current.items.find(item => item.name === 'Demand')!;
   const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
     .find(selection => selection.collection?.side === 'current' && selection.collection.items.includes(item))!;
-  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} />);
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Demand' }));
   await screen.findByText('Captured project context. This entry has no direct file comparison in this review.');
   const detail = await resolve.mock.results[0].value;
@@ -71,7 +71,7 @@ it('searches either revision of changed declarations and retains only one expand
   const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
     .find(selection => selection.collection?.side === 'current' && selection.title === 'Controller Tags')!;
   const selected = vi.fn();
-  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} onSelectionChange={selected} />);
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} onSelectionChange={selected} />);
   expect(resolve).not.toHaveBeenCalled();
   expect(screen.getAllByRole('button', { expanded: false }).length).toBeLessThan(40);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'OldOnlyType' } });
@@ -100,10 +100,10 @@ it('retains expanded source identity across Refresh and loads the replacement ca
     .find(selection => selection.collection?.side === 'current' && selection.title === 'Controller Tags')!;
   const firstItem = first.bounded.current.items.find(item => item.name === 'Value')!;
   const selected = vi.fn();
-  const view = render(<ACDIndexedCollection selection={collection(first)} comparison={first} isDarkMode={false} initialExpandedId={firstItem.id} onSelectionChange={selected} />);
+  const view = render(<ACDIndexedCollection selection={collection(first)} comparison={first} initialExpandedId={firstItem.id} onSelectionChange={selected} />);
   await screen.findByRole('table', { name: 'Member changes' });
   expect(screen.getAllByRole('button', { name: 'Collapse Value' })[0]).toBeInTheDocument();
-  view.rerender(<ACDIndexedCollection selection={collection(second)} comparison={second} isDarkMode={false} onSelectionChange={selected} />);
+  view.rerender(<ACDIndexedCollection selection={collection(second)} comparison={second} onSelectionChange={selected} />);
   await waitFor(() => expect(screen.getByRole('table', { name: 'Member changes' })).toHaveTextContent('3'));
   expect(screen.getAllByRole('button', { name: 'Collapse Value' })[0]).toBeInTheDocument();
   expect(selected).toHaveBeenLastCalledWith(second.bounded.current.items.find(item => item.name === 'Value'));
@@ -125,7 +125,7 @@ it('opens equal-name program declarations once with their own collection, Usage 
   const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
     .find(selection => selection.collection?.side === 'current' && selection.title === 'P Parameters and Local Tags')!;
   const selected = vi.fn();
-  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} onSelectionChange={selected} />);
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} onSelectionChange={selected} />);
   expect(resolve).not.toHaveBeenCalled();
   const expected = { tag: ['Tag', '101', '202'], parameter: ['Parameter', '111', '212'], localTag: ['Local tag', '121', '222'] };
   const buttons = screen.getAllByRole('button', { name: 'Expand Shared' });

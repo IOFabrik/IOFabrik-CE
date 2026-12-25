@@ -18,7 +18,7 @@ import { DeclarationCollection } from './l5x/ProgramDeclarations';
 import OrderedItems from './l5x/OrderedItems';
 import type { DataTypeViewMode, TabData } from './l5x/useTabs';
 import type { CapturedACDSource } from './acd-source';
-import { dataTypeNameKey } from './l5x/data-type-reference';
+import { nameKey } from './l5x/data-type-reference';
 import { resolveACDDataType } from './acd-data-type-reference';
 import { resolveACDProgram } from './acd-program-reference';
 
@@ -59,9 +59,9 @@ function SelectedDeclaration({ result, index, onOpen }: { result: ExplodedPrevie
   const linkCatalog = useMemo(() => (result.dataTypeCatalog ?? []).filter(type => resolveACDDataType(index, type.name, result.dataTypeCatalog)), [index, result]);
   const referenceNotice = useCallback((name: string) => {
     if (resolveACDDataType(index, name, result.dataTypeCatalog)) return undefined;
-    if (result.dataTypeCatalog?.some(type => dataTypeNameKey(type.name) === dataTypeNameKey(name) && type.resolution === 'Atomic')) return undefined;
-    const definitions = (index.declarations ?? []).filter(entry => entry.kind === 'dataType' && dataTypeNameKey(entry.name) === dataTypeNameKey(name));
-    return definitions.length > 1 || result.dataTypeCatalog?.some(type => dataTypeNameKey(type.name) === dataTypeNameKey(name) && type.resolution === 'Conflict')
+    if (result.dataTypeCatalog?.some(type => nameKey(type.name) === nameKey(name) && type.resolution === 'Atomic')) return undefined;
+    const definitions = (index.declarations ?? []).filter(entry => entry.kind === 'dataType' && nameKey(entry.name) === nameKey(name));
+    return definitions.length > 1 || result.dataTypeCatalog?.some(type => nameKey(type.name) === nameKey(name) && type.resolution === 'Conflict')
       ? 'The exported type definition is ambiguous. View the original to inspect its type reference.'
       : 'The exported type definition is unavailable. View the original to inspect its type reference.';
   }, [index, result]);
@@ -88,7 +88,7 @@ function SelectedDeclaration({ result, index, onOpen }: { result: ExplodedPrevie
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${model.value.dataType}`}
         onClick={() => openType(model.value.dataType)}>Data type: {model.value.dataType}</Button>}
     {onOpen && model.value.dataType && !resolveACDDataType(index, model.value.dataType, result.dataTypeCatalog)
-      && !result.dataTypeCatalog?.some(type => dataTypeNameKey(type.name) === dataTypeNameKey(model.value.dataType) && type.resolution === 'Atomic') &&
+      && !result.dataTypeCatalog?.some(type => nameKey(type.name) === nameKey(model.value.dataType) && type.resolution === 'Atomic') &&
       <p role="status" className="text-xs text-theme-secondary">The data type {model.value.dataType} has no unambiguous exported definition. View the original to inspect its type reference.</p>}
     <div className="h-80"><TagTable tags={[model.value]} dataTypes={result.dataTypeCatalog} /></div>
     {model.value.value === undefined && !model.value.data?.length &&

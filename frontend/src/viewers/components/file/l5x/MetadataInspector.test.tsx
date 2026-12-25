@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { parseString, type NormalizedController } from 'ladder-visualizer';
+import type { NormalizedController } from 'ladder-visualizer';
 import MetadataInspector from './MetadataInspector';
 import { resolveMetadataTarget, formatMetadataDimensions, formatMetadataValue, metadataTargetId, type MetadataTarget } from './metadata-model';
 import { parseL5XDocument } from '../../shared/l5x-document';
@@ -12,9 +12,9 @@ import { generateTabId } from './useTabs';
 
 function controllerFixture(name = 'controller-rll-v35'): NormalizedController {
   const source = readFileSync(resolve('src/viewers/components/shared/__fixtures__/l5x', `${name}.L5X`), 'utf8');
-  const result = parseString(source, 'l5x');
-  if (!result.data) throw new Error('Expected usable fixture controller');
-  return result.data;
+  const { controller } = parseL5XDocument(source);
+  if (!controller) throw new Error('Expected usable fixture controller');
+  return controller;
 }
 
 function richController(): NormalizedController {
@@ -34,7 +34,7 @@ function richController(): NormalizedController {
       required: false, visible: false, defaultValue: 0 }] },
     { name: 'DINT', class: 'BuiltIn', resolution: 'Atomic', members: [] }];
   controller.modules = [{ name: 'Rack', id: 0, inhibited: false, majorFault: false, safetyEnabled: false,
-    ports: [], connections: [] }, { name: 'Card', id: 1, parentId: 0, parentModuleName: 'Rack',
+    ports: [], connections: [] }, { name: 'Card', id: 1, parentModuleName: 'Rack',
     inhibited: false, majorFault: false, safetyEnabled: false, comments: ['first', 'second'],
     ports: [{ id: 0, type: 'Backplane', upstream: false, address: '0' }],
     connections: [{ name: 'Input', inputDataType: 'DINT', rpiMicroseconds: 0, unicast: false }] }];
@@ -95,10 +95,10 @@ describe('metadata values and relationships', () => {
 
   it('keeps duplicate-UID programs separate in a real partial document and leaves ambiguous parents unresolved', () => {
     const source = readFileSync(resolve('src/viewers/components/shared/__fixtures__/l5x/program-hierarchy-invalid-v35.L5X'), 'utf8');
-    const parsed = parseString(source, 'l5x');
+    const parsed = parseL5XDocument(source);
     expect(parsed.success).toBe(true);
     expect(parsed.status).toBe('partial');
-    const controller = parsed.data!;
+    const controller = parsed.controller!;
     const onSelect = vi.fn();
     render(<L5XEntityNavigator controller={controller} onOpen={onSelect} />);
     for (const name of ['DuplicateA', 'DuplicateB']) {
@@ -119,6 +119,18 @@ describe('metadata values and relationships', () => {
     expect(resolveMetadataTarget(controller, second)?.title).toBe('DuplicateB Metadata');
     controller.programs = controller.programs.filter(program => program.name !== 'DuplicateB');
     expect(resolveMetadataTarget(controller, second)).toBeNull();
+  });
+
+  it('links a data type and a parent module that are written in another letter case', () => {
+    const controller = richController();
+    controller.tags = [{ name: 'Level', tagType: 'Base', dataType: 'OUTER', scope: 'Controller' }];
+    controller.modules[1].parentModuleName = 'RACK';
+    controller.modules[1].connections[0].inputDataType = 'dint';
+    expect(resolveMetadataTarget(controller, { kind: 'tag', name: 'Level' })!.links)
+      .toContainEqual({ label: 'Data type', value: 'OUTER', link: { type: 'data-type', dataTypeName: 'Outer' } });
+    const { links } = resolveMetadataTarget(controller, { kind: 'module', name: 'Card' })!;
+    expect(links).toContainEqual({ label: 'Parent module', value: 'Rack', link: { type: 'metadata', target: { kind: 'module', name: 'Rack' } } });
+    expect(links).toContainEqual({ label: 'Data type', value: 'dint', link: { type: 'data-type', dataTypeName: 'DINT' } });
   });
 
   it('disambiguates duplicate-UID routine and tag links by program name', () => {
