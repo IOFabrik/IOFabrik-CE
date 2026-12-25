@@ -968,12 +968,24 @@ describe('Explorer ACD preview', () => {
     expect(within(panel).getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
-  it('keeps the original from an unsupported layout', async () => {
-    const path = root + '/FutureCollection/Item.xml';
-    mocks.read.mockResolvedValue(capture(fixture({ [path]: '<Future/>' })));
+  it('keeps the original from an unsupported layout version', async () => {
+    const path = root + '/export-options.yaml';
+    mocks.read.mockResolvedValue(capture(fixture({ [path]: 'schema_version: 3\n' })));
     render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByText('This preview uses an unsupported layout.')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + (path) }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe('schema_version: 3\n');
+  });
+
+  it('opens the project around an unsupported file and keeps its original', async () => {
+    const path = root + '/FutureCollection/Item.xml';
+    mocks.read.mockResolvedValue(capture(fixture({ [path]: '<Future/>' })));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    fireEvent.click(screen.getByText('Preview notices'));
+    expect(screen.getByText(path + ' · The entry is outside the supported v2 XML split layout.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     fireEvent.click(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + (path) }));
     expect((await screen.findByLabelText('Original content')).textContent).toBe('<Future/>');

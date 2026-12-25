@@ -35,6 +35,18 @@ describe('bounded captured ACD adapter', () => {
     } finally { comparison.dispose(); }
   });
 
+  it('compares one tag in a project above the library default of 2,048 files', async () => {
+    const tags = Object.fromEntries(Array.from({ length: 2_100 }, (_, index) =>
+      [`${contentRoot}/Tags/Spare_${index}.xml`, `<Tag Name="Spare_${index}" TagType="Base" DataType="DINT"/>`]));
+    const captured = ACDComparisonCapture.createFrom(capture(revision(1, undefined, tags), revision(2, undefined, tags), [tagPath]));
+    const comparison = await openBoundedCapturedACDComparison(captured, new AbortController().signal);
+    try {
+      expect(comparison.bounded.current.diagnostics).toEqual([]);
+      expect(comparison.bounded.current.items.filter(item => item.name.startsWith('Spare_'))).toHaveLength(2_100);
+      expect(comparison.subjects[0].summary?.state).toBe('changed');
+    } finally { comparison.dispose(); }
+  });
+
   it.each(['previous', 'current'] as const)('marks every available structured selection when the %s project is proven absent', async absent => {
     const before = revision(1), after = revision(2);
     const missing = absent === 'previous' ? before : after;

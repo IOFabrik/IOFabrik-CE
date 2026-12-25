@@ -264,9 +264,9 @@ Full-file browsing retains its selected-content delivery. Capture size limits,
 path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
 
-ACD detail jobs apply separate XML processing budgets to the two revisions
-and their dependency projections. A separate
-100,000-object guard bounds retained models. Complete original XML validation
+Each ACD detail job has one budget of 100,000 XML elements for both revisions
+and their dependency projections. A separate guard of 1,000,000 objects, 10 per
+permitted element, bounds retained models. Complete original XML validation
 uses a streaming scan, independently bounded by input bytes, depth, time,
 cancellation, and token visits. Scanning a large value body does not require
 materializing that body as a JavaScript object graph. A budget failure remains
@@ -674,8 +674,9 @@ Choose **Preview** in Explorer to inspect the generated files beside an ACD.
 **Open** and double-click launch the default app. You can browse a verified
 preview offline without installing or licensing the Logix Designer SDK.
 
-The backend captures at most 2,048 files and 300 MB in total from the sibling
-`.preview` folder. It checks the manifest, file inventory, and ACD digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
+The backend captures at most 10,000 files and 300 MB in total from the sibling
+`.preview` folder. It checks the manifest, file inventory, and ACD digest. The
+viewer adapts the verified immutable snapshot to Ladder Visualizer's
 metadata index. The common PLC shell provides a collapsible organizer and
 reusable content tabs. Controller, task, and program names open actual exported
 properties. Expand controls reveal children without changing the active tab.
