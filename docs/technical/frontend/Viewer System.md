@@ -408,17 +408,22 @@ watch Git inputs because replacement refs can affect even a full commit ID.
 The hook subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
 and identity. Notification generations and metadata identity fence capture races.
-For a modified working ACD, the backend verifies the manifests, source
-hashes, and preview contents on both sides. If the same paths exist on both
-sides and the verified differences agree with Git, those captured bytes supply
-the watch baseline. A local hash pass catches edits that preserve timestamps
-while native notifications are delayed. The backend checks the lease, metadata,
-refs, and Git policy. Renames, incomplete verification, and mismatched change
-lists keep the full discovery and read checks.
+The lease records the paths, metadata, and Git identity when monitoring starts.
+A capture starts from that record. It finishes with one Git policy check and a
+local pass over the hashes of the captured bytes and the metadata of the Git
+control files. This pass catches edits that preserve timestamps while native
+notifications are delayed. The captured bytes supply the watch baseline.
+A modified working ACD also needs verified manifests, source hashes, and preview
+contents on both sides, the same paths on both sides, and differences that agree
+with Git. ACD additions, removals, and renames in the working project, incomplete
+verification, and mismatched change lists keep the full discovery and read checks.
 
-ACD publishes the prepared view without an unconditional second watch check.
-Focus and relevant invalidations during preparation queue a background check.
-L5X still checks the watch before publication.
+Every Git command starts at least one process, which is slow on Windows.
+`git_comparison_command_count_test.go` limits the commands for each kind of
+comparison. Do not add a check that repeats an answer the capture already has.
+
+The prepared view is published without a second watch check. Focus and relevant
+invalidations during preparation queue a background check.
 Relevant notifications request bounded verification of all captured input scopes,
 including every file under the working `RSLogix5000Content` tree. Verified source,
 preview, or Git changes latch an outdated notice. Filesystem timestamps and

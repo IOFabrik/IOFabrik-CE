@@ -674,7 +674,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
 	}
-	verified := watchFence != nil && watchFence.snapshot && verifiedACDChanges(name, previousSide, currentSide, files)
+	verified := request.Kind == "working" && watchFence != nil && watchFence.snapshot && verifiedACDChanges(name, previousSide, currentSide, files)
 	if pending != nil && len(pending.blobs) != 0 && (!verified || currentSide.revision.SourceKind != ComparisonSourceFile) {
 		// A mode-only edit or stale preview can leave a Git candidate whose
 		// content is unchanged. Apply the original comparison before publishing.
@@ -688,7 +688,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		files = net
 		verified = false
 	}
-	if watchFence != nil && watchFence.snapshot && !verified {
+	if request.Kind == "working" && watchFence != nil && watchFence.snapshot && !verified {
 		watchFence.snapshot = false
 		watchFence.inputs = nil
 		if err := watchFence.captureInputs(ctx); err != nil {
@@ -809,14 +809,11 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if afterRead != nil {
 		afterRead()
 	}
-	if !g.comparisonReplacementPolicyUnchanged(ctx, repo) {
-		return fail()
-	}
 	checkOld, checkCurrent, err := g.comparisonPair(ctx, repo, request)
 	if err != nil || checkOld != old || checkCurrent != current {
 		return fail()
 	}
-	if watchFence == nil || !watchFence.snapshot {
+	if !verified {
 		checkFiles, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
 		if err != nil {
 			return fail()
@@ -861,7 +858,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	identity, _ := json.Marshal(acdCaptureIdentity(result))
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
 	result.WatchBaseline, err = watchFence.finish(ctx)
-	if err != nil || ctx.Err() != nil {
+	// A verified pair skipped the second discovery, so it needs the baseline.
+	if err != nil || ctx.Err() != nil || verified && result.WatchBaseline == nil {
 		return fail()
 	}
 	// Raw reads verified originals from the revision first. Once patches and
