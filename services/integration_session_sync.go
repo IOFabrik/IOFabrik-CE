@@ -229,10 +229,8 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 				return false, fmt.Errorf("%s", failure)
 			}
 			projects, err := prepared.rebuilds(s.git.forMergeRead(), repo, tree, session.branches())
-			if err != nil {
-				return false, fmt.Errorf(unreadableACD)
-			}
-			waiting = len(projects) != 0
+			// After a failed check the engineer decides what to save.
+			waiting = err != nil || len(projects) != 0
 		}
 		if waiting {
 			if err := s.store.save(*session); err != nil {

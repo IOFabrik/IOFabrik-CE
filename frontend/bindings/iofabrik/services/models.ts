@@ -483,7 +483,8 @@ export class ACDRebuild {
 
 /**
  * ACDRebuildPlan lists the projects in one merge result that need a new ACD.
- * Tree identifies the exact files to build from.
+ * Tree identifies the exact files to build from. After a failed check it is set
+ * only if the merged files are known, so they can be saved without a new ACD.
  */
 export class ACDRebuildPlan {
     "success": boolean;
@@ -3428,6 +3429,7 @@ export class IntegrationSessionSnapshot {
     "canFinish": boolean;
     "canShare": boolean;
     "cancelAction": string;
+    "unsavedAcds"?: string;
     "sessionId": string;
     "state": string;
     "message": string;

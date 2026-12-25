@@ -129,6 +129,108 @@ func TestSavedRebuildStopsBeforeItReplacesFiles(t *testing.T) {
 	}
 }
 
+// Large ACDs take time to store, so the engineer can save one in Studio 5000
+// after IOFabrik checked the project.
+func TestSavedRebuildKeepsAnACDSavedMeanwhile(t *testing.T) {
+	builder := rebuildTestService(t)
+	repo, git := mergedWithoutACD(t, false)
+	head := revParse(t, repo, "HEAD")
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	t.Setenv("REBUILD_ACD", filepath.Join(repo, rebuildACD))
+	wrapLocalMergeGit(t, `#!/bin/sh
+if [ "$1" = commit-tree ]; then printf 'newer ACD' > "$REBUILD_ACD"; fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+	result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD)
+	if result.Success || !strings.Contains(result.Error, "Line.ACD changed") || strings.Contains(result.Error, "Discard all") {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, rebuildACD)); err != nil || string(data) != "newer ACD" {
+		t.Fatalf("the ACD that the engineer saved was replaced: %q, %v", data, err)
+	}
+	if revParse(t, repo, "HEAD") != head || strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")) != "M "+rebuildACD {
+		t.Fatalf("other files changed: %s", runGitOutput(t, repo, "status", "--porcelain"))
+	}
+}
+
+// Nobody can tell whether a file changed while another program locks it, so the
+// message must not say that it did.
+func TestSavedRebuildNamesALockedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not stop reads")
+	}
+	builder := rebuildTestService(t)
+	repo, git := mergedWithoutACD(t, false)
+	head, acd := revParse(t, repo, "HEAD"), filepath.Join(repo, rebuildACD)
+	saved, err := os.ReadFile(acd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	t.Setenv("REBUILD_ACD", acd)
+	wrapLocalMergeGit(t, `#!/bin/sh
+if [ "$1" = commit-tree ]; then chmod 0000 "$REBUILD_ACD"; fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+	result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD)
+	if err := os.Chmod(acd, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result.Success || !strings.Contains(result.Error, "Close Line.ACD in all programs") {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if data, err := os.ReadFile(acd); err != nil || string(data) != string(saved) {
+		t.Fatalf("the locked ACD was replaced: %q, %v", data, err)
+	}
+	if status := strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")); revParse(t, repo, "HEAD") != head || status != "" {
+		t.Fatalf("other files changed: %s", status)
+	}
+}
+
+// Another program can lock a file right after Git replaced it. Nothing can put
+// that file back, so the engineer must know that the project is not complete.
+func TestSavedRebuildSaysThatFilesStayReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not stop reads")
+	}
+	for _, test := range []struct{ name, after string }{
+		{"locked after Git replaced it", `chmod 0000 "$REBUILD_REPO/Line.ACD"`},
+		{"locked beside a file that changed meanwhile", `printf 'newer ACD' > "$REBUILD_REPO/Line.ACD"; chmod 0000 "$REBUILD_REPO/Line.preview/manifest.json"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			builder := rebuildTestService(t)
+			repo, git := mergedWithoutACD(t, false)
+			head, content := revParse(t, repo, "HEAD"), filepath.Join(repo, "Line.preview")
+			plan := git.PlanSavedRebuild(repo, rebuildACD)
+			if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+				t.Fatal(built)
+			}
+			// Git replaces the ACD first, then fails on the preview.
+			if err := os.Chmod(content, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(content, 0700) })
+			t.Setenv("REBUILD_REPO", repo)
+			wrapLocalMergeGit(t, `#!/bin/sh
+"$MERGE_REVIEW_GIT" "$@"
+code=$?
+case "$*" in *"merge --ff-only"*) `+test.after+` ;; esac
+exit $code
+`)
+			result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD)
+			if result.Success || revParse(t, repo, "HEAD") != head || !strings.Contains(result.Error, "may already be replaced") || !strings.Contains(result.Error, "Discard all changes") {
+				t.Fatalf("the message hides replaced files: %+v", result)
+			}
+		})
+	}
+}
+
 func TestSavedRebuildKeepsASaveMadeMeanwhile(t *testing.T) {
 	builder := rebuildTestService(t)
 	repo, git := mergedWithoutACD(t, false)
@@ -166,6 +268,11 @@ func TestSavedRebuildKeepsAnACDOutsideGitBesideTheOriginal(t *testing.T) {
 	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
 		t.Fatal(built)
 	}
+	allow := refuseNewFiles(t, repo)
+	if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); result.Success || !strings.Contains(result.Error, "could not be saved in the project folder") || revParse(t, repo, "HEAD") != merge {
+		t.Fatalf("saved a preview without its ACD: %+v", result)
+	}
+	allow()
 	saved := refuseCommitAndListACDs(t, repo)
 	if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); result.Success || revParse(t, repo, "HEAD") != merge {
 		t.Fatalf("the hook did not refuse the commit: %+v", result)
@@ -182,6 +289,29 @@ func TestSavedRebuildKeepsAnACDOutsideGitBesideTheOriginal(t *testing.T) {
 			t.Fatalf("%s = %q, %v", name, data, err)
 		}
 	}
+	// The files match their record now, but the original ACD is still older.
+	requireRebuilt := func(want string) {
+		t.Helper()
+		if got, err := git.FindRebuiltACD(repo, rebuildACD); err != nil || got != want {
+			t.Fatalf("rebuilt ACD = %q, want %q: %v", got, want, err)
+		}
+	}
+	if marked := savedMarks(t, git, repo); len(marked) != 0 {
+		t.Fatalf("the rebuilt ACD is still marked: %+v", marked)
+	}
+	writeActionFile(t, repo, "Line-rebuilt-2.ACD", []byte("an earlier rebuild"))
+	requireRebuilt("Line-rebuilt.ACD")
+	built, err := os.ReadFile(filepath.Join(repo, "Line-rebuilt.ACD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, repo, rebuildACD, built)
+	requireRebuilt("")
+	writeActionFile(t, repo, rebuildACD, []byte("only ACD"))
+	if err := os.Remove(filepath.Join(repo, "Line-rebuilt.ACD")); err != nil {
+		t.Fatal(err)
+	}
+	requireRebuilt("")
 }
 
 func TestSavedRebuildIsNotOfferedWhenItCannotBeSaved(t *testing.T) {
@@ -205,6 +335,21 @@ func TestSavedRebuildNamesChangesThatOnlyTheACDContains(t *testing.T) {
 	plan := git.PlanSavedRebuild(repo, rebuildACD)
 	if !plan.Success || !reflect.DeepEqual(plan.Projects[0].Unchecked, []string{uncheckedNewerACD}) {
 		t.Fatalf("unexpected plan: %+v", plan)
+	}
+}
+
+// One merged branch saved its ACD again without a new preview. Its last change to
+// the project files still matches the older ACD, so only the merged tip shows it.
+func TestSavedRebuildChecksTheMergedVersions(t *testing.T) {
+	repo, git := mergedWithoutACD(t, true)
+	runGitCmd(t, repo, "switch", "--quiet", "feature")
+	commitFileAt(t, repo, rebuildACD, "later save", "save the ACD only")
+	runGitCmd(t, repo, "update-ref", "refs/heads/main", strings.TrimSpace(
+		runGitOutput(t, repo, "commit-tree", "main^{tree}", "-p", "main~1", "-p", "feature", "-m", "Merge change request")))
+	runGitCmd(t, repo, "switch", "--quiet", "main")
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if !plan.Success || !reflect.DeepEqual(plan.Projects[0].Unchecked, []string{uncheckedMissingFiles}) {
+		t.Fatalf("changes that only a merged ACD contains were not named: %+v", plan)
 	}
 }
 

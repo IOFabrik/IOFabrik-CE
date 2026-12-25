@@ -33,6 +33,18 @@ func TestPreviewHelperUpgradeIgnoresPreviousVersionCache(t *testing.T) {
 	}
 }
 
+// Without this match IOFabrik refuses every helper, and no preview or ACD can be
+// generated. Pin the release of the helper version that the app requires.
+func TestPinnedPreviewHelperIsTheRequiredVersion(t *testing.T) {
+	var pinned previewHelperPayload
+	if err := json.Unmarshal(previewHelperManifest, &pinned); err != nil {
+		t.Fatal(err)
+	}
+	if pinned.Version != ldsdkprotocol.HelperVersion {
+		t.Fatalf("preview-helper-manifest.json pins helper %s, but the app requires %s", pinned.Version, ldsdkprotocol.HelperVersion)
+	}
+}
+
 func TestPreviewHelperRejectsTamperedCurrentPayload(t *testing.T) {
 	root := t.TempDir()
 	installTestPreviewHelper(t, root)

@@ -308,6 +308,17 @@ export function EnsureOriginLFSForRef(repoPath: string, ref: string): $Cancellab
 }
 
 /**
+ * FindRebuiltACD names the new ACD that a rebuild saved beside an ACD that Git
+ * does not track. The project files were generated from the new ACD, so a preview
+ * of the original replaces them. It returns no name if the original matches the
+ * project files. It cannot tell an older original from one that the engineer
+ * replaced with the new ACD and then changed, so only the engineer can decide.
+ */
+export function FindRebuiltACD(repoPath: string, project: string): $CancellablePromise<string> {
+    return $Call.ByID(689073378, repoPath, project);
+}
+
+/**
  * GetCommitGraph returns commits with parent references and branch/tag info for graph visualization
  */
 export function GetCommitGraph(repoPath: string, limit: number): $CancellablePromise<$models.CommitGraphResult> {

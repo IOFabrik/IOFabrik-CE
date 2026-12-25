@@ -206,7 +206,10 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
-		saved, undo := saveOutsideGit(draft.repoPath, outside)
+		saved, undo, failure := saveOutsideGit(draft.repoPath, outside)
+		if failure != "" {
+			return localMergeStatus("blocked", "acd_unavailable", failure)
+		}
 		if !draft.advanceTarget(runner, message, result) {
 			undo()
 			if status = s.checkLocalMerge(draft, tree); status.State != "ready" {

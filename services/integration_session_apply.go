@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -416,6 +417,35 @@ func (s *IntegrationSessionService) checkpointCheckout(session *integrationSessi
 	return nil
 }
 
+// saveOutsideACDs writes the new ACDs that the saved merge describes but Git does
+// not track. After a failure the session keeps them, so Sync can try again.
+func (session *integrationSession) saveOutsideACDs() (failure string) {
+	for project, acd := range session.OutsideACDs {
+		if _, err := os.Stat(acd); os.IsNotExist(err) {
+			// IOFabrik removes old builds. Waiting for one would block Sync forever.
+			delete(session.OutsideACDs, project)
+			session.ACDNotice += fmt.Sprintf(" The new ACD of %s is no longer available.", path.Base(project))
+		}
+	}
+	saved, _, failure := saveOutsideGit(session.OpenProjectPath, session.OutsideACDs)
+	if failure != "" {
+		return "The merge is saved on this computer, but it is not complete. " + failure
+	}
+	session.ACDNotice += saved
+	session.OutsideACDs = nil
+	return ""
+}
+
+// unsavedACDs names the new ACDs that are not in the project folder yet. After a
+// saved merge, the engineer can close the review without them.
+func (session integrationSession) unsavedACDs() string {
+	names := []string{}
+	for _, project := range slices.Sorted(maps.Keys(session.OutsideACDs)) {
+		names = append(names, path.Base(project))
+	}
+	return strings.Join(names, ", ")
+}
+
 func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string, verified ...string) OperationResult {
 	if session.restoreOnly() {
 		return failedOp(reviewChanged)
@@ -486,8 +516,8 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	} else {
 		// A new file before the commit would look like an edit of the review.
 		// Recovery saves these files if the app stops before the next store.save.
-		saved, _ := saveOutsideGit(repo, session.OutsideACDs)
-		message += saved
+		session.Error = session.saveOutsideACDs()
+		message += session.ACDNotice
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {

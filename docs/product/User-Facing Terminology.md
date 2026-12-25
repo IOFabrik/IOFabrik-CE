@@ -13,6 +13,7 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | **Restore** in a History file row | `git restore --source=<snapshot> --worktree -- <file>` | `GitService.RestoreFileAtCommit()` | Restore exact historical contents for review before saving; blocked if that file has unsaved changes. Missing historical paths and restoration across renames are out of scope. |
 | **Sync** | Bring in shared changes and share saved work on the same branch. | `ProgressService.SyncWithProgress()` | Save changes before Sync. Confirm first publication. After a conflict review, save the result locally before sharing it. |
 | **Keep local** | Close a saved Sync without sharing. | `IntegrationSessionService.CancelSession(id, "saved")` | The saved result stays on this computer. |
+| **Close without ACD** | Close a saved Sync whose new ACD could not be written. | `IntegrationSessionService.CancelSession(id, "without-acd")` | Offered only after a failed attempt. Requires confirmation. The merge stays saved, but the new ACD is not. |
 | **Rewind** | Reset to `HEAD` and clean untracked files | `GitService.ResetHardHead()` | Discard uncommitted work and return to the last saved snapshot. Requires confirmation. |
 | **Undo last save** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Remove the latest save and keep its changes staged for editing. Requires confirmation. |
 | **Discard All** | Unstage, restore tracked files, and clean untracked files | `GitService.DiscardAll()` | Permanently remove local changes |
