@@ -231,6 +231,69 @@ exit $code
 	}
 }
 
+// Git needs longer than the default limit to replace a large ACD on a busy
+// computer. Stopping it halfway leaves replaced files behind.
+func TestSavedRebuildWaitsForASlowGit(t *testing.T) {
+	builder := rebuildTestService(t)
+	repo, git := mergedWithoutACD(t, false)
+	plan := git.PlanSavedRebuild(repo, rebuildACD)
+	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	git.runner.Timeout = 5 * time.Second
+	wrapLocalMergeGit(t, `#!/bin/sh
+case "$*" in *"merge --ff-only"*) sleep 6 ;; esac
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+	if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); !result.Success {
+		t.Fatalf("Git was stopped while it saved the rebuild: %+v", result)
+	}
+	requireSavedPair(t, repo, "HEAD")
+}
+
+// Git moves the branch after it replaced all files, and can still fail then, for
+// example in a hook. The rebuild is saved, so nothing may undo it.
+func TestSavedRebuildIsSavedWhenGitFailsAfterTheCommit(t *testing.T) {
+	for _, test := range []struct {
+		name, message string
+		project       func(t *testing.T) (string, *GitService)
+	}{
+		{"ACD in Git", "Rebuilt Line.ACD saved.", func(t *testing.T) (string, *GitService) { return mergedWithoutACD(t, false) }},
+		{"ACD outside Git", "Line-rebuilt.ACD", func(t *testing.T) (string, *GitService) {
+			repo := newFeatureBranchRepo(t)
+			writeActionFile(t, repo, ".gitignore", []byte("*.ACD\n"))
+			saveProject(t, repo, "only ACD", map[string]string{"Tags/Speed.xml": tagXML("Speed", "1")})
+			commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "merge without a new ACD")
+			return repo, NewGitService()
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			builder := rebuildTestService(t)
+			repo, git := test.project(t)
+			merge := revParse(t, repo, "HEAD")
+			plan := git.PlanSavedRebuild(repo, rebuildACD)
+			if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+				t.Fatal(built)
+			}
+			wrapLocalMergeGit(t, `#!/bin/sh
+case "$*" in *"merge --ff-only"*) "$MERGE_REVIEW_GIT" "$@"; exit 1 ;; esac
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+			if result := git.SaveRebuiltACD(repo, plan.Tree, rebuildACD); !result.Success || !strings.Contains(result.Message, test.message) {
+				t.Fatalf("a saved rebuild was reported as not saved: %+v", result)
+			}
+			if status := strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")); revParse(t, repo, "HEAD~1") != merge || status != "" {
+				t.Fatalf("the saved rebuild was changed: %s", status)
+			}
+			if plan.Projects[0].InGit {
+				requireSavedPair(t, repo, "HEAD")
+			} else if _, err := os.Stat(filepath.Join(repo, "Line-rebuilt.ACD")); err != nil {
+				t.Fatalf("the new ACD beside the original was removed: %v", err)
+			}
+		})
+	}
+}
+
 func TestSavedRebuildKeepsASaveMadeMeanwhile(t *testing.T) {
 	builder := rebuildTestService(t)
 	repo, git := mergedWithoutACD(t, false)

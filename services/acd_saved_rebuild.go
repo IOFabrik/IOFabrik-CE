@@ -111,6 +111,8 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 		return failedOp(guardErr.Error())
 	}
 	defer finishWrite()
+	// This runner belongs to this save only. Git replaces a whole project here.
+	g.runner.Timeout = integrationGitTimeout
 	runner := g.runner.forMergeRead()
 	// The new commit follows the save that is checked here, never a later one.
 	head := localMergeRevision(runner, repoPath, "HEAD", "commit")
@@ -139,15 +141,20 @@ func (g *GitService) SaveRebuiltACD(repoPath, tree, project string) OperationRes
 	if failure != "" {
 		return failedOp(failure)
 	}
+	rebuilt := strings.TrimSpace(commit.Stdout)
 	// A fast-forward refuses to replace files that changed after the check.
 	merged := g.runner.forGitOperation().RunGit(repoPath, "-c", mergeOptionsKey(localMergeHead(runner, repoPath))+"=",
-		"merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", strings.TrimSpace(commit.Stdout))
+		"merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", rebuilt)
 	if !merged.Success {
-		undo()
-		if localMergeRevision(runner, repoPath, "HEAD", "commit") != head {
+		switch localMergeRevision(runner, repoPath, "HEAD", "commit") {
+		case rebuilt: // Git moves the branch last, so all files are replaced.
+		case head:
+			undo()
+			return failedOp(g.restoreProject(repoPath, project, result))
+		default:
+			undo()
 			return failedOp(outdated) // Git refuses before it changes any file.
 		}
-		return failedOp(g.restoreProject(repoPath, project, result))
 	}
 	return successOp(fmt.Sprintf("Rebuilt %s saved.", name) + saved)
 }

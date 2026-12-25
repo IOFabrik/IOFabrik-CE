@@ -52,9 +52,10 @@ type IntegrationSessionSnapshot struct {
 	UpdatedAt        int64          `json:"updatedAt"`
 }
 
-// integrationGitTimeout bounds every git call this service makes. Preparation
-// materializes a whole tree and merges it, and Finish writes that tree into the
-// user's project, so the 30-second default is wrong for a large LFS project.
+// integrationGitTimeout bounds every git call this service makes, and every git
+// call that saves a rebuilt ACD. Preparation materializes a whole tree and merges
+// it, and Finish writes that tree into the user's project, so the 30-second
+// default is wrong for a large LFS project.
 const integrationGitTimeout = 5 * time.Minute
 
 type IntegrationSessionService struct {

@@ -336,11 +336,14 @@ for example without a branch or during a Sync review. The screen plans again
 after each status refresh, and a different tree makes the built ACD outdated.
 `SaveRebuiltACD` requires a project without unsaved changes and an ACD that no
 program has open. It then saves the ACD and its preview as one new commit on top
-of the commit that it checked. A save made meanwhile stops it. If Git stops while
-it replaces files, IOFabrik restores the files that Git wrote or removed. A file
-that the engineer changed meanwhile stays as it is. If another program stops
-IOFabrik from restoring a file, the message says that some files may already be
-replaced and how to return to the last save.
+of the commit that it checked. A save made meanwhile stops it. Git gets five
+minutes for this, as in Sync, because a large ACD can take longer than the default
+limit. If Git fails, IOFabrik first checks the branch. Git moves the branch after
+it replaced all files, so a branch at the new commit means that the rebuild is
+saved. If Git stops while it replaces files, IOFabrik restores the files that Git
+wrote or removed. A file that the engineer changed meanwhile stays as it is. If
+another program stops IOFabrik from restoring a file, the message says that some
+files may already be replaced and how to return to the last save.
 
 To check for missing files, IOFabrik finds the commit that last changed the
 project files. A merge commit records both merged versions, which are its
