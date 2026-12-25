@@ -156,7 +156,7 @@ describe('selected ACD content', () => {
     'renders %s with exported attributes and explicit default values', async kind => {
       mocks.declaration.mockResolvedValue({
         model: { kind, value: { name: 'Demand', dataType: 'DINT', usage: 'Input', comments: [], defaultValue: '12',
-          defaultData: { format: 'Decorated', values: [{ kind: 'atomic', dataType: 'DINT', value: '12' }] } } },
+          defaultData: [{ format: 'Decorated', values: [{ kind: 'atomic', dataType: 'DINT', value: '12' }] }] } },
         sourceElements: [element('Parameter', '/Parameter[1]', { Name: 'Demand', ExportedMarker: kind })],
         sourceElementPath: '/Parameter[1]', sourceIndexComplete: false, diagnostics: [],
       });
