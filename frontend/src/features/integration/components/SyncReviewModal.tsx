@@ -50,12 +50,14 @@ export default function SyncReviewModal(): JSX.Element | null {
             : 'The sharing destination could not be verified. Choose Keep local, then start a new Sync to check where to share this work.'}
         </AlertDialogDescription>
       </AlertDialogHeader>
-      {readError && <p role="alert" className="text-sm text-theme-error">
-        {readError} <Button size="sm" onClick={() => void refresh()}>Refresh review</Button>
-      </p>}
-      {!readError && (error || session.error) && <p role="alert" className="text-sm text-theme-error">{error || session.error}</p>}
-      {session.unsavedAcds && <Button size="sm" variant="secondary" className="self-start" disabled={isBusy || Boolean(readError)}
-        onClick={() => setClosing(true)}>Close without the new ACD…</Button>}
+      {(readError || error || session.error || session.unsavedAcds) && <div className="flex flex-col items-start gap-3 px-6 pb-4 text-sm">
+        {readError && <p role="alert" className="text-theme-error">
+          {readError} <Button size="sm" onClick={() => void refresh()}>Refresh review</Button>
+        </p>}
+        {!readError && (error || session.error) && <p role="alert" className="text-theme-error">{error || session.error}</p>}
+        {session.unsavedAcds && <Button size="sm" variant="secondary" disabled={isBusy || Boolean(readError)}
+          onClick={() => setClosing(true)}>Close without the new ACD…</Button>}
+      </div>}
       <AlertDialogFooter>
         <Button variant="ghost" disabled={isBusy} onClick={closeReview}>Close</Button>
         <Button variant="secondary" disabled={isBusy || Boolean(readError)} onClick={() => void complete('saved')}>Keep local</Button>
