@@ -4,6 +4,10 @@ import { ProjectCapturedACDPreviewXML, ProjectCapturedACDPreviewXMLChunk } from 
 import { ACDPreviewXMLProjectionRequest, type ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { relativePreviewPath } from './acd-comparison-path';
 
+/** A merge review can show merged files that no ACD contains yet. Every other unverified preview stays refused. */
+export const hasReadablePreview = ({ state, status }: Pick<ACDComparisonRevision, 'state' | 'status'>): boolean =>
+  state === 'present' && (status === 'verified' || status === 'merged');
+
 const maxHeaderBytes = 16 * 1024;
 // Wails limits an assembled request to 64 MiB. Keep complete base64 groups in each call.
 const projectionChunkSize = 16 * 1024 * 1024;

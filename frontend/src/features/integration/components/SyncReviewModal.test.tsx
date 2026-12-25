@@ -4,7 +4,7 @@ import SyncReviewModal from './SyncReviewModal';
 
 const state = vi.hoisted(() => ({
   session: { sessionId: 'abc', canShare: true, cancelAction: 'saved', state: 'updated', updateKind: 'default-sync', sourceBranch: 'release',
-    shareDestination: 'publish/stable', destinationOid: 'abc', error: '' },
+    shareDestination: 'publish/stable', destinationOid: 'abc', error: '', unsavedAcds: '' },
   isBusy: false, closeReview: vi.fn(), continueSync: vi.fn(), cancelReview: vi.fn(),
 }));
 
@@ -18,6 +18,7 @@ describe('Saved Sync result', () => {
     state.session.canShare = true;
     state.session.destinationOid = 'abc';
     state.session.shareDestination = 'publish/stable';
+    state.session.unsavedAcds = '';
     state.continueSync.mockResolvedValue({ success: true, message: 'Shared' });
     state.cancelReview.mockResolvedValue({ success: true, message: 'Kept locally' });
   });
@@ -66,6 +67,21 @@ describe('Saved Sync result', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep local' }));
     expect(state.cancelReview).toHaveBeenCalledWith('saved');
     expect(state.continueSync).not.toHaveBeenCalled();
+  });
+
+  it('closes without an ACD that cannot be saved only after a confirmation', async () => {
+    const { rerender } = render(<SyncReviewModal />);
+    expect(screen.queryByRole('button', { name: /without/ })).not.toBeInTheDocument();
+    state.session.unsavedAcds = 'Line.ACD';
+    rerender(<SyncReviewModal />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close without the new ACD…' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('will not contain the new ACD of Line.ACD');
+    fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    expect(screen.getByRole('button', { name: 'Keep local' })).toBeEnabled();
+    expect(state.cancelReview).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close without the new ACD…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close without ACD' }));
+    await waitFor(() => expect(state.cancelReview).toHaveBeenCalledExactlyOnceWith('without-acd'));
   });
 
   it('never offers sharing during review', () => {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -284,6 +285,56 @@ func refuseCommitAndListACDs(t *testing.T, repo string) (check func()) {
 	}
 }
 
+// refuseNewFiles makes the project folder refuse new files until allow is called.
+func refuseNewFiles(t *testing.T, repo string) (allow func()) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only folder still accepts new files")
+	}
+	allow = func() { _ = os.Chmod(repo, 0700) }
+	t.Cleanup(allow)
+	if err := os.Chmod(repo, 0500); err != nil {
+		t.Fatal(err)
+	}
+	return allow
+}
+
+// A crash can repeat a save, and the second file would look like another build.
+func TestRebuiltACDIsSavedOnce(t *testing.T) {
+	root := t.TempDir()
+	built := filepath.Join(t.TempDir(), "built.ACD")
+	if err := os.WriteFile(built, []byte("built"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, root, "Line-rebuilt.ACD", []byte("another build"))
+	outside := map[string]string{rebuildACD: built}
+	for range 2 {
+		message, undo, failure := saveOutsideGit(root, outside)
+		if failure != "" || !strings.Contains(message, "Line-rebuilt-2.ACD") {
+			t.Fatalf("message = %q, failure = %q", message, failure)
+		}
+		defer undo()
+	}
+	files, err := filepath.Glob(filepath.Join(root, "*"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("the same ACD was saved twice: %v, %v", files, err)
+	}
+	// Undo belongs to the save that created the file.
+	_, undo, _ := saveOutsideGit(root, outside)
+	undo()
+	if _, err := os.Stat(filepath.Join(root, "Line-rebuilt-2.ACD")); err != nil {
+		t.Fatalf("undo removed a file from an earlier save: %v", err)
+	}
+	// One missing ACD keeps the others out of the project folder too.
+	outside = map[string]string{"Alpha.ACD": built, "Beta.ACD": built + ".missing"}
+	if message, _, failure := saveOutsideGit(root, outside); message != "" || !strings.Contains(failure, "Beta.ACD") {
+		t.Fatalf("message = %q, failure = %q", message, failure)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Alpha-rebuilt.ACD")); !os.IsNotExist(err) {
+		t.Fatalf("a failed save left a file: %v", err)
+	}
+}
+
 func TestLocalMergeSavesAnUntrackedACDBesideTheOriginal(t *testing.T) {
 	builder, repo := rebuildTestService(t), newFeatureBranchRepo(t)
 	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
@@ -300,6 +351,12 @@ func TestLocalMergeSavesAnUntrackedACDBesideTheOriginal(t *testing.T) {
 	if built := builder.BuildACD(repo, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
 		t.Fatal(built)
 	}
+	allow := refuseNewFiles(t, repo)
+	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.Reason != "acd_unavailable" ||
+		!strings.Contains(result.Message, "could not be saved in the project folder") || revParse(t, repo, "main") != review.TargetRevision {
+		t.Fatalf("merged a preview without its ACD: %+v", result)
+	}
+	allow()
 	saved := refuseCommitAndListACDs(t, repo)
 	if result := s.ApplyLocalMergeReview(repo, review.ID, nil, rebuildACD); result.State == "applied" {
 		t.Fatal("the hook did not refuse the commit")

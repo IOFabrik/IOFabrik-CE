@@ -133,7 +133,9 @@ export function captureReviewComparisons(repoPath: string, file: ReviewFile, sub
         return comparison;
       }
       if (file.format === 'acd') {
-        const capture = await receiveACDComparison(await read(CaptureACDComparison(repoPath, pair)), signal);
+        // Only a merge that is still open can show files that no ACD contains yet.
+        const mergedFrom = file.merged && (subject.kind === 'merge' || subject.kind === 'sync') ? file.incoming.ref : undefined;
+        const capture = await receiveACDComparison(await read(CaptureACDComparison(repoPath, { ...pair, mergedFrom })), signal);
         if (capture.hasError) return { ...comparison, error: capture.error || 'Could not load the captured comparison.' };
         request.capture = { kind: 'acd', value: capture };
         return { ...comparison, rawAvailable: hasRawACDComparison(capture) };

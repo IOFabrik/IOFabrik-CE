@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"iofabrik/internal/acdpair"
 )
@@ -37,7 +38,8 @@ type ACDRebuild struct {
 }
 
 // ACDRebuildPlan lists the projects in one merge result that need a new ACD.
-// Tree identifies the exact files to build from.
+// Tree identifies the exact files to build from. After a failed check it is set
+// only if the merged files are known, so they can be saved without a new ACD.
 type ACDRebuildPlan struct {
 	OperationResult
 	Tree     string       `json:"tree"`
@@ -254,6 +256,64 @@ func (s *projectSides) verified(side int, source string) (ok, filesNewer bool) {
 	return false, !missing && !errors.Is(err, acdpair.ErrSourceMismatch) && acdpair.VerifyManifest(manifest) == nil
 }
 
+// verified reports whether both merged versions of a project match their ACDs.
+// The files of a review share one merge, so the checks take turns.
+func (p *preparedMerge) verified(source string) bool {
+	p.checking.Lock()
+	defer p.checking.Unlock()
+	currentOK, _ := p.projects.verified(0, source)
+	incomingOK, _ := p.projects.verified(1, source)
+	return currentOK && incomingOK
+}
+
+func (p *preparedMerge) conflictsIn(root string) bool {
+	for _, conflict := range p.Conflicts {
+		if slices.ContainsFunc(conflict.paths, func(name string) bool { return strings.HasPrefix(name, root+"/") }) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewedMerge keeps the last merge that a review showed. A review opens its
+// files one at a time, and all of them need the same merge of the same commits.
+type reviewedMerge struct {
+	mu        sync.Mutex
+	key, tree string
+	merge     *preparedMerge
+}
+
+// repeat repeats the merge that a review shows, so that only its exact
+// result can appear without a matching ACD. It returns the tree to show. Files
+// with a conflict keep the target's version there, because the merge result
+// holds conflict markers. Without that proof, the result stays as requested.
+func (r *reviewedMerge) repeat(runner *CommandRunner, repo, target, source, result string) (*preparedMerge, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := strings.Join([]string{normalizeRepositoryKey(repo), target, source, result}, "\x00")
+	// No commit contains the tree to show, so Git can remove it.
+	if r.key == key && localMergeRevision(runner, repo, r.tree, "tree") != "" {
+		return r.merge, r.tree
+	}
+	p, err := prepareTree(runner, repo, target, source, "")
+	if err != nil || p.Tree != result {
+		return nil, result
+	}
+	if _, err := p.sides(runner, repo); err != nil {
+		return nil, result
+	}
+	choices := make([]LocalMergeChoice, 0, len(p.Conflicts))
+	for name := range p.Conflicts {
+		choices = append(choices, LocalMergeChoice{Path: name, Side: "current"})
+	}
+	tree, failure := p.resolveTree(runner, repo, choices, nil)
+	if failure != "" {
+		return nil, result
+	}
+	r.key, r.tree, r.merge = key, tree, p
+	return p, tree
+}
+
 // source returns the ACD path of a side's generated preview. A project that only
 // this side moved has no version on the other side to compare it with.
 func (s *projectSides) source(side int, root string) string {
@@ -400,7 +460,7 @@ func (p *preparedMerge) plan(runner *CommandRunner, repo, tree string, names [2]
 	projects, err := p.rebuilds(runner, repo, tree, names)
 	entries, ok := readLocalMergeTree(runner, repo, tree)
 	if err != nil || !ok {
-		return ACDRebuildPlan{OperationResult: failedOp(unreadableACD)}
+		return ACDRebuildPlan{OperationResult: failedOp(unreadableACD), Tree: tree}
 	}
 	for i := range projects {
 		projects[i].searchDeletedNames(runner, repo, tree, p.projects, entries)

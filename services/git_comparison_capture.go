@@ -29,6 +29,9 @@ type FileComparisonRequest struct {
 	Status       string `json:"status"`
 	OldRef       string `json:"oldRef"`
 	NewRef       string `json:"newRef"`
+	// MergedFrom is the commit that a Local Merge or Sync review merges into
+	// OldRef. NewRef is then the merge result, which is not saved yet.
+	MergedFrom string `json:"mergedFrom,omitempty"`
 }
 
 // ComparisonRevision distinguishes readable empty files, proven absence, and failed reads.

@@ -227,6 +227,28 @@ merge stays available, in line with the optional-preview policy above.
 If IOFabrik cannot read a branch for these checks, for example because it has too
 many files, the merge keeps the result that Git prepared.
 
+### Reviewing the merged files
+
+The merged files match no manifest until the ACD is rebuilt. Local Merge
+and Sync still show them in **Pretty**, with a notice that they are not checked
+against an ACD yet. The review sends the incoming commit as `mergedFrom`, and
+`CaptureACDComparison` returns the status `merged` only if:
+
+- Merging the two commits again gives exactly the requested tree.
+- The preview on each branch matches its manifest and its ACD.
+
+The app keeps the last merge that passed the first check, because every file of
+a review needs the same one.
+
+If either check fails, the preview is refused like any other unverified preview,
+and **Raw** stays available. Change Requests, Restore, History, working changes
+and ordinary previews never send `mergedFrom`, so they still refuse these files.
+
+The comparison shows a file with a conflict as it is on the receiving branch,
+because the merge result holds conflict markers. The notice says so. The conflict
+itself is reviewed in its own comparison. If the merged files are exactly the
+incoming project, the comparison uses the ACD from that branch and shows no notice.
+
 ### Building and saving the ACD
 
 `PreviewGenerationService.BuildACD` builds one project from the files of a Git
@@ -247,8 +269,10 @@ Git LFS.
 
 If Git does not track the ACD, the commit contains only the merged files and
 preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
-replaces an existing file. It writes this file before the commit and removes it
-if the commit is refused, so a saved preview always has its ACD.
+replaces an existing file. If an identical file is already there, for example
+after a crash, IOFabrik keeps that file. It writes the new file before the
+commit and removes it if the commit is refused. If it cannot write the file,
+nothing is saved, so a saved preview always has its ACD.
 
 ### Sync
 
@@ -261,7 +285,22 @@ The review records which ACDs the engineer confirmed. If the save stops after
 the files are fixed, a retry saves the same files and does not need the kept
 build. The decision about the ACD can then change only after **Cancel Sync**. If
 the app stops right after the commit, the next start saves an ACD that Git does
-not track beside the project.
+not track beside the project. If that file cannot be written, the review shows
+the reason, and **Sync** and **Keep local** both try again before they continue.
+They continue without the file if the kept build was removed. The engineer can
+also select **Close without the new ACD…** and confirm. The merge then stays
+saved, but IOFabrik does not offer that rebuild again, because the saved preview
+already describes the new ACD.
+
+The review keeps the message about these files until it closes, so a failed share
+or a restart does not hide it. If the working copy was removed, closing the review
+writes nothing and says that the ACD was not saved.
+
+If IOFabrik cannot check whether a project needs a new ACD, Sync also waits.
+**Save locally** then shows the reason, and the engineer can save without a new
+ACD. A failed check blocks only the rebuild, as in Local Merge. If the review
+itself cannot be read, Sync shows the reason and offers no save.
+
 Before IOFabrik writes files, it checks that no other program has an affected
 ACD open. If one does, no file changes, and the engineer can close it and try
 again.
@@ -285,6 +324,14 @@ change, so each check reads only blobs that it has not seen before.
 replaced, and changes nothing until the engineer confirms. If the check fails,
 Explorer keeps the last mark and **Generate preview** also asks first.
 
+After a rebuild, the project files match the manifest again, but an original ACD
+that Git does not track may still be older. `GitService.FindRebuiltACD` finds the
+`-rebuilt` file whose content matches the manifest, and **Generate preview** on
+the original asks first and names that file. The check needs both files on the
+same computer. It cannot tell an older original from one that the engineer
+replaced with the new ACD and then changed, so the question covers both cases.
+It asks nothing while the original matches the manifest.
+
 **Rebuild ACD** on a marked ACD builds from the current commit and uses the same
 helper, checks and verification screen as Local Merge. `PlanSavedRebuild`
 returns the tree to build from. It refuses a project that cannot be saved now,
@@ -293,10 +340,14 @@ after each status refresh, and a different tree makes the built ACD outdated.
 `SaveRebuiltACD` requires a project without unsaved changes and an ACD that no
 program has open. It then saves the ACD and its preview as one new commit on top
 of the commit that it checked. A save made meanwhile stops it. If Git stops while
-it replaces files, IOFabrik restores the last save.
+it replaces files, IOFabrik restores the files that Git wrote or removed. A file
+that the engineer changed meanwhile stays as it is. If another program stops
+IOFabrik from restoring a file, the message says that some files may already be
+replaced and how to return to the last save.
 
 To check for missing files, IOFabrik finds the commit that last changed the
-project files. A merge commit records both merged versions. A squash merge does
+project files. A merge commit records both merged versions, which are its
+parents, also if a parent changed only the ACD. A squash merge does
 not, and neither does a merged version that did not match its own ACD. In these
 cases the result is **Not fully verified**.
 

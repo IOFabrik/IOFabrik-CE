@@ -166,12 +166,40 @@ describe('Session file review', () => {
     expect(api.FinishRebuiltSession).toHaveBeenLastCalledWith('abc', ['Mixer.ACD']);
     expect(api.FinishRebuiltSession).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    api.PlanSessionRebuild.mockResolvedValueOnce({ success: false, error: 'The file choices changed.' });
-    await press('Save locally');
-    expect(screen.getByRole('alert')).toHaveTextContent('The file choices changed.');
     await press('Save locally');
     await press('Merge without ACD');
     expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
+  });
+
+  it('still saves when the projects cannot be checked', async () => {
+    const merged = { ...clean, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    snapshot({ ...review, selectedPath: merged.path, files: [merged] });
+    api.PlanSessionRebuild.mockResolvedValue({ success: false, tree: 'merged', error: 'The merged projects could not be checked.' });
+    display();
+    const save = await screen.findByRole('button', { name: 'Save locally' });
+    const answer = async (name: string) => {
+      await act(async () => { fireEvent.click(save); });
+      const dialog = within(screen.getByRole('alertdialog'));
+      expect(dialog.getByText(/The merged projects could not be checked/)).toBeVisible();
+      await act(async () => { fireEvent.click(dialog.getByRole('button', { name })); });
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    };
+    await answer('Keep reviewing');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    await answer('Save locally');
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
+  });
+
+  it('offers no save when the review itself cannot be read', async () => {
+    const merged = { ...clean, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    snapshot({ ...review, selectedPath: merged.path, files: [merged] });
+    api.PlanSessionRebuild.mockResolvedValue({ success: false, tree: '', error: 'The project changed outside this review.' });
+    display();
+    const save = await screen.findByRole('button', { name: 'Save locally' });
+    await act(async () => { fireEvent.click(save); });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(await screen.findByText('The project changed outside this review.')).toBeVisible();
+    expect(api.FinishSession).not.toHaveBeenCalled();
   });
 
   it('asks about the ACD when the shared branch changed only that file', async () => {
@@ -302,6 +330,22 @@ describe('Session file review', () => {
     expect(await screen.findByText(`pretty ${xml.path}`)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByText(`raw ${xml.path}`)).toBeVisible();
+  });
+
+  it.each(['merged', 'verified'])('marks only merged project files that no ACD contains: %s', async status => {
+    const path = 'Pump.preview/RSLogix5000Content/Tags/Speed.xml';
+    snapshot({ ...review, selectedPath: path, files: [{ ...clean, path }] });
+    const preview = { previewPath: 'Pump.preview', state: 'present', status: 'verified', error: '' };
+    const xml = { path, state: 'present' };
+    api.CaptureACDComparison.mockReturnValue({ cancelOn: async () => ({
+      oldRevision: preview, newRevision: { ...preview, status, error: status === 'merged' ? 'Not checked against an ACD yet.' : '' },
+      fileDiffs: [{ file: { path }, oldRevision: xml, newRevision: xml, fileDiff: {} }],
+    }) });
+    display();
+    expect(await screen.findByText(`pretty ${path}`)).toBeVisible();
+    expect(screen.queryAllByText('Not checked against an ACD yet.')).toHaveLength(status === 'merged' ? 1 : 0);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.queryAllByText('Not checked against an ACD yet.')).toHaveLength(status === 'merged' ? 1 : 0);
   });
 
   it('requires a separate Raw review when refresh switches PLC files', async () => {

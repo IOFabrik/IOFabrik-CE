@@ -3,6 +3,9 @@ package services
 import (
 	"context"
 	"errors"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -124,6 +127,53 @@ func (g *GitService) GetOutOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
 	slices.SortFunc(projects, func(a, b OutOfDateACD) int { return strings.Compare(a.Project, b.Project) })
 	last.key, last.projects, last.digests = key, projects, digests
 	return projects, nil
+}
+
+// FindRebuiltACD names the new ACD that a rebuild saved beside an ACD that Git
+// does not track. The project files were generated from the new ACD, so a preview
+// of the original replaces them. It returns no name if the original matches the
+// project files. It cannot tell an older original from one that the engineer
+// replaced with the new ACD and then changed, so only the engineer can decide.
+func (g *GitService) FindRebuiltACD(repoPath, project string) (string, error) {
+	if !acdpair.SafeSourcePath(project) {
+		return "", nil
+	}
+	file := filepath.Join(repoPath, filepath.FromSlash(project))
+	beside, err := os.ReadDir(filepath.Dir(file))
+	if err != nil {
+		return "", err
+	}
+	beside = slices.DeleteFunc(beside, func(entry os.DirEntry) bool {
+		return !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), rebuiltStem(project)) || !strings.EqualFold(path.Ext(entry.Name()), ".acd")
+	})
+	if len(beside) == 0 {
+		return "", nil
+	}
+	data, err := previewReadLimited(filepath.Join(repoPath, filepath.FromSlash(acdpair.Preview(project)), acdpair.ManifestName), acdpair.MaxManifestBytes)
+	if comparisonPathAbsent(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var manifest acdpair.Manifest
+	if acdpair.Decode(data, &manifest) != nil || acdpair.VerifyManifest(manifest) != nil {
+		return "", nil // Not a generated record, so it proves nothing about the ACD.
+	}
+	source := manifest.Source.Digest.SHA256
+	if original, err := previewHashFile(file); err != nil || original == source {
+		return "", err
+	}
+	for _, entry := range beside {
+		rebuilt, err := previewHashFile(filepath.Join(filepath.Dir(file), entry.Name()))
+		if err != nil {
+			return "", err
+		}
+		if rebuilt == source {
+			return entry.Name(), nil
+		}
+	}
+	return "", nil
 }
 
 // newerACD reports whether the saved ACD is not the one that its preview was

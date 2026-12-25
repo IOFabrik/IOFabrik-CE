@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -38,6 +39,7 @@ type preparedMerge struct {
 	Kept             []string
 	Undo             bool // Restore reverses a save, so it has no second branch.
 	projects         *projectSides
+	checking         sync.Mutex
 }
 
 // forMergeRead pins local objects without borrowing a caller's private index.

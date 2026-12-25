@@ -364,6 +364,11 @@ export enum ACDPreviewStatus {
     ACDPreviewChanged = "changed",
     ACDPreviewUnreadable = "unreadable",
     ACDPreviewBusy = "busy",
+
+    /**
+     * Merged files of two verified projects. No ACD contains them yet.
+     */
+    ACDPreviewMerged = "merged",
 };
 
 export class ACDPreviewXMLProjectionRequest {
@@ -478,7 +483,8 @@ export class ACDRebuild {
 
 /**
  * ACDRebuildPlan lists the projects in one merge result that need a new ACD.
- * Tree identifies the exact files to build from.
+ * Tree identifies the exact files to build from. After a failed check it is set
+ * only if the merged files are known, so they can be saved without a new ACD.
  */
 export class ACDRebuildPlan {
     "success": boolean;
@@ -1887,6 +1893,12 @@ export class FileComparisonRequest {
     "status": string;
     "oldRef": string;
     "newRef": string;
+
+    /**
+     * MergedFrom is the commit that a Local Merge or Sync review merges into
+     * OldRef. NewRef is then the merge result, which is not saved yet.
+     */
+    "mergedFrom"?: string;
 
     /** Creates a new FileComparisonRequest instance. */
     constructor($$source: Partial<FileComparisonRequest> = {}) {
@@ -3417,6 +3429,7 @@ export class IntegrationSessionSnapshot {
     "canFinish": boolean;
     "canShare": boolean;
     "cancelAction": string;
+    "unsavedAcds"?: string;
     "sessionId": string;
     "state": string;
     "message": string;

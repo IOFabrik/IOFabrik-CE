@@ -30,6 +30,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const [confirm, setConfirm] = useState<{ action: 'draft' | 'restore'; choices: string[] }>();
   const [rebuild, setRebuild] = useState<ACDRebuildPlan>();
   const [planning, setPlanning] = useState(false);
+  const [planError, setPlanError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const [inspected, setInspected] = useState('');
@@ -83,7 +84,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
     setPlanning(true);
     const plan = await planRebuild(...decisions);
     setPlanning(false);
-    if (!plan.success) setError(plan.error || 'Check the project and reopen this review.');
+    // Without a tree the review itself cannot be read, so it cannot be saved either.
+    if (!plan.success) (plan.tree ? setPlanError : setError)(plan.error || 'Could not check whether a project needs a new ACD.');
     else if (plan.projects.length) setRebuild(plan);
     else await finish();
   }
@@ -167,6 +169,21 @@ export default function SessionConflictResolver({ session, renderShell }: {
       closeLabel="Back to review" saving={busy} error={error}
       blockedReason={session.canFinish && !readError ? undefined : readError || review?.error || 'Refresh the review before saving.'}
       onSave={verified => void finish(undefined, undefined, verified)} onClose={() => setRebuild(undefined)} />}
+    {/* A failed check blocks only the rebuild, as in Local Merge. */}
+    {planError && <AlertDialog open onOpenChange={open => { if (!open) setPlanError(''); }}>
+      <AlertDialogContent size="sm">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Save without a new ACD?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {planError} If you save now, an ACD on {subject.currentBranch} may not contain all of the merged changes.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
+          <AlertDialogAction disabled={blocked || !session.canFinish} onClick={() => void finish()}>{subject.actionLabel}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>}
     {confirm && <AlertDialog open onOpenChange={open => { if (!open) setConfirm(undefined); }}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader>

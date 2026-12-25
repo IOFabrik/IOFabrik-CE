@@ -384,41 +384,59 @@ func storeACD(runner *CommandRunner, repo, saved, acd string) (string, error) {
 // saveOutsideGit writes each new ACD beside the project's own ACD, which Git
 // does not track and IOFabrik must not replace. Call it before the commit, so
 // the commit never describes an ACD that the project folder lacks, and call undo
-// if the commit is refused. Sync calls it after the commit, because it can
-// recover. The message is a sentence for the result.
-func saveOutsideGit(root string, outside map[string]string) (message string, undo func()) {
-	var saved []string
-	for _, project := range slices.Sorted(maps.Keys(outside)) {
-		folder := filepath.Join(root, filepath.FromSlash(path.Dir(project)))
-		name, err := saveBeside(folder, project, outside[project])
-		if err != nil {
-			GetDebugLogger().Log(LogLevelError, LogCategoryError, "saveOutsideGit", "Could not save a rebuilt ACD.", LogDetails{Error: err.Error()}, 0)
-			message += fmt.Sprintf(" The new ACD of %s could not be saved in the project folder. Save it from Studio 5000 instead.", path.Base(project))
-			continue
-		}
-		saved = append(saved, filepath.Join(folder, name))
-		message += fmt.Sprintf(" The new ACD is %s in the project folder.", name)
-	}
-	return message, func() {
-		for _, name := range saved {
+// if the commit is refused. Sync calls it after the commit, and shares nothing
+// until it succeeds. The message is a sentence for the result. After a failure,
+// no new file is left.
+func saveOutsideGit(root string, outside map[string]string) (message string, undo func(), failure string) {
+	var created []string
+	undo = func() {
+		for _, name := range created {
 			_ = os.Remove(name)
 		}
 	}
+	for _, project := range slices.Sorted(maps.Keys(outside)) {
+		folder := filepath.Join(root, filepath.FromSlash(path.Dir(project)))
+		name, isNew, err := saveBeside(folder, project, outside[project])
+		if err != nil {
+			GetDebugLogger().Log(LogLevelError, LogCategoryError, "saveOutsideGit", "Could not save a rebuilt ACD.", LogDetails{Error: err.Error()}, 0)
+			undo()
+			return "", undo, fmt.Sprintf("The new ACD of %s could not be saved in the project folder. Check free disk space and your access to this folder, then try again.", path.Base(project))
+		}
+		if isNew {
+			created = append(created, filepath.Join(folder, name))
+		}
+		message += fmt.Sprintf(" The new ACD was saved as %s in the project folder.", name)
+	}
+	return message, undo, ""
 }
 
-func saveBeside(folder, project, acd string) (string, error) {
+func rebuiltStem(project string) string {
+	return strings.TrimSuffix(path.Base(project), path.Ext(project)) + "-rebuilt"
+}
+
+// saveBeside never replaces a file. It keeps an identical file from an earlier
+// attempt, because a retry after a crash must not add a second copy.
+func saveBeside(folder, project, acd string) (name string, isNew bool, err error) {
 	if err := os.MkdirAll(folder, 0755); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := previewPhysicalPath(folder); err != nil {
-		return "", err
+		return "", false, err
 	}
-	stem := strings.TrimSuffix(path.Base(project), path.Ext(project)) + "-rebuilt"
-	name := stem + ".ACD"
-	err := copyNewFile(acd, filepath.Join(folder, name))
-	for number := 2; errors.Is(err, fs.ErrExist) && number < 1000; number++ {
+	digest, err := previewHashFile(acd)
+	if err != nil {
+		return "", false, err
+	}
+	stem := rebuiltStem(project)
+	name = stem + ".ACD"
+	for number := 2; ; number++ {
+		target := filepath.Join(folder, name)
+		if err = copyNewFile(acd, target); !errors.Is(err, fs.ErrExist) || number == 1000 {
+			return name, err == nil, err
+		}
+		if existing, err := previewHashFile(target); err == nil && existing == digest {
+			return name, false, nil
+		}
 		name = fmt.Sprintf("%s-%d.ACD", stem, number)
-		err = copyNewFile(acd, filepath.Join(folder, name))
 	}
-	return name, err
 }

@@ -256,7 +256,7 @@ captured bytes. It has no repository path, source cache, or filesystem access.
 Original bytes and their inventory remain unchanged.
 
 After capture verification completes, Go prepares optional `xmlHeaderEnd` byte
-offsets for verified XML originals. Each offset is published only after the
+offsets for the XML originals of a readable preview. Each offset is published only after the
 existing whole-document validation succeeds. The captured source adapter reads
 that exact prefix locally and enforces the caller's byte limit and cancellation.
 Missing offsets retain the immutable-byte projection path, including its errors
@@ -394,6 +394,9 @@ Fatal ACD parser errors appear in ordinary mode with their error code, message,
 owning file, and affected revision. Publisher verification and successful
 interpretation are separate states. A verified preview can still exceed a
 detail budget or contain unsupported PLC content.
+A Local Merge or Sync review can also show
+[merged files that no ACD contains yet](../infrastructure/ACD%20Pairing.md#reviewing-the-merged-files).
+Their preview status is `merged`, and the review marks them.
 
 Absent files and unavailable evidence have different meanings. A proven absent
 file can establish an addition or removal. A failed read, failed parse, or

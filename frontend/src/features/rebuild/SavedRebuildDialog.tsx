@@ -16,22 +16,24 @@ export function SavedRebuildDialog(): JSX.Element | null {
 function SavedRebuild({ repoPath, project }: { repoPath: string; project: string }): JSX.Element | null {
   const { repoStatus, rebuildACD, refreshAll } = useRepo();
   const [plan, setPlan] = useState<ACDRebuildPlan>();
-  const [checked, setChecked] = useState<{ status: unknown; plan: ACDRebuildPlan }>();
+  const [checked, setChecked] = useState<{ status: unknown; failures: number; plan: ACDRebuildPlan }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [failures, setFailures] = useState(0);
   const checking = useRef(false);
 
   // Plan again after each status refresh, so a changed project is reported before the engineer saves.
   // One check runs at a time and always counts, because refreshes can arrive faster than a check ends.
+  // A failed save needs a new check too: a check during the save only finds that the project is in use.
   useEffect(() => {
-    if (checking.current || checked?.status === repoStatus) return;
+    if (checking.current || checked?.status === repoStatus && checked.failures === failures) return;
     checking.current = true;
     void PlanSavedRebuild(repoPath, project).catch(() => ({ success: false, error: unavailable }) as ACDRebuildPlan).then(next => {
       checking.current = false;
-      setChecked({ status: repoStatus, plan: next });
+      setChecked({ status: repoStatus, failures, plan: next });
       if (next.success) setPlan(first => first ?? next);
     });
-  }, [repoPath, project, repoStatus, checked]);
+  }, [repoPath, project, repoStatus, failures, checked]);
 
   const cannotStart = !plan && checked ? checked.plan.error || unavailable : undefined;
   useEffect(() => {
@@ -41,7 +43,7 @@ function SavedRebuild({ repoPath, project }: { repoPath: string; project: string
   }, [cannotStart, rebuildACD]);
 
   if (!plan || !checked) return null;
-  const blockedReason = !checked.plan.success ? checked.plan.error || unavailable : checked.plan.tree === plan.tree ? undefined
+  const blockedReason = checked.failures !== failures ? undefined : !checked.plan.success ? checked.plan.error || unavailable : checked.plan.tree === plan.tree ? undefined
     : 'The project changed, so this ACD is outdated. Close this window, then select Rebuild ACD again.';
 
   const save = async (): Promise<void> => {
@@ -55,6 +57,7 @@ function SavedRebuild({ repoPath, project }: { repoPath: string; project: string
     } else {
       setSaving(false);
       setError(result.error);
+      setFailures(count => count + 1);
     }
     await refreshAll();
   };

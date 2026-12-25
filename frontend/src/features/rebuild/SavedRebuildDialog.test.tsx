@@ -58,6 +58,27 @@ it('marks the built ACD as outdated when the project changes', async () => {
   expect(screen.getByRole('button', { name: 'Yes, I verified it' })).toBeDisabled();
 });
 
+it('checks the project again after a failed save', async () => {
+  const view = render(<SavedRebuildDialog />);
+  await act(async () => {});
+  await verify();
+  // The save changes project files, and the check that follows finds the project in use.
+  let finish = (_: unknown): void => {};
+  mocks.save.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await press('Yes, I verified it');
+  mocks.plan.mockResolvedValueOnce({ success: false, error: 'Another operation is using this project.' });
+  mocks.repo.repoStatus = {};
+  await act(async () => { view.rerender(<SavedRebuildDialog />); });
+  let answer = (_: unknown): void => {};
+  mocks.plan.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+  await act(async () => { finish({ success: false, error: 'Close Filler.ACD in all programs.' }); });
+  expect(screen.getByRole('alert')).toHaveTextContent('Close Filler.ACD in all programs.');
+  expect(screen.queryByText(/Another operation/)).not.toBeInTheDocument();
+  await act(async () => { answer({ success: false, error: 'Save or discard your changes.' }); });
+  expect(screen.getByText('Save or discard your changes.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Yes, I verified it' })).toBeDisabled();
+});
+
 it('opens although the project refreshes during the check', async () => {
   const answers: Array<(value: object) => void> = [];
   mocks.plan.mockImplementation(() => new Promise(resolve => { answers.push(resolve); }));
