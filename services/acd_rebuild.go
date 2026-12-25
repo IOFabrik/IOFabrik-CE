@@ -61,6 +61,25 @@ func projectACDs(entries map[string]localMergeEntry) map[string]string {
 	return acds
 }
 
+// previewSource returns the path of the ACD that belongs to a preview folder. A
+// manifest keeps the path where the preview was generated, so after a move the
+// folder decides. The saved ACD decides the letter case of its extension.
+func previewSource[V any](saved map[string]V, root, recorded string) string {
+	source := strings.TrimSuffix(root, ".preview") + path.Ext(recorded)
+	if !acdpair.SafeSourcePath(recorded) || !acdpair.SafeSourcePath(source) {
+		return ""
+	}
+	if _, found := saved[source]; found {
+		return source
+	}
+	for name := range saved {
+		if acdpair.Eligible(path.Base(name)) && acdpair.Preview(name) == root {
+			return name
+		}
+	}
+	return source
+}
+
 // sameProject reports whether a merge result holds exactly one side's project:
 // its files and its ACD. An ACD that is not in the result cannot belong to the
 // wrong side.
@@ -224,15 +243,19 @@ func (s *projectSides) verified(side int, source string) (ok, filesNewer bool) {
 	return false, !missing && !errors.Is(err, acdpair.ErrSourceMismatch) && acdpair.VerifyManifest(manifest) == nil
 }
 
-// source returns the ACD path recorded in a side's generated manifest.
+// source returns the ACD path of a side's generated preview. A project that only
+// this side moved has no version on the other side to compare it with.
 func (s *projectSides) source(side int, root string) string {
 	var manifest acdpair.Manifest
 	data, err := s.trees[side].Read(root + "/" + acdpair.ManifestName)
-	if err != nil || acdpair.Decode(data, &manifest) != nil ||
-		!acdpair.SafeSourcePath(manifest.Source.Path) || acdpair.Preview(manifest.Source.Path) != root {
+	if err != nil || acdpair.Decode(data, &manifest) != nil {
 		return ""
 	}
-	return manifest.Source.Path
+	_, onOther := s.entries[1-side][root+"/"+acdpair.ManifestName]
+	if !onOther && acdpair.Preview(manifest.Source.Path) != root {
+		return ""
+	}
+	return previewSource(s.entries[side], root, manifest.Source.Path)
 }
 
 // pairACDs takes the ACD and manifest of each merged project from one branch.

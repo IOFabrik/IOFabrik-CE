@@ -176,9 +176,11 @@ Merge and Sync settle that conflict and the matching ACD conflict without a
 question. They keep both files from the branch that receives the merge. The kept
 manifest then records which files the kept ACD contains, so later checks can
 tell that the merged files differ. IOFabrik settles only manifests that it can
-read as generated records with the same ACD path on both sides. A deleted or
-renamed ACD and any other manifest still need a whole-file choice. Restore does
-not use this rule.
+read as generated records for the same ACD on both sides. The preview folder
+decides which ACD that is, because the path in the manifest can be older than a
+move. If only one branch deleted, moved or renamed the ACD, a conflict still
+needs a whole-file choice, and so does any other manifest. Restore does not use
+this rule.
 
 The SDK also writes a new `ProjectCreationDate` into each ACD that it builds, so
 two branches with rebuilt ACDs conflict in `RSLogix5000Content.xml`. For the
