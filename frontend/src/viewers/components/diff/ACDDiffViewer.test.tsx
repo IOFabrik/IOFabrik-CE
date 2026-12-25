@@ -444,6 +444,23 @@ describe('bounded captured ACD comparison', () => {
     expect(screen.queryByText(/paths do not belong to both/)).not.toBeInTheDocument();
   });
 
+  it.each([1, 2])('compares a moved project with its own files when Git pairs them with a twin project (value %i)', async value => {
+    const pair = movedCapture(revision(1, 'Before/Plant.ACD'), revision(value, 'After/Plant.ACD'));
+    pair.fileDiffs = pair.fileDiffs.flatMap(record => {
+      const twin = (path: string) => path.replace('Plant.preview', 'Twin.preview');
+      const { oldPath, path } = record.file;
+      return [{ ...record, file: { ...record.file, oldPath: twin(oldPath) }, oldRevision: { ...record.oldRevision, path: twin(oldPath) } },
+        { ...record, file: { ...record.file, path: twin(path) }, newRevision: { ...record.newRevision, path: twin(path) } }];
+    });
+    openMoved(pair);
+    expect(await screen.findByRole('button', { name: 'Show unchanged context' })).toBeVisible();
+    if (value === 1) { expect(screen.queryByText(/^(Added|Removed|Modified)$/)).not.toBeInTheDocument(); return; }
+    selectRoutine();
+    const table = await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(table).toHaveTextContent('Value := 1;'); expect(table).toHaveTextContent('Value := 2;');
+    expect(screen.queryByText(/^(Added|Removed)$/)).not.toBeInTheDocument();
+  });
+
   it('explains two unavailable previews of a moved project', async () => {
     const pair = movedCapture(revision(1, 'Before/Plant.ACD', { [brokenPath]: '<Tag/>' }), revision(1, 'After/Plant.ACD'));
     const deleted = pair.fileDiffs[pair.fileDiffs.length - 1], path = `After/Plant.preview/${brokenPath}`;
@@ -455,12 +472,12 @@ describe('bounded captured ACD comparison', () => {
     expect(screen.getByText(/Current version:.*do not match the manifest/)).toBeVisible();
   });
 
-  it('does not borrow another root same-relative file for an added physical Git subject', async () => {
+  it('compares a file of a moved project that Git reports as added, and keeps the Git record in Raw', async () => {
     const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
     pair.files[0].status = 'added'; pair.fileDiffs[0].oldRevision.state = 'absent';
     bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
-    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
-    expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(table).toHaveTextContent('Value := 1;'); expect(table).toHaveTextContent('Value := 2;');
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('group', { name: 'Previous original' })).toHaveTextContent('Absent in this version');
     expect(screen.getByRole('group', { name: 'Previous original' })).not.toHaveTextContent('Value := 1;');
@@ -509,7 +526,7 @@ describe('bounded captured ACD comparison', () => {
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
   });
 
-  it('offers delivered non-text originals outside the verified previous context without inventing Pretty', async () => {
+  it('compares a moved project although another project was at its new path, and offers that original in Raw', async () => {
     // The same physical current-root path can belong to an older, different source generation.
     const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
     pair.fileDiffs[0].oldRevision.state = 'unavailable';
@@ -519,8 +536,8 @@ describe('bounded captured ACD comparison', () => {
     pair.fileDiffs[0].fileDiff.error = 'This source uses an unsupported text encoding.';
     bridge.capture.mockResolvedValueOnce(pair);
     open(working(pair.files[0].path));
-    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
-    expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(table).toHaveTextContent('Value := 1;'); expect(table).toHaveTextContent('Value := 2;');
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     const previous = screen.getByRole('group', { name: 'Previous original' });
     expect(await within(previous).findByText('Captured original')).toBeVisible();
