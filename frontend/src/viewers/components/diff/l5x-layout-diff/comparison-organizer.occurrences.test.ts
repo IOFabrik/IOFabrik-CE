@@ -44,11 +44,12 @@ describe('comparison original occurrences', () => {
     expect(new Set(routineIds).size).toBe(6);
   });
 
-  it('does not pair unchanged contexts by equal names or document-local paths', () => {
-    const old = navigationDocument(), current = navigationDocument();
+  it('does not pair equal names or document-local paths of different owners', () => {
+    const source = (owner: string) => navigationSource().replace('<AddOnInstructionDefinitions/>', `<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="${owner}"><Parameters/><LocalTags/><Routines><Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0"><Text>NOP();</Text></Rung></RLLContent></Routine></Routines></AddOnInstructionDefinition></AddOnInstructionDefinitions>`);
+    const old = navigationDocument(source('First')), current = navigationDocument(source('Second'));
     const result = organizer.buildComparisonOrganizer({ oldContext: available(old), newContext: available(current), changes: [] });
-    const oldIds = result.selectionIdsFor('old', old.controller.modules[1]);
-    const newIds = result.selectionIdsFor('new', current.controller.modules[1]);
+    const oldIds = result.selectionIdsFor('old', old.controller.aois[0].routines[0]);
+    const newIds = result.selectionIdsFor('new', current.controller.aois[0].routines[0]);
     expect(oldIds.length).toBeGreaterThan(0); expect(newIds.length).toBeGreaterThan(0);
     expect(oldIds.some(id => newIds.includes(id))).toBe(false);
     expect(oldIds.every(id => !result.entitiesByTabId[id].newSelection)).toBe(true);
@@ -114,8 +115,8 @@ describe('comparison original occurrences', () => {
     expect(changed.find(node => node.label === 'Tasks')?.defaultExpanded).toBe(true);
   });
 
-  it('keeps the original previous bus owner above a removed module', () => {
-    const old = navigationDocument(), current = navigationDocument(navigationSource().replace(/<Module Name="InputCard"[\s\S]*?<\/Module>/, ''));
+  it('keeps the original previous bus owner above a removed module when that owner is also gone', () => {
+    const old = navigationDocument(), current = navigationDocument(navigationSource().replace(/<Module Name="InputCard"[\s\S]*?<\/Module>/, '').replace('Name="Local"', 'Name="Rack"').replace('ParentModule="Local"', 'ParentModule="Rack"'));
     const model = buildL5XDiffLayoutViewModel({ oldController: old.controller, newController: current.controller, diff: diffControllers(old.controller, current.controller) });
     const result = organizer.buildComparisonOrganizer({ oldContext: available(old), newContext: available(current), changes: Object.values(model.entitiesByTabId).filter(entry => entry.kind !== 'navigation') });
     const id = result.selectionIdsFor('old', old.controller.modules[1])[0];
