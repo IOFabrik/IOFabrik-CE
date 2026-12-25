@@ -417,9 +417,10 @@ local pass over the hashes of the captured bytes and the metadata of the Git
 control files. This pass catches edits that preserve timestamps while native
 notifications are delayed. The captured bytes supply the watch baseline.
 A modified working ACD also needs verified manifests, source hashes, and preview
-contents on both sides, the same paths on both sides, and differences that agree
-with Git. ACD additions, removals, and renames in the working project, incomplete
-verification, and mismatched change lists keep the full discovery and read checks.
+contents on both sides, and differences that agree with Git. The two manifests
+list every preview file, so preview files can be added, removed, or renamed.
+An ACD that is added, removed, or renamed, incomplete verification, and mismatched
+change lists keep the full discovery and read checks.
 
 Every Git command starts at least one process, which is slow on Windows.
 `git_comparison_command_count_test.go` limits the commands for each kind of

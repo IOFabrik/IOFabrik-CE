@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"iofabrik/internal/acdpair"
@@ -210,10 +211,11 @@ func comparisonWatchMatches(state ComparisonWatchState, baseline *ComparisonWatc
 	return baseline != nil && state.State == "watching" && state.LeaseID == baseline.LeaseID && state.Revision == baseline.Revision && state.Identity == baseline.Identity
 }
 
-// bindInputScope arms a discovered captured input before its bytes are read.
+// bindInputScopes arms discovered captured inputs before their bytes are read.
 // Missing inputs use ancestor sentinels; LFS payload scopes are exact files.
-func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope comparisonWatchScope) error {
-	if fence == nil {
+// Pass all inputs together: each call checks the watch twice and can read every input.
+func (fence *comparisonCaptureFence) bindInputScopes(ctx context.Context, scopes ...comparisonWatchScope) error {
+	if fence == nil || len(scopes) == 0 {
 		return nil
 	}
 	fail := func() error { fence.changed = true; return fmt.Errorf("comparison dependency changed") }
@@ -233,15 +235,10 @@ func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope c
 		return fail()
 	}
 	service.mu.Lock()
-	found := false
-	for _, existing := range fence.lease.scopes {
-		if existing == scope {
-			found = true
-			break
+	for _, scope := range scopes {
+		if !slices.Contains(fence.lease.scopes, scope) {
+			fence.lease.scopes = append(fence.lease.scopes, scope)
 		}
-	}
-	if !found {
-		fence.lease.scopes = append(fence.lease.scopes, scope)
 	}
 	service.mu.Unlock()
 	after := service.checkComparisonWatch(ctx, fence.lease.id, gitIdentity)
@@ -251,7 +248,7 @@ func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope c
 	if after.State != "watching" {
 		return nil
 	}
-	// Adding an input changes the metadata fingerprint once. Native events are
+	// Adding inputs changes the metadata fingerprint once. Native events are
 	// additional generations and must never be acknowledged by that expansion.
 	generation, err := strconv.ParseUint(before.Revision, 10, 64)
 	if err != nil {
@@ -263,18 +260,20 @@ func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope c
 	if after.Revision != strconv.FormatUint(generation, 10) {
 		return fail()
 	}
-	observed, _, err := comparisonMetadata(ctx, fence.lease.repo, []comparisonWatchScope{scope})
-	if err != nil {
-		service.failComparisonWatch(fence.lease)
-		return nil
-	}
 	if fence.dependencies == nil {
 		fence.dependencies = map[comparisonWatchScope]string{}
 	}
-	if previous, exists := fence.dependencies[scope]; exists && previous != observed {
-		return fail()
+	for _, scope := range scopes {
+		observed, _, err := comparisonMetadata(ctx, fence.lease.repo, []comparisonWatchScope{scope})
+		if err != nil {
+			service.failComparisonWatch(fence.lease)
+			return nil
+		}
+		if previous, exists := fence.dependencies[scope]; exists && previous != observed {
+			return fail()
+		}
+		fence.dependencies[scope] = observed
 	}
-	fence.dependencies[scope] = observed
 	fence.expected = comparisonWatchBaseline(after)
 	if fence.snapshot {
 		return nil
@@ -392,16 +391,8 @@ func (fence *comparisonCaptureFence) immutableInputUnavailable() {
 }
 
 func (fence *comparisonCaptureFence) bindReadPath(ctx context.Context, name string) error {
-	return fence.bindInputScope(ctx, comparisonWatchScope{path: name})
+	return fence.bindInputScopes(ctx, comparisonWatchScope{path: name})
 }
 func (fence *comparisonCaptureFence) bindWorkingPath(ctx context.Context, repo, name string) error {
-	if fence == nil {
-		return nil
-	}
-	for _, scope := range comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: name}) {
-		if err := fence.bindInputScope(ctx, scope); err != nil {
-			return err
-		}
-	}
-	return nil
+	return fence.bindInputScopes(ctx, comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: name})...)
 }
