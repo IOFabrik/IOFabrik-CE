@@ -3,7 +3,6 @@ package ldsdkprotocol
 import (
 	"encoding/json"
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"testing"
 )
-
-func init() { acdpairtest.Install() }
 
 func completeResult(t *testing.T) (Request, Result) {
 	t.Helper()
@@ -41,7 +38,6 @@ func completeResult(t *testing.T) (Request, Result) {
 			manifest.Generator.ConfigurationSHA256 = f.SHA256
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	return Request{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", "exportExplode", filepath.Join(work, "Example.ACD"), work},
 		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, "", "", true, &manifest}
 }
@@ -74,7 +70,6 @@ func TestAcceptsVendorUTF8BOM(t *testing.T) {
 		t.Fatal(err)
 	}
 	result.Manifest.Files = fixtureInventory(t, result.OutputRoot)
-	acdpairtest.Sign(result.Manifest)
 	if _, err := ValidateResult(marshal(t, result), request, true); err != nil {
 		t.Fatal(err)
 	}

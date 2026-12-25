@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 type previewMutationContext struct {
@@ -113,7 +112,6 @@ func browsePreviewFixture(t *testing.T) (project, preview string, manifest acdpa
 			manifest.Generator.ConfigurationSHA256 = file.SHA256
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 	return project, preview, manifest
 }
@@ -154,7 +152,7 @@ func TestWorkingCopyACDPreviewVerification(t *testing.T) {
 		change func(*testing.T, string, string, acdpair.Manifest)
 		status ACDPreviewStatus
 	}{
-		{name: "signed offline", status: ACDPreviewVerified},
+		{name: "offline", status: ACDPreviewVerified},
 		{name: "stale source", status: ACDPreviewStale, change: func(t *testing.T, project, _ string, _ acdpair.Manifest) {
 			writeActionFile(t, project, browseACD, []byte("edited ACD bytes"))
 		}},
@@ -162,8 +160,8 @@ func TestWorkingCopyACDPreviewVerification(t *testing.T) {
 			pointer := fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", manifest.Source.SHA256, manifest.Source.SizeBytes)
 			writeActionFile(t, project, browseACD, []byte(pointer))
 		}},
-		{name: "unsigned", status: ACDPreviewUntrusted, change: func(t *testing.T, _, preview string, manifest acdpair.Manifest) {
-			manifest.Signature = acdpair.Signature{}
+		{name: "earlier signed record", status: ACDPreviewVerified, change: func(t *testing.T, _, preview string, manifest acdpair.Manifest) {
+			manifest.Signature = []byte(`{"algorithm":"Ed25519","keyId":"retired","value":"ignored"}`)
 			writeBrowseManifest(t, preview, manifest)
 		}},
 		{name: "unsupported schema", status: ACDPreviewInvalid, change: func(t *testing.T, _, preview string, manifest acdpair.Manifest) {

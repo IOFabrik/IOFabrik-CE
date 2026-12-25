@@ -50,7 +50,8 @@ type Manifest struct {
 	Source        File      `json:"source"`
 	Generator     Generator `json:"generator"`
 	Files         []File    `json:"files"`
-	Signature     Signature `json:"signature"`
+	// Ignored. Helpers before 0.4.0 wrote it, and saved previews still contain it.
+	Signature json.RawMessage `json:"signature,omitempty"`
 }
 
 type Entry struct {
@@ -209,6 +210,39 @@ func SourceDigest(s Snapshot, p string) (Digest, error) {
 		}
 	}
 	return s.Digest(p)
+}
+
+// VerifyManifest checks the record itself. Callers must also compare its complete
+// inventory and source identity with the actual bytes they intend to accept.
+func VerifyManifest(m Manifest) error {
+	if m.SchemaVersion != SchemaVersion || !m.Source.Digest.Valid() || m.Generator.FormatVersion != 2 ||
+		m.Generator.HelperVersion == "" || !validHash(m.Generator.ConfigurationSHA256) ||
+		len(m.Generator.VendorRevision) != 40 || !validHash(m.Generator.VendorRevision+strings.Repeat("0", 24)) {
+		return fmt.Errorf("incompatible manifest")
+	}
+	previous := ""
+	seen := map[string]bool{}
+	required := map[string]bool{RootPath: false, OptionsPath: false, ".gitattributes": false}
+	for _, f := range m.Files {
+		if !SafePath(f.Path) || !Owned(f.Path) || f.Path == ManifestName || !f.Digest.Valid() || f.Path <= previous || seen[strings.ToLower(f.Path)] {
+			return fmt.Errorf("invalid or unsorted inventory")
+		}
+		previous = f.Path
+		seen[strings.ToLower(f.Path)] = true
+		if _, ok := required[f.Path]; ok {
+			required[f.Path] = true
+		}
+		if f.Path == OptionsPath && f.SHA256 != m.Generator.ConfigurationSHA256 {
+			return fmt.Errorf("options identity does not match inventory")
+		}
+		if f.Path == ".gitattributes" && f.Digest != HashBytes([]byte(Attributes)) {
+			return fmt.Errorf("byte-preservation policy is incompatible")
+		}
+	}
+	if !required[RootPath] || !required[OptionsPath] || !required[".gitattributes"] {
+		return fmt.Errorf("inventory is incomplete")
+	}
+	return nil
 }
 
 func Owned(relative string) bool {
