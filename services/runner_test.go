@@ -20,6 +20,29 @@ func TestNewCommandRunner(t *testing.T) {
 	}
 }
 
+// Stopping Git while it works on the project files leaves them partly changed.
+func TestGitCommandsThatWriteTheIndexGetMoreTime(t *testing.T) {
+	for _, test := range []struct {
+		limit time.Duration
+		name  string
+		args  []string
+		want  time.Duration
+	}{
+		{defaultCommandTimeout, GitPath(), []string{"checkout", "main"}, integrationGitTimeout},
+		{defaultCommandTimeout, GitPath(), []string{"-c", "core.longpaths=true", "restore", "."}, integrationGitTimeout},
+		{defaultCommandTimeout, GitPath(), []string{"status", "--porcelain"}, defaultCommandTimeout},
+		{defaultCommandTimeout, GitPath(), []string{"fetch", "origin", "checkout"}, defaultCommandTimeout},
+		{defaultCommandTimeout, "other-tool", []string{"checkout"}, defaultCommandTimeout},
+		{5 * time.Second, GitPath(), []string{"checkout", "main"}, 5 * time.Second},
+	} {
+		runner := NewCommandRunner()
+		runner.Timeout = test.limit
+		if got := runner.timeout(test.name, test.args); got != test.want {
+			t.Errorf("%s %v with limit %s gets %s, want %s", test.name, test.args, test.limit, got, test.want)
+		}
+	}
+}
+
 func TestRun_SimpleCommand(t *testing.T) {
 	runner := NewCommandRunner()
 

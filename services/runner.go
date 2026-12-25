@@ -40,11 +40,32 @@ type CommandRunner struct {
 	readCustomFilters map[string]bool
 }
 
+const defaultCommandTimeout = 30 * time.Second
+
 // NewCommandRunner creates a new CommandRunner with default timeout
 func NewCommandRunner() *CommandRunner {
 	return &CommandRunner{
-		Timeout: 30 * time.Second,
+		Timeout: defaultCommandTimeout,
 	}
+}
+
+// timeout replaces the default limit for a Git command that writes the index.
+// Such a command can work on every file of a large project, and stopping it
+// halfway leaves the project partly changed. A limit set by the caller stays.
+func (r *CommandRunner) timeout(name string, args []string) time.Duration {
+	if r.Timeout == defaultCommandTimeout && (name == GitPath() || name == "git") && writesIndex(args) {
+		return integrationGitTimeout
+	}
+	return r.Timeout
+}
+
+// writesIndex reports whether Git holds index.lock while this command works.
+func writesIndex(args []string) bool {
+	switch verb, _ := gitVerb(args); verb {
+	case "add", "checkout", "commit", "merge", "mv", "read-tree", "reset", "restore", "rm", "stash", "update-index":
+		return true
+	}
+	return false
 }
 
 // Only transport commands inherit the address the user confirmed. Retain
@@ -180,7 +201,7 @@ func (r *CommandRunner) runWithInput(ctx context.Context, workDir string, stdin 
 
 // Run executes a command in the specified working directory
 func (r *CommandRunner) Run(workDir string, name string, args ...string) CommandResult {
-	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), r.timeout(name, args))
 	defer cancel()
 
 	return r.RunWithContext(ctx, workDir, name, args...)
@@ -339,7 +360,7 @@ func (r *CommandRunner) MustRunGit(repoPath string, args ...string) (string, err
 
 // RunWithStdin executes a command with provided stdin input
 func (r *CommandRunner) RunWithStdin(workDir string, stdinInput string, name string, args ...string) CommandResult {
-	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), r.timeout(name, args))
 	defer cancel()
 
 	return r.RunWithContextAndStdin(ctx, workDir, stdinInput, name, args...)
