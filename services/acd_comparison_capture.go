@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -534,29 +535,41 @@ func (g *GitService) acdBlobChecks(request FileComparisonRequest) *acdBlobChecks
 }
 
 // Only skip rediscovery when verified originals independently account for
-// every change in the selected project. Renames, partial inventories, mode-only
-// changes and Git conversion differences keep the general capture path.
+// every change in the selected project. Each verified manifest lists every file
+// of its side, so it also proves additions and removals. Copies, renames across
+// the preview folder, partial inventories, mode-only changes and Git conversion
+// differences keep the general capture path.
 func verifiedACDChanges(source string, old, current acdComparisonSide, files []FileStatus) bool {
 	if old.revision.Status != ACDPreviewVerified || current.revision.Status != ACDPreviewVerified ||
 		old.revision.SourcePath != source || current.revision.SourcePath != source ||
-		old.revision.SourceSHA256 == current.revision.SourceSHA256 || len(old.bytes) != len(current.bytes) {
+		old.revision.SourceSHA256 == current.revision.SourceSHA256 {
 		return false
 	}
-	changed := map[string]bool{source: true}
+	changed := map[string]string{source: "modified"}
 	for name, previous := range old.bytes {
-		data, ok := current.bytes[name]
-		if !ok {
-			return false
+		if data, ok := current.bytes[name]; !ok {
+			changed[name] = "deleted"
+		} else if !bytes.Equal(previous, data) {
+			changed[name] = "modified"
 		}
-		if !bytes.Equal(previous, data) {
-			changed[name] = true
+	}
+	for name := range current.bytes {
+		if _, ok := old.bytes[name]; !ok {
+			changed[name] = "added"
 		}
 	}
 	for _, file := range files {
 		if !belongsACDComparison(file.Path, old, current) && !belongsACDComparison(file.OldPath, old, current) {
 			continue
 		}
-		if file.OldPath != "" || file.Status != "modified" || !changed[file.Path] {
+		status := file.Status
+		if status == "renamed" && changed[file.OldPath] == "deleted" {
+			delete(changed, file.OldPath)
+			status = "added"
+		} else if file.OldPath != "" {
+			return false
+		}
+		if changed[file.Path] != status {
 			return false
 		}
 		delete(changed, file.Path)
@@ -737,10 +750,32 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	patches := []capturedPatchInput{}
 	patchIndices := []int{}
 	workingPhysical := map[string]acdPhysicalSource{}
-	for _, file := range files {
-		if !belongsACDComparison(file.Path, previousSide, currentSide) && !belongsACDComparison(file.OldPath, previousSide, currentSide) {
-			continue
+	projectFiles := slices.DeleteFunc(slices.Clone(files), func(file FileStatus) bool {
+		return !belongsACDComparison(file.Path, previousSide, currentSide) && !belongsACDComparison(file.OldPath, previousSide, currentSide)
+	})
+	if request.Kind == "working" && !verified {
+		// Physical renames can leave both project contexts. Arm the exact current
+		// originals and their attributes together before reading any bytes. The
+		// watch of a verified preview already covers its removed files.
+		var scopes []comparisonWatchScope
+		armed := map[comparisonWatchScope]bool{}
+		for _, file := range projectFiles {
+			if _, inContext := currentSide.bytes[file.Path]; inContext || !acdpair.SafePath(file.Path) ||
+				acdpair.SafeSourcePath(file.Path) || acdpair.SafeSourcePath(file.OldPath) {
+				continue
+			}
+			for _, scope := range comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: file.Path}) {
+				if !scope.recursive && !armed[scope] {
+					armed[scope] = true
+					scopes = append(scopes, scope)
+				}
+			}
 		}
+		if err := watchFence.bindInputScopes(ctx, scopes...); err != nil {
+			return fail()
+		}
+	}
+	for _, file := range projectFiles {
 		oldPath := file.Path
 		if file.OldPath != "" {
 			oldPath = file.OldPath
@@ -751,20 +786,6 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		if acdpair.SafeSourcePath(file.Path) || acdpair.SafeSourcePath(oldPath) {
 			raw.Binary = true
 		} else {
-			if request.Kind == "working" && acdpair.SafePath(file.Path) {
-				if _, inContext := currentSide.bytes[file.Path]; !inContext {
-					// Physical renames can leave both project contexts. Arm the exact
-					// current original and its attributes before reading any bytes.
-					for _, scope := range comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: file.Path}) {
-						if scope.recursive {
-							continue
-						}
-						if err := watchFence.bindReadPath(ctx, scope.path); err != nil {
-							return fail()
-						}
-					}
-				}
-			}
 			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &oldBudget)
 			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &newBudget)
 			if request.Kind == "working" && watchFence != nil && !currentPhysical.limited {
@@ -774,7 +795,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 						return fail()
 					}
 					watchFence.capturedBytes(filepath.Join(repo, filepath.FromSlash(file.Path)), data)
-				} else if currentPhysical.revision.State == "absent" {
+				} else if currentPhysical.revision.State == "absent" && !verified {
 					watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(file.Path)), "absent")
 				}
 			}

@@ -61,6 +61,11 @@ func comparisonLoads() []comparisonLoad {
 			repo, _ := modifiedACDSnapshotFixture(t)
 			return repo
 		}, 39},
+		// The same limit: the number of changed preview files must not matter.
+		{"ACD unsaved change with added, removed and renamed files", true, FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"}, func(t *testing.T) string {
+			repo, _ := changedPreviewFilesFixture(t, 6)
+			return repo
+		}, 39},
 		{"ACD saved version", true, FileComparisonRequest{Kind: "commit", Path: browseACD, Status: "modified", NewRef: "HEAD"}, func(t *testing.T) string {
 			repo, _ := modifiedACDSnapshotFixture(t)
 			runGitCmd(t, repo, "add", ".")
@@ -80,34 +85,43 @@ func (load comparisonLoad) capture(t *testing.T, git *GitService, repo string, r
 	return got.Identity, got.WatchBaseline, got.HasError
 }
 
+// Open one comparison with monitoring and return the Git commands that it started.
+func (load comparisonLoad) commands(t *testing.T, repo string) []string {
+	t.Helper()
+	// After a file is written again with the same content, the first Git diff updates
+	// the index. The watch sees that and checks once more. Update it here instead.
+	runGitCmd(t, repo, "status")
+	git, watcher := comparisonWatchACDServices(t)
+	trace := filepath.Join(t.TempDir(), "git-trace")
+	t.Setenv("GIT_TRACE", trace)
+	request := comparisonWatchAcquireACD(t, watcher, repo, load.request)
+	_, baseline, failed := load.capture(t, git, repo, request, nil)
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed || baseline == nil {
+		t.Fatal("expected a monitored comparison")
+	}
+	var commands []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if _, command, ok := strings.Cut(line, "trace: built-in: "); ok {
+			commands = append(commands, command)
+		}
+	}
+	// The baseline comes from the captured bytes. A full check must agree with it.
+	if state := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID); state.State != "watching" || state.Changed {
+		t.Fatalf("an unchanged comparison is reported as changed: %+v", state)
+	}
+	return commands
+}
+
 func TestComparisonGitCommandCount(t *testing.T) {
 	for _, load := range comparisonLoads() {
 		t.Run(load.name, func(t *testing.T) {
-			repo := load.prepare(t)
-			git, watcher := comparisonWatchACDServices(t)
-			trace := filepath.Join(t.TempDir(), "git-trace")
-			t.Setenv("GIT_TRACE", trace)
-			request := comparisonWatchAcquireACD(t, watcher, repo, load.request)
-			_, baseline, failed := load.capture(t, git, repo, request, nil)
-			data, err := os.ReadFile(trace)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if failed || baseline == nil {
-				t.Fatal("expected a monitored comparison")
-			}
-			var commands []string
-			for _, line := range strings.Split(string(data), "\n") {
-				if _, command, ok := strings.Cut(line, "trace: built-in: "); ok {
-					commands = append(commands, command)
-				}
-			}
+			commands := load.commands(t, load.prepare(t))
 			if len(commands) > load.limit {
 				t.Errorf("one comparison started %d Git commands, limit %d:\n%s", len(commands), load.limit, strings.Join(commands, "\n"))
-			}
-			// The baseline comes from the captured bytes. A full check must agree with it.
-			if state := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID); state.State != "watching" || state.Changed {
-				t.Fatalf("an unchanged comparison is reported as changed: %+v", state)
 			}
 		})
 	}
