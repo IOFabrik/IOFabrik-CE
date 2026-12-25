@@ -431,4 +431,13 @@ describe('L5X document source inspection', () => {
     render(<L5XFileViewer filePath={filePath} />);
     expect(await screen.findByText(/exceeds the viewer size limit/)).toBeVisible();
   });
+
+  it('explains a source with an unsupported text encoding in Pretty and Raw', async () => {
+    const error = 'This source uses an unsupported text encoding. Inspect the original file in its default app.';
+    vi.mocked(ReadTextFile).mockResolvedValue({ success: false, unsupportedEncoding: true, error });
+    render(<L5XFileViewer filePath={filePath} />);
+    expect(await screen.findByText(error)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    await waitFor(() => expect(screen.getAllByText(error).some(element => !element.closest('[hidden]'))).toBe(true));
+  });
 });

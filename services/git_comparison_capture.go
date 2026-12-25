@@ -492,6 +492,10 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
 			return result
 		}
+		if damagedL5X(name, data) {
+			result.Error, result.SourceKind = unsupportedTextEncoding, ComparisonSourceFile
+			return result
+		}
 		result.State, result.Content, result.Error, result.SourceKind = "present", string(data), "", ComparisonSourceFile
 		return result
 	}
@@ -530,6 +534,10 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 		if readErr.Error() == "LFS payload is unavailable" {
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
 		}
+		return result
+	}
+	if damagedL5X(name, content) {
+		result.Error, result.SourceKind = unsupportedTextEncoding, ComparisonSourceFile
 		return result
 	}
 	result.gitMode = fields[0]

@@ -68,10 +68,7 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
   // Raw membership comes from physical Git records, never supported semantic changes.
   const rawSubjects = entries.map(entry => ({ id: JSON.stringify([entry.record.oldRevision.path, entry.record.newRevision.path]), record: entry.record }));
   try {
-    // Match Go's maxPreviewGroupBytes so a full-size file still has room for companions.
-    const maxRevisionBytes = 2 * plcParserOptions.resourceLimits.maxSourceBytes;
-    const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
-      ...plcParserOptions, maxRevisionBytes, maxDetailBytes: 2 * maxRevisionBytes,
+    const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity, ...plcParserOptions,
       previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
       files: entries.flatMap(entry => entry.change ? [entry.change] : []), signal });
     let position = 0;

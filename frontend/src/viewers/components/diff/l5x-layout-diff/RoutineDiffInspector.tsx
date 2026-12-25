@@ -1,20 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import {
-  InlineDiffRung,
-  VirtualizedLadderDiagram,
-  type LadderDiagramTheme,
-  type InstructionContext,
-  type NormalizedRung,
-} from 'ladder-visualizer';
+import { InlineDiffRung, type InlineDiffRungModel } from 'ladder-visualizer';
 
-import { IOFABRIK_LADDER_THEME } from '../../file/l5x/theme';
 import { buildRoutineDiffRenderModel, type L5XDiffRoutineRow } from './routine-render-model';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './types';
 import { RoutineContentDiff } from './RoutineContentDiff';
 import { RoutineEditComparison } from './RoutineEditComparison';
+import { RoutineNotice } from '../../file/l5x/RoutineNotice';
 
 const OVERSCAN_ROWS = 6;
+/** Each drawing shows the background of its card. */
+const CARD_THEME = { rowEvenBg: 'transparent' };
 
 function useMeasuredElementWidth<T extends HTMLElement>(): [React.RefObject<T>, number | undefined] {
   const ref = useRef<T>(null);
@@ -46,123 +42,48 @@ function useMeasuredElementWidth<T extends HTMLElement>(): [React.RefObject<T>, 
   return [ref, width];
 }
 
-function getChangeTone(kind: L5XDiffRoutineEntity['changeKind'] | L5XDiffRoutineRow['state']): string {
-  switch (kind) {
-    case 'added':
-      return 'border-transparent bg-theme-added text-theme-added';
-    case 'removed':
-      return 'border-transparent bg-theme-removed text-theme-removed';
-    case 'modified':
-      return 'border-transparent bg-theme-modified text-theme-modified';
-    default:
-      return 'border-theme-default bg-theme-elevated text-theme-secondary';
-  }
-}
+const CHANGE_TONE = {
+  added: 'bg-theme-added text-theme-added',
+  removed: 'bg-theme-removed text-theme-removed',
+  modified: 'bg-theme-modified text-theme-modified',
+};
 
-function buildRoutineTheme(): LadderDiagramTheme {
-  return {
-    ...IOFABRIK_LADDER_THEME,
-    bgPrimary: 'var(--color-ladder-diff-canvas)',
-    rowEvenBg: 'var(--color-ladder-diff-canvas)',
-    rowOddBg: 'var(--color-ladder-diff-canvas)',
-    cellEvenBg: 'var(--color-ladder-diff-canvas)',
-    cellOddBg: 'var(--color-ladder-diff-canvas)',
-  };
-}
-
-function RungDiagram({
-  rung,
-  label,
-  tone,
-  height,
-  theme,
-  isDarkMode,
-  instructionContext,
-}: {
-  rung: NormalizedRung;
-  label: string;
-  tone: 'added' | 'removed';
-  height: number;
-  theme: LadderDiagramTheme;
-  isDarkMode: boolean;
-  instructionContext: InstructionContext;
-}): JSX.Element {
-  const rungs = useMemo(() => [rung], [rung]);
-  const toneClass = tone === 'added'
-    ? 'bg-theme-added'
-    : 'bg-theme-removed';
-
-  return (
-    <div className={`${toneClass} overflow-hidden`}>
-      <div className="border-b border-theme-default/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-theme-secondary">
-        {label}
-      </div>
-      <div className={isDarkMode ? 'ladder-visualizer-dark' : ''} style={{ height }}>
-        <VirtualizedLadderDiagram
-          rungs={rungs}
-          instructionContext={instructionContext}
-          theme={theme}
-          height={height}
-          className="h-full"
-        />
-      </div>
-    </div>
-  );
-}
-
-function InlineDiffDiagram({
-  row,
-  theme,
-  instructionContext,
-}: {
-  row: L5XDiffRoutineRow;
-  theme: LadderDiagramTheme;
-  instructionContext: InstructionContext;
-}): JSX.Element {
+function RungCard({ model, label }: { model: InlineDiffRungModel; label?: string }): JSX.Element {
   const [containerRef, containerWidth] = useMeasuredElementWidth<HTMLDivElement>();
-
-  if (!row.inlineDiffModel) {
-    return (
-      <div className="rounded-md border border-dashed border-theme-default px-3 py-6 text-sm text-theme-secondary">
-        Rung diff data is unavailable for this row.
-      </div>
-    );
-  }
+  const tone = model.rungState === 'added' ? 'bg-theme-added'
+    : model.rungState === 'removed' ? 'bg-theme-removed' : 'border border-shell-divider bg-theme-elevated/30';
 
   return (
-    <div ref={containerRef} className="overflow-x-auto border border-shell-divider bg-theme-elevated/30">
-      <div className="min-w-fit">
-        <InlineDiffRung model={row.inlineDiffModel} width={containerWidth} theme={theme} instructionContext={instructionContext} />
+    <div className={tone}>
+      {label && <div className="border-b border-theme-default/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-theme-secondary">
+        {label}
+      </div>}
+      <div ref={containerRef} className="overflow-x-auto">
+        <InlineDiffRung model={model} width={containerWidth} theme={CARD_THEME} />
       </div>
     </div>
   );
 }
 
-const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
-  row,
-  theme,
-  isDarkMode,
-  entity,
-}: {
-  row: L5XDiffRoutineRow;
-  theme: LadderDiagramTheme;
-  isDarkMode: boolean;
-  entity: L5XDiffRoutineEntity;
-}): JSX.Element {
-  const primaryRung = row.newRung ?? row.oldRung;
+function drawingLabel(row: L5XDiffRoutineRow, model: InlineDiffRungModel): string | undefined {
+  if (row.kind === 'added') return 'Added';
+  if (row.kind === 'removed') return 'Removed';
+  if (row.drawings.length > 1) return model.rungState === 'removed' ? 'Previous version' : 'Current version';
+}
 
+const RoutineDiffRowCard = memo(function RoutineDiffRowCard({ row }: { row: L5XDiffRoutineRow }): JSX.Element {
   return (
     <div className="overflow-hidden border-b border-shell-divider">
       <div className="flex items-center justify-between gap-3 px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-mono text-theme-secondary">Rung #{row.rungNumber}</span>
-          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${getChangeTone(row.state)}`}>
-            {row.state}
+          <span className={`rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium ${CHANGE_TONE[row.kind]}`}>
+            {row.kind}
           </span>
         </div>
       </div>
 
-      {row.propertyChanges.length > 0 ? (
+      {row.propertyChanges?.length ? (
         <div className="border-t border-theme-default/30 px-3 py-2 text-xs text-theme-secondary">
           <div className="flex flex-wrap gap-2">
             {row.propertyChanges.map((propertyChange) => (
@@ -178,30 +99,7 @@ const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
       ) : null}
 
       <div className="space-y-2 px-3 py-2">
-        {row.separateVersions ? (
-          <>
-            {row.oldRung && <RungDiagram rung={row.oldRung} label="Previous version" tone="removed" height={row.measuredHeight}
-              theme={theme} isDarkMode={isDarkMode} instructionContext={entity.oldInstructionContext} />}
-            {row.newRung && <RungDiagram rung={row.newRung} label="Current version" tone="added" height={row.measuredHeight}
-              theme={theme} isDarkMode={isDarkMode} instructionContext={entity.newInstructionContext} />}
-          </>
-        ) : row.state === 'modified' ? (
-          <InlineDiffDiagram row={row} theme={theme} instructionContext={entity.newInstructionContext} />
-        ) : primaryRung ? (
-          <RungDiagram
-            rung={primaryRung}
-            label={row.state === 'removed' ? 'Removed' : 'Added'}
-            tone={row.state === 'removed' ? 'removed' : 'added'}
-            height={row.measuredHeight}
-            theme={theme}
-            isDarkMode={isDarkMode}
-            instructionContext={row.state === 'removed' ? entity.oldInstructionContext : entity.newInstructionContext}
-          />
-        ) : (
-          <div className="rounded-md border border-dashed border-theme-default px-3 py-6 text-sm text-theme-secondary">
-            Rung data is unavailable for this row.
-          </div>
-        )}
+        {row.drawings.map((model, index) => <RungCard key={index} model={model} label={drawingLabel(row, model)} />)}
       </div>
     </div>
   );
@@ -209,22 +107,19 @@ const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
 
 const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   entity,
-  isDarkMode,
   compact,
 }: {
   entity: L5XDiffRoutineEntity;
-  isDarkMode: boolean;
   compact: boolean;
 }): JSX.Element {
   const model = useMemo(() => buildRoutineDiffRenderModel(entity), [entity]);
   const propertyChanges = model.propertyChanges.filter(change => change.property !== 'description');
-  const theme = useMemo(() => buildRoutineTheme(), []);
   const parentRef = useRef<HTMLDivElement>(null);
 
   const rowVirtualizer = useVirtualizer({
     count: model.rows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: (index) => model.rows[index]?.measuredHeight ?? 0,
+    estimateSize: (index) => model.rows[index]?.estimatedHeight ?? 0,
     overscan: OVERSCAN_ROWS,
     paddingStart: 8,
     paddingEnd: 8,
@@ -248,6 +143,11 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
         </div>
       ) : null}
 
+      {model.rows.length > 0 && <>
+        {entity.oldRoutine && <RoutineNotice routine={entity.oldRoutine} label="Previous version" />}
+        {entity.newRoutine && <RoutineNotice routine={entity.newRoutine} label="Current version" />}
+      </>}
+
       <div className="flex-1 min-h-0 overflow-hidden">
         {model.rows.length === 0 ? (
           <div className="flex h-full min-h-96 flex-col">
@@ -270,7 +170,7 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
                     className="absolute left-0 top-0 w-full"
                     style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
-                    <RoutineDiffRowCard row={row} theme={theme} isDarkMode={isDarkMode} entity={entity} />
+                    <RoutineDiffRowCard row={row} />
                   </div>
                 );
               })}
@@ -282,11 +182,11 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   );
 });
 
-export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode, compact = false, ...view }: {
-  entity: L5XDiffRoutineEntity; isDarkMode: boolean; compact?: boolean;
+export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, compact = false, ...view }: {
+  entity: L5XDiffRoutineEntity; compact?: boolean;
 } & RoutineComparisonViewProps) {
   if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
-    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} compact={compact} {...view} />}
+    {selected => <RoutineDiffInspector entity={selected} compact={compact} {...view} />}
   </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   const useRll = !typeChanged && entity.routineType === 'RLL';
@@ -304,7 +204,7 @@ export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity,
     </div>}
     <div className="min-h-0 flex-1">{entity.routineDiff.bodyComparison === 'unavailable'
       ? <p className="p-4 text-sm text-theme-secondary">Structured body comparison is unavailable. Use Raw to inspect the original source.</p>
-      : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} compact={compact} />
+      : useRll ? <RLLRoutineDiffInspector entity={entity} compact={compact} />
       : <RoutineContentDiff entity={entity} {...view} />}</div>
   </section>;
 });

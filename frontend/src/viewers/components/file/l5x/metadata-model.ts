@@ -1,5 +1,6 @@
 import type { NormalizedController, NormalizedDataType, NormalizedTagData } from 'ladder-visualizer';
 import type { TabData } from './useTabs';
+import { findReferencedDataType, nameKey } from './data-type-reference';
 import { findProgram, programIdentity, programIdentityKey } from './program-identity';
 
 export type MetadataTarget =
@@ -64,8 +65,10 @@ export function metadataLinkTitle(data: TabData): string {
 /** Resolve the original source object and related views; attribute rendering belongs to the package. */
 export function resolveMetadataTarget(controller: NormalizedController, target: MetadataTarget, ambiguousProgramUids?: ReadonlySet<string>): MetadataModel | null {
   const catalog = controller.dataTypeCatalog ?? controller.dataTypes;
-  const typeLink = (name?: string): TabData | undefined => name && catalog.some(type => type.name === name)
-    ? { type: 'data-type', dataTypeName: name } : undefined;
+  const typeLink = (name?: string): TabData | undefined => {
+    const type = findReferencedDataType(catalog, name);
+    return type && { type: 'data-type', dataTypeName: type.name };
+  };
   const programLink = (name: string): TabData | undefined => {
     const program = findProgram(controller.programs, { name }, ambiguousProgramUids);
     return program ? { type: 'metadata', target: { kind: 'program', ...programIdentity(controller.programs, program, ambiguousProgramUids) } } : undefined;
@@ -135,9 +138,9 @@ export function resolveMetadataTarget(controller: NormalizedController, target: 
         ? candidate.name === target.name : candidate.id === target.moduleId);
       const module = matches.length === 1 ? matches[0] : undefined;
       if (!module) return null;
-      const parent = module.parentModuleName !== undefined
-        ? controller.modules.find(candidate => candidate.name === module.parentModuleName)
-        : controller.modules.find(candidate => candidate.id === module.parentId);
+      const { parentModuleName } = module;
+      const parent = parentModuleName !== undefined
+        ? controller.modules.find(candidate => nameKey(candidate.name) === nameKey(parentModuleName)) : undefined;
       return { value: module, title: `${module.name} Metadata`, links: [
         ...(parent ? [{ label: 'Parent module', value: parent.name,
           link: { type: 'metadata' as const, target: { kind: 'module' as const, name: parent.name } } }] : []),

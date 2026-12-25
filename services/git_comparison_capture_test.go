@@ -154,6 +154,43 @@ func TestCaptureFileComparison_UnbornAndUnavailable(t *testing.T) {
 	}
 }
 
+func TestCaptureFileComparison_ReportsDamagedL5X(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	const damaged, valid = "<Tag Name=\"Pump\xff\"/>\n", "<Tag Name=\"Größe\"/>\n"
+	names := []string{"committed.L5X", "working.l5x", "notes.txt"}
+	writeComparisonFile(t, repo, names[0], damaged)
+	writeComparisonFile(t, repo, names[1], valid)
+	writeComparisonFile(t, repo, names[2], damaged)
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "A")
+	writeComparisonFile(t, repo, names[0], valid)
+	writeComparisonFile(t, repo, names[1], damaged)
+	writeComparisonFile(t, repo, names[2], valid)
+	svc := NewGitService()
+	read := func(name string) FileComparisonCapture {
+		got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: name})
+		if got.HasError {
+			t.Fatalf("capture of %s failed: %#v", name, got)
+		}
+		return got
+	}
+	check := func(label string, bad, good ComparisonRevision) {
+		if bad.State != "unavailable" || bad.SourceKind != ComparisonSourceFile || bad.Error != unsupportedTextEncoding || bad.Content != "" {
+			t.Fatalf("damaged %s version was delivered: %#v", label, bad)
+		}
+		if good.State != "present" || good.Content != valid {
+			t.Fatalf("valid version beside the damaged %s version was not delivered: %#v", label, good)
+		}
+	}
+	committed, working, notes := read(names[0]), read(names[1]), read(names[2])
+	check("committed", committed.OldRevision, committed.NewRevision)
+	check("working", working.NewRevision, working.OldRevision)
+	if notes.OldRevision.Content != damaged || notes.NewRevision.Content != valid || notes.FileDiff.HasError {
+		t.Fatalf("other text files no longer read as before: %#v", notes)
+	}
+}
+
 func TestCaptureFileComparison_RejectsChangesDuringCapture(t *testing.T) {
 	repo := createTestRepo(t)
 	defer cleanupTestRepo(t, repo)

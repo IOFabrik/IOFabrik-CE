@@ -1,6 +1,6 @@
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
-  AttributeTable, ComparisonPropertyGrid, SourceAttributeInspector, TagTable, createEmptyInstructionRegistry,
+  AttributeTable, ComparisonPropertyGrid, SourceAttributeInspector, TagTable,
   type BoundedPreviewDetail, type BoundedPreviewDetailEntry, type BoundedPreviewValue,
   type PreviewDiagnostic, type NormalizedTag,
 } from 'ladder-visualizer';
@@ -17,6 +17,7 @@ import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
 import { routineBodyNotice } from './l5x-layout-diff/routine-body-availability';
 import { DataTypeMemberChanges } from './l5x-layout-diff/EntityDiffInspector';
+import { namesOmittedContent } from '../shared/content-warnings';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import { PropertiesDisclosure } from '../shared/PropertiesDisclosure';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
@@ -60,10 +61,11 @@ function ExportedAttributes({ entry, compare, renderContextActions }: { entry: B
 }
 
 function SideDiagnostics({ label, value, showDeveloperDetails }: { label: string; value?: BoundedPreviewValue; showDeveloperDetails: boolean }) {
-  const diagnostics = resultOf(value)?.diagnostics ?? [];
+  const all = resultOf(value)?.diagnostics ?? [];
+  if (all.length && !supported(value)) return <ACDParserStatus label={label} diagnostics={all} />;
+  // A routine names the content that it leaves out itself.
+  const diagnostics = showDeveloperDetails ? all : value?.routine ? [] : all.filter(namesOmittedContent);
   if (!diagnostics.length) return null;
-  if (!supported(value)) return <ACDParserStatus label={label} diagnostics={diagnostics} />;
-  if (!showDeveloperDetails) return null;
   return <details className="text-xs text-theme-secondary">
     <summary>{label} notices</summary>
     <ul className="max-h-32 space-y-1 overflow-auto">{diagnostics.slice(0, 20).map((issue, index) => <li key={index}>
@@ -82,8 +84,8 @@ function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded, rend
   </details>;
 }
 
-const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, compact, renderContextActions, ...view }: {
-  entry: BoundedPreviewDetailEntry; isDarkMode: boolean; compare: boolean; compact: boolean;
+const SelectedRoutine = memo(function SelectedRoutine({ entry, compare, compact, renderContextActions, ...view }: {
+  entry: BoundedPreviewDetailEntry; compare: boolean; compact: boolean;
 } & RoutineComparisonViewProps & Pick<ContextViews, 'renderContextActions'>) {
   const entity = useMemo<L5XDiffRoutineEntity | undefined>(() => {
     const previous = entry.previous?.routine, current = entry.current?.routine;
@@ -98,13 +100,11 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
       changeKind: entry.routineDiff.kind, ownerKind: selection.owner.kind, ownerName: selection.owner.name,
       routineName: routine.name, routineType: routine.type,
       oldRoutine: previous?.routine, newRoutine: current?.routine,
-      oldInstructionContext: previous?.instructionContext ?? { instructionRegistry: createEmptyInstructionRegistry() },
-      newInstructionContext: current?.instructionContext ?? { instructionRegistry: createEmptyInstructionRegistry() },
       routineDiff: entry.routineDiff, changedRungNumbers: entry.routineDiff.rungDiffs?.map(rung => rung.rungNumber) ?? [],
     };
   }, [entry, compare]);
   if (entity) return <div className={compact ? 'min-h-40 flex-1' : 'h-[36rem] min-h-0'}>
-    <RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} compact={compact} {...view} />
+    <RoutineDiffInspector entity={entity} compact={compact} {...view} />
   </div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
     {[{ side: 'previous' as const, label: 'Previous version', captured: entry.previous, value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', captured: entry.current, value: entry.current?.routine }].map(side => {
@@ -114,7 +114,7 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
       return <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
         <h4 className="text-xs font-semibold">{side.label}</h4>
         {!compare && side.captured && renderContextActions?.(side.captured, side.side)}
-        {notice ? <p role="status" className="text-xs text-theme-secondary">{notice}</p> : side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
+        {notice ? <p role="status" className="text-xs text-theme-secondary">{notice}</p> : side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine}
           fbdSheetIndex={view.fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => view.onFbdSheetIndexChange?.(side.side, index)} /></div>
           : <p className="text-xs text-theme-secondary">This routine could not be displayed. Use Raw to inspect the captured source.</p>}
       </section>;
@@ -162,8 +162,8 @@ function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavi
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, showDeveloperDetails = false, compact = false, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
-  detail: BoundedPreviewDetail; isDarkMode: boolean; showDeveloperDetails?: boolean; compact?: boolean; onShowRaw?: () => void;
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, showDeveloperDetails = false, compact = false, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
+  detail: BoundedPreviewDetail; showDeveloperDetails?: boolean; compact?: boolean; onShowRaw?: () => void;
 } & RoutineComparisonViewProps & ContextViews) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
   const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
@@ -239,7 +239,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
             renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />
         </details>}
         {showDeveloperDetails && canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
-        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} compact={compactRoutine}
+        {routinePair && <SelectedRoutine entry={entry} compare={canCompare} compact={compactRoutine}
           renderContextActions={renderContextActions} {...view} />}
         {canCompare && !dedicatedProperties && !showDeveloperDetails && <RevisionDescriptions
           previousDescription={descriptionOf(entry.previous)} description={descriptionOf(entry.current)} />}
