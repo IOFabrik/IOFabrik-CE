@@ -457,12 +457,24 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
 }
 
 /**
+ * PlanSavedRebuild describes the rebuild of a saved project whose ACD is out of
+ * date. It changes nothing, and refuses a project that cannot be saved now. A
+ * different tree in a later plan means that the project changed, so an ACD built
+ * from the first plan is outdated.
+ */
+export function PlanSavedRebuild(repoPath: string, project: string): $CancellablePromise<$models.ACDRebuildPlan> {
+    return $Call.ByID(3855128085, repoPath, project).then(($result: any) => {
+        return $$createType20($result);
+    });
+}
+
+/**
  * PrepareChangeRequestMerge uses the same isolated merge as local review.
  * A request has no checkout requirement, saved choices or apply session.
  */
 export function PrepareChangeRequestMerge(repoPath: string, snapshot: $models.ChangeRequestSnapshot, files: $models.GitHubChangeRequestFile[]): $CancellablePromise<$models.ChangeRequestMerge> {
     return $Call.ByID(530345752, repoPath, snapshot, files).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType21($result);
     });
 }
 
@@ -509,7 +521,7 @@ export function ReadChangeRequestMedia(repoPath: string, ref: string, path: stri
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
@@ -519,7 +531,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
@@ -652,6 +664,16 @@ export function RestoreFileAtCommit(repoPath: string, commitHash: string, path: 
 }
 
 /**
+ * SaveRebuiltACD replaces an out-of-date ACD and its preview in the open
+ * project, and saves both as one new commit. The merge stays unchanged.
+ */
+export function SaveRebuiltACD(repoPath: string, tree: string, project: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1883852336, repoPath, tree, project).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * SetRepoEventBus wires the service to the repository event bus so state
  * holders such as the file watcher can react to mutating operations.
  */
@@ -665,7 +687,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType23($result);
     });
 }
 
@@ -694,7 +716,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
@@ -722,7 +744,7 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -774,9 +796,10 @@ const $$createType16 = $models.CommitInfo.createFrom;
 const $$createType17 = $Create.Array($$createType16);
 const $$createType18 = $models.RemoteBranch.createFrom;
 const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = $models.ChangeRequestMerge.createFrom;
-const $$createType21 = $models.FileContentResult.createFrom;
-const $$createType22 = $models.CommitDetail.createFrom;
-const $$createType23 = $models.StashEntry.createFrom;
-const $$createType24 = $Create.Array($$createType23);
-const $$createType25 = $models.RepoStatus.createFrom;
+const $$createType20 = $models.ACDRebuildPlan.createFrom;
+const $$createType21 = $models.ChangeRequestMerge.createFrom;
+const $$createType22 = $models.FileContentResult.createFrom;
+const $$createType23 = $models.CommitDetail.createFrom;
+const $$createType24 = $models.StashEntry.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = $models.RepoStatus.createFrom;

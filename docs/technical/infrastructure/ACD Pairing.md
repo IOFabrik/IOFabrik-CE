@@ -213,7 +213,8 @@ outdated preview can hide changes, so the project is listed as blocked instead.
   project without reporting an error.
 - The names of deleted items are searched in the remaining files. Matches are
   listed as a warning only, because a name can match by coincidence. The rebuild
-  window shows the list at every step, also when the new ACD is **Verified**.
+  window shows the list at every step, also when the new ACD is **Verified**. If
+  the search does not finish, the result is **Not fully verified**.
 
 A failed check names the branch and project, and blocks only the rebuild. The
 message also says how to continue. If an ACD is newer than its preview, the
@@ -267,6 +268,25 @@ change, so each check reads only blobs that it has not seen before.
 **Generate preview** on a marked ACD names the project files that would be
 replaced, and changes nothing until the engineer confirms. If the check fails,
 Explorer keeps the last mark and **Generate preview** also asks first.
+
+**Rebuild ACD** on a marked ACD builds from the current commit and uses the same
+helper, checks and verification screen as Local Merge. `PlanSavedRebuild`
+returns the tree to build from. It refuses a project that cannot be saved now,
+for example without a branch or during a Sync review. The screen plans again
+after each status refresh, and a different tree makes the built ACD outdated.
+`SaveRebuiltACD` requires a project without unsaved changes and an ACD that no
+program has open. It then saves the ACD and its preview as one new commit on top
+of the commit that it checked. A save made meanwhile stops it. If Git stops while
+it replaces files, IOFabrik restores the last save.
+
+To check for missing files, IOFabrik finds the commit that last changed the
+project files. A merge commit records both merged versions. A squash merge does
+not, and neither does a merged version that did not match its own ACD. In these
+cases the result is **Not fully verified**.
+
+If the ACD was also saved after its last preview, no project file contains its
+latest changes, and a rebuild cannot add them. The verification screen says so
+before the engineer confirms.
 
 ## Capability and licensing
 

@@ -92,3 +92,26 @@ func TestPreviewCleanupAfterWindowsReleasesPrivateCopy(t *testing.T) {
 		}
 	}
 }
+
+func TestFileInUseSeesEveryOpenHandle(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "Line.ACD")
+	if err := os.WriteFile(name, []byte("ACD"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if fileInUse(name) || fileInUse(name+".missing") {
+		t.Fatal("a closed or missing file was reported as open")
+	}
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even a program that shares everything keeps Git from replacing the file.
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	if !fileInUse(name) {
+		t.Fatal("an open file was not reported")
+	}
+}

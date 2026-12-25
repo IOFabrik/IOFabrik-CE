@@ -9,7 +9,7 @@ vi.mock('../../context', () => ({ useRepo: () => ({ ldsdkEnabled: true }) }));
 vi.mock('../../shared/runtime/events', () => ({ onEvent: mocks.onEvent }));
 vi.mock('../../shared/runtime/window', () => ({ isWindowsDesktop: mocks.windows }));
 
-const project = { project: 'Lines/Filler.ACD', inGit: true, mentions: [] };
+const project = { project: 'Lines/Filler.ACD', inGit: true, mentions: [], unchecked: [] };
 const onSave = vi.fn();
 const onClose = vi.fn();
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });

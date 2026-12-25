@@ -493,6 +493,9 @@ export interface RepoContextValue {
   dismissPreviewNotification: () => void;
   previewWarning: PreviewWarning | null;
   outOfDateACDs: readonly OutOfDateACD[];
+  /** The out-of-date ACD that the engineer is rebuilding. */
+  rebuildingACD: string | null;
+  rebuildACD: (project: string | null) => void;
 
   // Feedback
   showMessage: (type: MessageType, text: string, duration?: number) => void;

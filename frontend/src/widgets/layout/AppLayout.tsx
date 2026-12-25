@@ -16,6 +16,7 @@ import ProjectDefaultBranchModal from './ProjectDefaultBranchModal';
 import SyncConfirmModal from './SyncConfirmModal';
 import PreviewGenerationNotification from './PreviewGenerationNotification';
 import { PreviewWarningModal } from './PreviewWarningModal';
+import { SavedRebuildDialog } from '../../features/rebuild/SavedRebuildDialog';
 import ProjectLoadingWorkspace from './ProjectLoadingWorkspace';
 
 // Mounted only while open so the merge/conflict bundle (including the ladder
@@ -102,6 +103,7 @@ function AppLayout(): JSX.Element {
           <NonGitFolderPromptModal />
           <PreviewGenerationNotification />
           <PreviewWarningModal />
+          <SavedRebuildDialog />
           <AdditionalPackagesModal />
           {!projectUnavailable && <>
             <GitIdentityPromptModal />

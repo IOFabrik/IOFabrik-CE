@@ -300,13 +300,30 @@ func TestRebuildPlanListsDeletedNamesStillInUse(t *testing.T) {
 		map[string]string{"Tags/Level.xml": level},
 		map[string]string{"Tags/MAX_COUNT.xml": limit, "Tags/Level.xml": level, "Tags/Unused.xml": unused,
 			"Programs/Main/Fill.xml": `<Routine Name="Fill">GEQ(Level,Max_Count) MAX_COUNT_2 UnusedTag</Routine>`})
-	_, _, projects := prepareProjects(t, repo)
-	if len(projects) != 1 || projects[0].Blocked != "" {
-		t.Fatalf("an intended deletion blocked the rebuild: %+v", projects)
+	prepared, tree, _ := prepareProjects(t, repo)
+	runner, names := NewGitService().runner.forMergeRead(), [2]string{"main", "feature"}
+	plan := prepared.plan(runner, repo, tree, names)
+	if !plan.Success || len(plan.Projects) != 1 || plan.Projects[0].Blocked != "" || len(plan.Projects[0].Unchecked) != 0 {
+		t.Fatalf("an intended deletion blocked the rebuild: %+v", plan)
 	}
-	mentions := projects[0].Mentions
+	mentions := plan.Projects[0].Mentions
 	if len(mentions) != 1 || mentions[0].Name != "MAX_COUNT" || !slices.Equal(mentions[0].Files, []string{"Programs/Main/Fill.xml"}) {
 		t.Fatalf("unexpected mentions: %+v", mentions)
+	}
+	// An unfinished search is only a missing warning. Name it, and go on.
+	for _, unreadable := range []string{tree + ":" + rebuildContent + "Programs/Main/Fill.xml", prepared.Bases[0] + ":" + rebuildContent + "Tags/MAX_COUNT.xml"} {
+		object := revParse(t, repo, unreadable)
+		name := filepath.Join(repo, ".git", "objects", object[:2], object[2:])
+		if err := os.Rename(name, name+".away"); err != nil {
+			t.Fatal(err)
+		}
+		plan := prepared.plan(runner, repo, tree, names)
+		if !plan.Success || len(plan.Projects) != 1 || !slices.Equal(plan.Projects[0].Unchecked, []string{uncheckedDeletedNames}) {
+			t.Fatalf("an unfinished search was not named: %+v", plan)
+		}
+		if err := os.Rename(name+".away", name); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

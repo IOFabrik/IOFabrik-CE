@@ -16,6 +16,9 @@ type OutOfDateACD struct {
 	Project string `json:"project"`
 	// Files names the saved project files that the ACD does not contain.
 	Files []string `json:"files"`
+	// newer means that the ACD was also saved after its last preview, or that
+	// this could not be checked.
+	newer bool
 }
 
 // outOfDateCheck keeps the last result, because every status refresh asks for it.
@@ -115,10 +118,25 @@ func (g *GitService) GetOutOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
 		}
 		if len(files) != 0 {
 			slices.Sort(files)
-			projects = append(projects, OutOfDateACD{Project: manifest.Source.Path, Files: files})
+			projects = append(projects, OutOfDateACD{Project: manifest.Source.Path, Files: files, newer: snapshot.newerACD(manifest.Source)})
 		}
 	}
 	slices.SortFunc(projects, func(a, b OutOfDateACD) int { return strings.Compare(a.Project, b.Project) })
 	last.key, last.projects, last.digests = key, projects, digests
 	return projects, nil
+}
+
+// newerACD reports whether the saved ACD is not the one that its preview was
+// generated from. An ACD outside Git stays where it is, so nothing is lost.
+func (s *gitACDSnapshot) newerACD(recorded acdpair.File) bool {
+	oid, inGit := s.objects[recorded.Path]
+	if !inGit {
+		return false
+	}
+	// Hash only this file, not every ACD in the repository.
+	ctx, cancel := context.WithTimeout(s.ctx, s.runner.Timeout)
+	defer cancel()
+	s.digests, _ = s.hashBlobs(ctx, map[string]int64{oid: s.files[recorded.Path].Size}, nil)
+	saved, err := acdpair.SourceDigest(s, recorded.Path)
+	return err != nil || saved != recorded.Digest
 }

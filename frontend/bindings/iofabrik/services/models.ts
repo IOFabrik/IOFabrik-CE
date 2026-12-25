@@ -435,6 +435,12 @@ export class ACDRebuild {
      */
     "mentions": DeletedItem[];
 
+    /**
+     * Unchecked names what IOFabrik cannot prove about the merged files before
+     * it builds the ACD.
+     */
+    "unchecked": string[];
+
     /** Creates a new ACDRebuild instance. */
     constructor($$source: Partial<ACDRebuild> = {}) {
         if (!("project" in $$source)) {
@@ -446,6 +452,9 @@ export class ACDRebuild {
         if (!("mentions" in $$source)) {
             this["mentions"] = [];
         }
+        if (!("unchecked" in $$source)) {
+            this["unchecked"] = [];
+        }
 
         Object.assign(this, $$source);
     }
@@ -455,9 +464,13 @@ export class ACDRebuild {
      */
     static createFrom($$source: any = {}): ACDRebuild {
         const $$createField3_0 = $$createType16;
+        const $$createField4_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("mentions" in $$parsedSource) {
             $$parsedSource["mentions"] = $$createField3_0($$parsedSource["mentions"]);
+        }
+        if ("unchecked" in $$parsedSource) {
+            $$parsedSource["unchecked"] = $$createField4_0($$parsedSource["unchecked"]);
         }
         return new ACDRebuild($$parsedSource as Partial<ACDRebuild>);
     }

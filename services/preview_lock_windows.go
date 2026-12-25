@@ -53,6 +53,21 @@ func previewFileIdentity(path string) (string, error) {
 	return fmt.Sprintf("%x:%x:%x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), nil
 }
 
+// fileInUse reports whether another program has the file open. Git cannot
+// replace such a file on Windows.
+func fileInUse(path string) bool {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.DELETE, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+	}
+	_ = windows.CloseHandle(h)
+	return false
+}
+
 func setPreviewHidden(path string) error {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {

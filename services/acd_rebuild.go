@@ -31,6 +31,9 @@ type ACDRebuild struct {
 	// Mentions lists deleted items whose names still occur in the merged files.
 	// A name can match by coincidence, so this never blocks a rebuild.
 	Mentions []DeletedItem `json:"mentions"`
+	// Unchecked names what IOFabrik cannot prove about the merged files before
+	// it builds the ACD.
+	Unchecked []string `json:"unchecked"`
 }
 
 // ACDRebuildPlan lists the projects in one merge result that need a new ACD.
@@ -325,7 +328,8 @@ func (p *preparedMerge) pairACDs(runner *CommandRunner, repo, tree string) (stri
 }
 
 // rebuilds lists the projects in a resolved tree that need a new ACD. The names
-// identify the target and source branches in messages.
+// identify the target and source branches in messages. Only plan searches for
+// deleted names, because that can take long and decides nothing.
 func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names [2]string) ([]ACDRebuild, error) {
 	entries, ok := readLocalMergeTree(runner, repo, tree)
 	prepared, preparedOK := readLocalMergeTree(runner, repo, p.Tree)
@@ -361,7 +365,7 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 		if !inGit && (onCurrent || onIncoming) {
 			continue // The merge deletes this ACD.
 		}
-		project := ACDRebuild{Project: source, InGit: inGit, Mentions: []DeletedItem{}}
+		project := ACDRebuild{Project: source, InGit: inGit, Mentions: []DeletedItem{}, Unchecked: []string{}}
 		for side, name := range names {
 			verified, filesNewer := sides.verified(side, source)
 			if verified || filesNewer && project.Blocked != "" {
@@ -386,9 +390,6 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 		if oneSided && project.Blocked == "" {
 			continue
 		}
-		if project.Mentions, err = deletedMentions(runner, repo, tree, root, sides, content, current, incoming); err != nil {
-			return nil, err
-		}
 		projects = append(projects, project)
 	}
 	slices.SortFunc(projects, func(a, b ACDRebuild) int { return strings.Compare(a.Project, b.Project) })
@@ -397,8 +398,12 @@ func (p *preparedMerge) rebuilds(runner *CommandRunner, repo, tree string, names
 
 func (p *preparedMerge) plan(runner *CommandRunner, repo, tree string, names [2]string) ACDRebuildPlan {
 	projects, err := p.rebuilds(runner, repo, tree, names)
-	if err != nil {
+	entries, ok := readLocalMergeTree(runner, repo, tree)
+	if err != nil || !ok {
 		return ACDRebuildPlan{OperationResult: failedOp(unreadableACD)}
+	}
+	for i := range projects {
+		projects[i].searchDeletedNames(runner, repo, tree, p.projects, entries)
 	}
 	return ACDRebuildPlan{OperationResult: successOp(""), Tree: tree, Projects: projects}
 }
@@ -409,12 +414,12 @@ func (p *preparedMerge) addVerified(runner *CommandRunner, repo, tree string, ve
 	if len(verified) == 0 {
 		return tree, nil, ""
 	}
-	plan := p.plan(runner, repo, tree, names)
-	if !plan.Success {
-		return "", nil, plan.Error
+	projects, err := p.rebuilds(runner, repo, tree, names)
+	if err != nil {
+		return "", nil, unreadableACD
 	}
 	for _, project := range verified {
-		if !slices.ContainsFunc(plan.Projects, func(planned ACDRebuild) bool { return planned.Project == project && planned.Blocked == "" }) {
+		if !slices.ContainsFunc(projects, func(planned ACDRebuild) bool { return planned.Project == project && planned.Blocked == "" }) {
 			return "", nil, "The merged project changed. Go back to the review and select Rebuild ACD again."
 		}
 	}
@@ -469,8 +474,20 @@ func deletedFiles(content, current, incoming map[string]localMergeEntry) []strin
 	return deleted
 }
 
-func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *projectSides, content, current, incoming map[string]localMergeEntry) ([]DeletedItem, error) {
-	items := []DeletedItem{}
+// searchDeletedNames fills Mentions. An unfinished search is listed in
+// Unchecked, because it must not stop a merge or look like a finished one.
+func (project *ACDRebuild) searchDeletedNames(runner *CommandRunner, repo, tree string, sides *projectSides, entries map[string]localMergeEntry) {
+	root := acdpair.Preview(project.Project)
+	current, incoming := projectContent(sides.entries[0], root), projectContent(sides.entries[1], root)
+	mentions, complete := deletedMentions(runner, repo, tree, root, sides, projectContent(entries, root), current, incoming)
+	project.Mentions = mentions
+	if !complete {
+		project.Unchecked = append(project.Unchecked, uncheckedDeletedNames)
+	}
+}
+
+func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *projectSides, content, current, incoming map[string]localMergeEntry) (items []DeletedItem, complete bool) {
+	items, complete = []DeletedItem{}, true
 	deleted := deletedFiles(content, current, incoming)
 	objects := make(map[string]string)
 	sizes, captured := make(map[string]int64), make(map[string][]byte)
@@ -479,19 +496,25 @@ func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *proj
 		if _, found := current[name]; !found {
 			snapshot = sides.trees[1]
 		}
-		if size := snapshot.files[name].Size; strings.HasSuffix(name, ".xml") && size >= 0 && size <= acdpair.MaxManifestBytes {
-			oid := snapshot.objects[name]
-			objects[name], sizes[oid], captured[oid] = oid, size, nil
+		if !strings.HasSuffix(name, ".xml") {
+			continue
 		}
+		size, oid := snapshot.files[name].Size, snapshot.objects[name]
+		if size < 0 || size > acdpair.MaxManifestBytes {
+			complete = false
+			continue
+		}
+		objects[name], sizes[oid], captured[oid] = oid, size, nil
 	}
 	if len(objects) == 0 {
-		return items, nil
+		return items, complete
 	}
 	// Read all files in one Git process, because a branch can delete thousands.
-	// An unreadable file stays empty and has no name to search for.
 	ctx, cancel := context.WithTimeout(context.Background(), runner.Timeout)
 	defer cancel()
-	_, _ = sides.trees[0].hashBlobs(ctx, sizes, captured)
+	if _, err := sides.trees[0].hashBlobs(ctx, sizes, captured); err != nil {
+		complete = false
+	}
 	index := make(map[string]int)
 	var patterns strings.Builder
 	for _, name := range deleted {
@@ -505,14 +528,15 @@ func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *proj
 		}
 	}
 	if len(items) == 0 {
-		return items, nil
+		return items, complete
 	}
 	// Studio 5000 names ignore letter case.
 	found := runner.RunGitWithStdin(repo, patterns.String(), "--no-replace-objects", "--literal-pathspecs", "grep", "--text", "--only-matching",
 		"--ignore-case", "--word-regexp", "--fixed-strings", "--no-color", "--no-line-number", "--no-column", "--full-name", "-z", "-f", "-",
 		tree, "--", root+"/"+acdpair.ContentRoot)
-	if !found.Success && found.ExitCode != 1 {
-		return nil, errMergePreparation
+	// Git reports a file that it cannot read only as text, and goes on.
+	if !found.Success && found.ExitCode != 1 || found.Stderr != "" {
+		complete = false
 	}
 	for _, line := range strings.Split(found.Stdout, "\n") {
 		file, match, ok := strings.Cut(line, "\x00")
@@ -522,7 +546,7 @@ func deletedMentions(runner *CommandRunner, repo, tree, root string, sides *proj
 			items[i].Files = append(items[i].Files, file)
 		}
 	}
-	return slices.DeleteFunc(items, func(item DeletedItem) bool { return len(item.Files) == 0 }), nil
+	return slices.DeleteFunc(items, func(item DeletedItem) bool { return len(item.Files) == 0 }), complete
 }
 
 // componentName reads the item name from a generated file. File names can be
