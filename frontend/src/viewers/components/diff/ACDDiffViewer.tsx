@@ -100,7 +100,8 @@ function ACDDiffPresentation({ request, review, working, generation }: {
         .find((id): id is string => id !== undefined && navigation.changedIds.has(id));
       if (id) return { selection, itemId: id };
     }
-    const selection = !comparison.subjects.length || isShared ? selections[0] : undefined;
+    const unchanged = comparison.subjects.every(subject => subject.summary?.source === 'identical');
+    const selection = unchanged || isShared ? selections[0] : undefined;
     return selection ? { selection } : undefined;
   }, [comparison, navigation, selectedPath, isShared]);
   const initialSelection = initialTarget?.selection;

@@ -53,10 +53,13 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
   const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
     revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
       ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
+  const verified = capture.oldRevision.status === 'verified' && capture.newRevision.status === 'verified';
   const entries = capture.fileDiffs.flatMap((record, position) => {
     const paths = acdRawPaths(capture, record);
     if (!paths) return [];
-    const { oldPath, path } = paths;
+    // Git names an absent file by the path of the side that has it. After a rename that is the other preview root.
+    const oldPath = paths.oldPath ?? (verified && record.oldRevision.state === 'absent' ? paths.path : undefined);
+    const path = paths.path ?? (verified && record.newRevision.state === 'absent' ? paths.oldPath : undefined);
     const status = gitStatus(record.file.status);
     const outsidePrevious = record.oldRevision.state === 'absent' && capture.oldRevision.files.some(file => file.path === oldPath);
     const outsideCurrent = record.newRevision.state === 'absent' && capture.newRevision.files.some(file => file.path === path);

@@ -405,6 +405,56 @@ describe('bounded captured ACD comparison', () => {
     expect(screen.getByRole('group', { name: 'Previous original' })).not.toHaveTextContent('After/Plant.preview/');
   });
 
+  /** A project that moved from Before to After, with the records Git gives for the preview files of both versions. */
+  const movedCapture = (previous: ReturnType<typeof revision>, current: ReturnType<typeof revision>) => {
+    const paths = (side: typeof previous) => side.files.map(file => file.path).filter(path => path.startsWith(contentRoot));
+    const removed = paths(previous).filter(path => !paths(current).includes(path));
+    const pair = capture(previous, current, [...paths(current), ...removed]);
+    pair.fileDiffs.forEach((record, position) => {
+      const path = [...paths(current), ...removed][position];
+      const oldFile = `${previous.previewPath}/${path}`, newFile = `${current.previewPath}/${path}`;
+      const original = previous.files.find(file => file.path === path);
+      if (removed.includes(path)) Object.assign(record.file, { path: oldFile, status: 'deleted' });
+      else Object.assign(record.file, original ? { status: 'renamed', oldPath: oldFile } : { status: 'added' });
+      Object.assign(record.fileDiff, record.file);
+      record.newRevision.path = record.file.path;
+      record.oldRevision = { ...record.oldRevision, path: original ? oldFile : newFile, state: original ? 'present' : 'absent',
+        content: original ? Buffer.from(original.contentBase64, 'base64').toString('utf8') : '' };
+    });
+    return pair;
+  };
+  const openMoved = (pair: ReturnType<typeof capture>) => {
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(buildCommitDiffRequest({ repoPath: '/repo', filePath: 'After/Plant.ACD', oldPath: 'Before/Plant.ACD', fileStatus: 'renamed', commitHash: 'tip', parentHash: 'parent' }));
+  };
+
+  it('shows a project that only moved without reporting changes', async () => {
+    openMoved(movedCapture(revision(1, 'Before/Plant.ACD'), revision(1, 'After/Plant.ACD')));
+    expect(await screen.findByRole('button', { name: 'Show unchanged context' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Pretty is unavailable' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^(Added|Removed|Modified)$/)).not.toBeInTheDocument();
+  });
+
+  it.each(['Added', 'Removed'])('reports a tag that was %s when the project moved', async label => {
+    const extra = { [`${contentRoot}/Tags/Extra.xml`]: '<Tag Name="Extra" TagType="Base" DataType="DINT"/>' };
+    openMoved(movedCapture(revision(1, 'Before/Plant.ACD', label === 'Removed' ? extra : {}), revision(1, 'After/Plant.ACD', label === 'Added' ? extra : {})));
+    await screen.findByRole('button', { name: 'Show unchanged context' });
+    await selectControllerTag('Extra');
+    expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/paths do not belong to both/)).not.toBeInTheDocument();
+  });
+
+  it('explains two unavailable previews of a moved project', async () => {
+    const pair = movedCapture(revision(1, 'Before/Plant.ACD', { [brokenPath]: '<Tag/>' }), revision(1, 'After/Plant.ACD'));
+    const deleted = pair.fileDiffs[pair.fileDiffs.length - 1], path = `After/Plant.preview/${brokenPath}`;
+    pair.fileDiffs.push({ ...deleted, file: { ...deleted.file, path, status: 'added' },
+      oldRevision: { ...deleted.newRevision, path }, newRevision: { ...deleted.oldRevision, path } });
+    for (const side of [pair.oldRevision, pair.newRevision]) Object.assign(side, { status: 'invalid', files: [] });
+    openMoved(pair);
+    expect(await screen.findByText(/Previous version:.*do not match the manifest/)).toBeVisible();
+    expect(screen.getByText(/Current version:.*do not match the manifest/)).toBeVisible();
+  });
+
   it('does not borrow another root same-relative file for an added physical Git subject', async () => {
     const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
     pair.files[0].status = 'added'; pair.fileDiffs[0].oldRevision.state = 'absent';
