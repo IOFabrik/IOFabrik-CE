@@ -305,15 +305,16 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	// An active review keeps its project. Otherwise these tasks only repack Git
+	// storage: files, index and branches stay as they are, and Git takes its own
+	// locks. They must not invalidate or block a preview.
+	if err := r.configWrites().check(repoPath); err != nil {
+		return failedOp(err.Error())
 	}
-	defer previewRelease()
 
 	// Only explicit transfers may contact a remote, even in a partial clone.
 	local := *r.runner
-	local.localRead = true
+	local.localRead, local.previewOwner = true, true
 	if settings.CommitGraph {
 		result := local.RunGit(repoPath, "maintenance", "run", "--task=commit-graph")
 		if result.Success {
