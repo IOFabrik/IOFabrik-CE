@@ -60,15 +60,9 @@ describe('unchanged task schedule context through the normal viewer', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }, { timeout: 10000 }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Cycle' } });
     const tasks = await screen.findAllByRole('button', { name: 'Cycle' }, { timeout: 10000 });
-    if (format === 'ACD') fireEvent.click(tasks[0]);
+    expect(tasks).toHaveLength(1);
+    fireEvent.click(tasks[0]);
     for (const side of ['Previous version', 'Current version']) {
-      if (format === 'L5X') {
-        // Unchanged L5X occurrences have no comparator pair. Inspect each original independently.
-        const selected = screen.getAllByRole('button', { name: 'Cycle' }).find(button =>
-          button.title.includes('Previous version') === (side === 'Previous version'));
-        expect(selected).toBeDefined();
-        fireEvent.click(selected!);
-      }
       const pane = await screen.findByRole('region', { name: format === 'ACD' ? `${side} captured context` : side }, { timeout: 10000 });
       if (schedule === 'omitted') {
         expect(within(pane).getByText(/^Schedule not supplied/)).toHaveAttribute('role', 'status');
