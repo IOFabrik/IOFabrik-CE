@@ -65,9 +65,11 @@ func (g *GitService) GetOutOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
 		}
 		var manifest acdpair.Manifest
 		data, err := snapshot.Read(name)
-		if err != nil || acdpair.Decode(data, &manifest) != nil || acdpair.VerifyManifest(manifest) != nil ||
-			!acdpair.SafeSourcePath(manifest.Source.Path) || acdpair.Preview(manifest.Source.Path) != root {
+		if err != nil || acdpair.Decode(data, &manifest) != nil || acdpair.VerifyManifest(manifest) != nil {
 			continue // Not a generated record, so it proves nothing about the ACD.
+		}
+		if manifest.Source.Path = previewSource(snapshot.files, root, manifest.Source.Path); manifest.Source.Path == "" {
+			continue
 		}
 		manifests[root] = manifest
 		for file, oid := range snapshot.objects {

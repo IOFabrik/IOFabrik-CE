@@ -252,8 +252,11 @@ func Owned(relative string) bool {
 	return relative == ManifestName || relative == ".gitattributes" || strings.HasPrefix(relative, ContentRoot+"/")
 }
 
-// ValidateGroup checks the generated files against their manifest before
-// the ACD, so ErrSourceMismatch and ErrSourceMissing mean only the ACD differs.
+// ValidateGroup checks the preview next to source. The digests bind it to the
+// ACD. Source.Path in the manifest only records where the preview was generated,
+// so a pair that was moved or renamed stays valid. The generated files are
+// checked before the ACD, so ErrSourceMismatch and ErrSourceMissing mean that
+// only the ACD differs.
 func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 	var m Manifest
 	fail := func(reason string) (Manifest, error) { return m, fmt.Errorf("%s: %s", source, reason) }
@@ -271,9 +274,6 @@ func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 	}
 	if err := Decode(data, &m); err != nil {
 		return fail("pairing manifest cannot be read: " + err.Error())
-	}
-	if m.Source.Path != source {
-		return fail("incompatible pairing manifest")
 	}
 	if err := VerifyManifest(m); err != nil {
 		return m, fmt.Errorf("%s: %w", source, err)

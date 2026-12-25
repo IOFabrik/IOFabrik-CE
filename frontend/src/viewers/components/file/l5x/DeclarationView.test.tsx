@@ -157,9 +157,11 @@ describe('controller collections', () => {
     expect(trends.getByRole('cell', { name: '2' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Pens' })).not.toBeInTheDocument();
     open('1. ProcessTrend');
-    expect(screen.getByRole('row', { name: 'UId 18446744073709551615' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'StartTriggerTargetTag2 PermitTarget' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'PostSamples 25' })).toBeVisible();
+    // The table draws only the rows in view. Sort the last attribute to the top.
+    fireEvent.click(within(screen.getByRole('region', { name: 'Trend: ProcessTrend attributes' })).getByRole('button', { name: 'Sort by Attribute' }));
+    expect(screen.getByRole('row', { name: 'UId 18446744073709551615' })).toBeVisible();
     const pens = within(screen.getByRole('region', { name: 'Pens' }));
     expect(pens.getAllByRole('columnheader').map(header => header.textContent))
       .toEqual(['Name', 'Visible', 'Minimum', 'Maximum', 'Engineering units']);

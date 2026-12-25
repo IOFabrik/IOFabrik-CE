@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExplodedPreviewIndex, VerifiedExplodedPreviewSource } from 'ladder-visualizer';
+import { parseL5XDocument } from '../shared/l5x-document';
 import ACDSelectedRoutine from './ACDSelectedRoutine';
 
 const load = vi.hoisted(() => vi.fn());
@@ -17,12 +18,11 @@ afterEach(cleanup);
 
 describe('selected ACD routine descriptions', () => {
   it.each(['RLL', 'ST', 'FBD'] as const)('displays the existing normalized %s description', async type => {
-    const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
     const description = `  ${type} routine description & exact\nnext line  `;
     const body = type === 'RLL' ? '<RLLContent/>' : type === 'ST' ? '<STContent><Line Number="0">Value := 1;</Line></STContent>'
       : '<FBDContent><Sheet Number="1"/></FBDContent>';
     const xml = `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="34.01" TargetName="Controller" TargetType="Controller"><Controller Name="Controller"><Programs><Program Name="Main"><Routines><Routine Name="Logic" Type="${type}"><Description><![CDATA[${description}]]></Description>${body}</Routine></Routines></Program></Programs></Controller></RSLogix5000Content>`;
-    const routine = actual.parseString(xml, 'l5x').data?.programs[0].routines[0];
+    const routine = parseL5XDocument(xml).controller?.programs[0].routines[0];
     expect(routine?.description).toBe(description);
     load.mockResolvedValue({ routine, diagnostics: [] });
     render(<ACDSelectedRoutine index={index} source={source} selection={{ id: 'routine.xml', sourcePath: 'routine.xml', name: 'Logic', type }} showRaw={vi.fn()} />);

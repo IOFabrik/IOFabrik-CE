@@ -210,6 +210,28 @@ func TestWorkingCopyACDPreviewVerification(t *testing.T) {
 	}
 }
 
+func TestWorkingPreviewFileLimit(t *testing.T) {
+	project, preview, _ := browsePreviewFixture(t)
+	root, status := openWorkingPreviewProject(project, browseACD)
+	if root == nil {
+		t.Fatalf("project could not be opened: %q", status)
+	}
+	defer root.Close()
+	add := func(i int) {
+		writeActionFile(t, preview, fmt.Sprintf("%s/extra-%05d.xml", acdpair.ContentRoot, i), nil)
+	}
+	for i := len(scanWorkingPreview(t.Context(), root, browseACD).files); i < 10_000; i++ {
+		add(i)
+	}
+	if got := scanWorkingPreview(t.Context(), root, browseACD); got.status != ACDPreviewVerified || len(got.files) != 10_000 {
+		t.Fatalf("10,000 files returned %q with %d files", got.status, len(got.files))
+	}
+	add(10_000)
+	if got := scanWorkingPreview(t.Context(), root, browseACD); got.status != ACDPreviewOversized || len(got.files) != 10_000 {
+		t.Fatalf("10,001 files returned %q with %d files", got.status, len(got.files))
+	}
+}
+
 func TestWorkingCopyACDPreviewUnsafePaths(t *testing.T) {
 	project, _, _ := browsePreviewFixture(t)
 	svc := NewFileSystemService()

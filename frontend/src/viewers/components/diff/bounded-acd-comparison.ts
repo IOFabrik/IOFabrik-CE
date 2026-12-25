@@ -1,6 +1,6 @@
 import { prepareBoundedPreviewComparison, type BoundedPreviewComparison, type BoundedPreviewItem,
   type BoundedPreviewRevisionInput, type BoundedPreviewSubject, type ChangeKind, type GitPreviewFileChange, type PreviewDiagnostic } from 'ladder-visualizer';
-import type { ACDComparisonCapture, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
+import type { ACDComparisonCapture, ACDComparisonFileDiff, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { plcParserOptions } from '../shared/plc-parser-options';
@@ -42,6 +42,32 @@ function unavailable(revision: ACDComparisonRevision): readonly PreviewDiagnosti
     message: revision.state === 'absent' ? 'This project is absent in the captured version.' : 'A verified generated preview is unavailable for this captured version. Use Raw to inspect its original files.' }];
 }
 
+/**
+ * Relate Git records to the two project versions. Git pairs files by their contents, also across projects, so its pairs
+ * do not identify the files of a project that moved. There, the path inside the preview does.
+ */
+function projectChanges(capture: ACDComparisonCapture) {
+  const { oldRevision, newRevision } = capture;
+  const before = new Set(oldRevision.files.map(file => file.path)), after = new Set(newRevision.files.map(file => file.path));
+  const verified = oldRevision.status === 'verified' && newRevision.status === 'verified';
+  const moved = oldRevision.previewPath !== newRevision.previewPath;
+  const removed = new Set<string>();
+  return (record: ACDComparisonFileDiff, oldPath?: string, path?: string): GitPreviewFileChange | undefined => {
+    const status = gitStatus(record.file.status);
+    if (verified && path !== undefined && oldPath !== path) {
+      if (moved && before.has(path)) return { path, status: 'modified' };
+      if (!before.has(path) && (oldPath === undefined || status === 'renamed' && after.has(oldPath))) return { path, status: 'added' };
+    }
+    if (verified && path === undefined && oldPath !== undefined && !after.has(oldPath) && !removed.has(oldPath)) {
+      removed.add(oldPath);
+      return { path: oldPath, status: 'removed' };
+    }
+    if (path === undefined || oldPath === undefined || !status || record.oldRevision.state === 'absent' && before.has(oldPath)
+      || record.newRevision.state === 'absent' && after.has(path)) return;
+    return { path, status, ...(oldPath !== path || record.file.oldPath ? { oldPath } : {}) };
+  };
+}
+
 /** Prepare bounded Git subjects from delivered immutable bytes, never from current files. */
 export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal,
   readMode: 'projected' | 'bytes' = 'projected'): Promise<BoundedCapturedComparison> {
@@ -53,25 +79,21 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
   const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
     revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
       ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
-  const entries = capture.fileDiffs.flatMap((record, position) => {
+  const physical = capture.fileDiffs.flatMap((record, position) => {
     const paths = acdRawPaths(capture, record);
-    if (!paths) return [];
-    const { oldPath, path } = paths;
-    const status = gitStatus(record.file.status);
-    const outsidePrevious = record.oldRevision.state === 'absent' && capture.oldRevision.files.some(file => file.path === oldPath);
-    const outsideCurrent = record.newRevision.state === 'absent' && capture.newRevision.files.some(file => file.path === path);
-    const change: GitPreviewFileChange | undefined = !outsidePrevious && !outsideCurrent && path !== undefined && oldPath !== undefined && status ? {
-      path, status, ...(oldPath !== path || record.file.oldPath ? { oldPath } : {}),
-    } : undefined;
-    return [{ record, position, change }];
+    return paths ? [{ record, position, ...paths }] : [];
   });
   // Raw membership comes from physical Git records, never supported semantic changes.
-  const rawSubjects = entries.map(entry => ({ id: JSON.stringify([entry.record.oldRevision.path, entry.record.newRevision.path]), record: entry.record }));
+  const rawSubjects = physical.map(({ record }) => ({ id: JSON.stringify([record.oldRevision.path, record.newRevision.path]), record }));
+  const changeFor = projectChanges(capture);
+  const covered = new Set(physical.flatMap(({ path }) => path ?? []));
+  const entries = physical.flatMap(({ record, position, oldPath, path }) => {
+    const change = changeFor(record, oldPath, path);
+    // The record of the current file already compares this previous file.
+    return !change && path === undefined && oldPath !== undefined && covered.has(oldPath) ? [] : [{ record, position, change }];
+  });
   try {
-    // Match Go's maxPreviewGroupBytes so a full-size file still has room for companions.
-    const maxRevisionBytes = 2 * plcParserOptions.resourceLimits.maxSourceBytes;
-    const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
-      ...plcParserOptions, maxRevisionBytes, maxDetailBytes: 2 * maxRevisionBytes,
+    const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity, ...plcParserOptions,
       previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
       files: entries.flatMap(entry => entry.change ? [entry.change] : []), signal });
     let position = 0;

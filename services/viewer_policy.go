@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Each decoded file, revision and generated patch has its own decimal byte
@@ -18,6 +19,14 @@ const maxViewerBytes = 150_000_000
 const maxComparisonMetadataBytes = 10 << 20
 
 var errViewerTooLarge = fmt.Errorf("This file exceeds the %d MB viewer limit. Open it in its default app.", maxViewerBytes/1_000_000)
+
+const unsupportedTextEncoding = "This source uses an unsupported text encoding. Inspect the original file in its default app."
+
+// damagedL5X reports L5X text that is not UTF-8. JSON replaces such bytes, so
+// the viewer cannot see that the text is not the original.
+func damagedL5X(name string, content []byte) bool {
+	return strings.EqualFold(filepath.Ext(name), ".l5x") && !utf8.Valid(content)
+}
 
 func readViewerFile(path string) ([]byte, error) {
 	before, err := os.Stat(path)

@@ -3,7 +3,6 @@ import type {
   DataTypeMemberDiff,
   ProgramLocalTagDiff,
   ChangeKind,
-  InstructionContext,
   NormalizedAOI,
   L5XDiff,
   NormalizedController,
@@ -18,8 +17,6 @@ import type {
   ParameterDiff,
   ProgramDiff,
   PlcDocument,
-  ExplodedPreviewRevision,
-  PlcSourceOrigin,
   PropertyChange,
 } from 'ladder-visualizer';
 import type { OrganizerNode } from '../../shared/l5x-organizer-model';
@@ -80,8 +77,6 @@ export interface L5XDiffRoutineEntity extends L5XDiffEntityBase {
   routineType: NormalizedRoutineType;
   oldOwner?: RoutineOwner;
   newOwner?: RoutineOwner;
-  oldInstructionContext: InstructionContext;
-  newInstructionContext: InstructionContext;
   oldRoutine?: NormalizedRoutine;
   newRoutine?: NormalizedRoutine;
   routineDiff: RoutineDiff;
@@ -163,7 +158,7 @@ export type L5XDiffChangeEntity =
   | L5XDiffMetadataEntity;
 
 export type L5XComparisonContext =
-  | { state: 'available'; controller: NormalizedController; document?: PlcDocument; preview?: ExplodedPreviewRevision }
+  | { state: 'available'; controller: NormalizedController; document?: PlcDocument }
   | { state: 'absent' }
   | { state: 'unavailable'; reason: string };
 
@@ -173,7 +168,6 @@ export interface L5XComparisonSelection {
   value: object;
   owner?: object;
   sourcePath?: string;
-  origins: readonly PlcSourceOrigin[];
 }
 
 export interface L5XDiffNavigationEntity extends L5XDiffEntityBase {
@@ -208,6 +202,4 @@ export interface BuildL5XDiffLayoutViewModelInput {
   oldController?: NormalizedController;
   newController?: NormalizedController;
   diff: L5XDiff;
-  /** Distinct physical Git subjects may report changes to the same owner. */
-  scope?: string;
 }

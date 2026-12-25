@@ -50,51 +50,49 @@ function context(owner: Owner, language: Language, body: string, side: 'old' | '
   return { entity, result, document: side === 'old' ? oldDocument : newDocument };
 }
 
-it.each(cases)('uses Raw for $owner $language context edit bodies in the $side revision', ({ owner, language, side }) => {
-  const { entity } = context(owner, language, content(language, 'CurrentOnly', 'Current') + content(language, 'PendingOnly', 'PendingEdits'), side);
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+it.each(cases)('shows one $owner $language edit body and names the other in the $side revision', ({ owner, language, side }) => {
+  const { entity } = context(owner, language, content(language, 'PendingOnly', 'PendingEdits') + content(language, 'OriginalOnly', 'Original'), side);
+  render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
   const view = within(screen.getByRole('region', { name: side === 'old' ? 'Previous version' : 'Current version' }));
-  expect(view.getByRole('status')).toHaveTextContent(/edit bod.*unavailable.*Raw/i);
-  expect(view.queryByText(/CurrentOnly|PendingOnly/)).not.toBeInTheDocument();
+  expect(view.getByRole('status')).toHaveTextContent('This routine has online edits. These bodies are not shown: PendingEdits. Use Raw to inspect them.');
+  expect(view.getAllByText(/OriginalOnly/).length).toBeGreaterThan(0);
+  expect(view.queryByText(/PendingOnly/)).not.toBeInTheDocument();
 });
 
-it.each(cases)('offers Raw for duplicate $owner $language edit labels in the $side revision', ({ owner, language, side }) => {
+it.each(cases)('names a second $owner $language body with the same edit label in the $side revision', ({ owner, language, side }) => {
   const { entity, result } = context(owner, language, content(language, 'CurrentOnly', 'Current') + content(language, 'PendingOnly', 'Current'), side);
   expect(result.coverage.limits.some(limit => limit.code === 'UNAVAILABLE_ROUTINE_CONTENT')).toBe(true);
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+  render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
   const view = within(screen.getByRole('region', { name: side === 'old' ? 'Previous version' : 'Current version' }));
-  expect(view.getByRole('status')).toHaveTextContent(/edit bod.*unavailable.*Raw/i);
+  expect(view.getByRole('status')).toHaveTextContent('These bodies are not shown: Current. Use Raw');
   expect(view.queryByRole('combobox')).not.toBeInTheDocument();
-  expect(view.queryByText(/CurrentOnly|PendingOnly/)).not.toBeInTheDocument();
+  expect(view.getAllByText(/CurrentOnly/).length).toBeGreaterThan(0);
+  expect(view.queryByText(/PendingOnly/)).not.toBeInTheDocument();
 });
 
 it.each((['program', 'aoi'] as const).flatMap(owner => (['marked', 'multiple'] as const).map(variant => ({ owner, variant }))))
-  ('offers Raw for unsupported $owner FBD $variant edit bodies', ({ owner, variant }) => {
-    const { entity, document } = context(owner, 'FBD', content('FBD', 'CurrentOnly'));
-    // The pinned parser cannot normalize FBD edit variants. Controlled public
-    // source records verify recovery without inventing independent FBD bodies.
-    const body = document.sourceElements!.find(element => element.name === 'FBDContent')!;
-    if (variant === 'marked') body.attributes.OnlineEditType = 'Current';
-    else document.sourceElements!.push({ ...body, sourcePath: body.sourcePath.replace(/FBDContent\[1\]$/, 'FBDContent[2]') });
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+  ('shows the diagram of $owner FBD $variant edit bodies', ({ owner, variant }) => {
+    const { entity } = context(owner, 'FBD', content('FBD', 'CurrentOnly', 'Current') + (variant === 'multiple' ? content('FBD', 'PendingOnly', 'PendingEdits') : ''));
+    render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
     const view = within(screen.getByRole('region', { name: 'Current version' }));
-    expect(view.getByRole('status')).toHaveTextContent(/bod.*unavailable.*Raw/i);
-    expect(view.queryByRole('combobox')).not.toBeInTheDocument();
-    expect(view.queryByRole('tablist', { name: 'Function block diagram sheets' })).not.toBeInTheDocument();
+    expect(view.getByRole('tablist', { name: 'Function block diagram sheets' })).toBeVisible();
+    if (variant === 'marked') expect(view.queryByText(/online edits/)).not.toBeInTheDocument();
+    else expect(view.getByText(/These bodies are not shown: PendingEdits/)).toBeVisible();
   });
 
-it('preserves absent and empty labels without merging their bodies', () => {
-  const { entity } = context('program', 'ST', content('ST', 'UnmarkedOnly') + content('ST', 'EmptyOnly', ''));
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+it('names a body with an empty label next to a body without one', () => {
+  const { entity } = context('program', 'ST', content('ST', 'EmptyOnly', '') + content('ST', 'UnmarkedOnly'));
+  render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
   const view = within(screen.getByRole('region', { name: 'Current version' }));
-  expect(view.getByRole('status')).toHaveTextContent(/edit bod.*unavailable.*Raw/i);
-  expect(view.queryByText(/UnmarkedOnly|EmptyOnly/)).not.toBeInTheDocument();
+  expect(view.getByRole('status')).toHaveTextContent('These bodies are not shown: Empty edit label.');
+  expect(view.getAllByText(/UnmarkedOnly/).length).toBeGreaterThan(0);
+  expect(view.queryByText(/EmptyOnly/)).not.toBeInTheDocument();
 });
 
 it.each((['program', 'aoi'] as const).flatMap(owner => (['ST', 'RLL', 'FBD'] as const).map(language => ({ owner, language }))))(
   'retains ordinary single-body $owner $language context', ({ owner, language }) => {
     const { entity } = context(owner, language, content(language, 'SingleOnly'));
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
     const view = within(screen.getByRole('region', { name: 'Current version' }));
     expect(view.queryByText(/body.*unavailable.*Raw/i)).not.toBeInTheDocument();
     expect(view.getByText('Properties')).toBeVisible();
@@ -105,7 +103,7 @@ it.each((['program', 'aoi'] as const).flatMap(owner => (['ST', 'RLL', 'FBD'] as 
 it('offers Raw when routine body source ownership is unavailable', () => {
   const { entity, document } = context('program', 'ST', content('ST', 'CurrentOnly', 'Current') + content('ST', 'PendingOnly', 'PendingEdits'));
   document.sourceElements = document.sourceElements?.filter(element => element.name !== 'Routine');
-  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+  render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
   const view = within(screen.getByRole('region', { name: 'Current version' }));
   expect(view.getByRole('status')).toHaveTextContent(/body.*unavailable.*Raw/i);
   expect(view.queryByText(/CurrentOnly|PendingOnly/)).not.toBeInTheDocument();
@@ -116,7 +114,7 @@ it.each((['program', 'aoi'] as const).flatMap(owner => (['ST', 'RLL', 'FBD'] as 
     const { entity } = context(owner, language, content(language, 'UnverifiedOnly'));
     if (entity.newContext.state !== 'available') throw new Error('Expected current context');
     entity.newContext = { state: 'available', controller: entity.newContext.controller };
-    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+    render(<NavigationComparisonInspector entity={entity} onOpen={vi.fn()} />);
     const view = within(screen.getByRole('region', { name: 'Current version' }));
     expect(view.getByRole('status')).toHaveTextContent(/body.*unavailable.*Raw/i);
     expect(view.queryByText(/UnverifiedOnly/)).not.toBeInTheDocument();

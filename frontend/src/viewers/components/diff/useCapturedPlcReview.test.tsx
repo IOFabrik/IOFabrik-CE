@@ -21,7 +21,6 @@ interface TestCapture { label: string; hasError: boolean; watchBaseline?: Watch 
 const capture = vi.fn<(_repo: string, request: { watchLeaseId?: string }) => Promise<TestCapture>>();
 const value = (label: string, leaseId: string) => ({ label, hasError: false, watchBaseline: { ...watches.get(leaseId)! } });
 const options = { repoPath: '/repo', request, capture, prepare, paths };
-const watchedACD = { ...options, watchMode: 'on-change' as const };
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (reason: Error) => void;
   const promise = Object.assign(new Promise<T>((done, fail) => { resolve = done; reject = fail; }), { cancel: vi.fn() });
@@ -44,11 +43,11 @@ beforeEach(() => {
 });
 
 describe('frozen captured review lifecycle', () => {
-  it('publishes the prepared ACD while verifying a preview invalidation received before its paths were known', async () => {
+  it('publishes the prepared review while verifying a preview invalidation received before its paths were known', async () => {
     const loading = deferred<{ label: string }>(), checking = deferred<Watch>();
     prepare.mockReturnValueOnce(loading.promise);
     mocks.check.mockReturnValueOnce(checking.promise);
-    const view = renderHook(() => useCapturedPlcReview(watchedACD));
+    const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     act(() => invalidate('/repo', 'Projects/Plant.preview/RSLogix5000Content/Routine.xml'));
     expect(mocks.check).not.toHaveBeenCalled();
@@ -62,10 +61,10 @@ describe('frozen captured review lifecycle', () => {
     expect(capture).toHaveBeenCalledOnce();
   });
 
-  it('keeps verified ACD changes and coverage loss across later quiet events during preparation', async () => {
+  it('keeps verified changes and coverage loss across later quiet events during preparation', async () => {
     const loading = deferred<{ label: string }>();
     prepare.mockReturnValueOnce(loading.promise);
-    const view = renderHook(() => useCapturedPlcReview(watchedACD));
+    const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     const notify = mocks.handlers.get('comparison-watch-changed')!, watch = watches.get('lease-1')!;
     act(() => {
@@ -84,11 +83,11 @@ describe('frozen captured review lifecycle', () => {
     expect(mocks.release).not.toHaveBeenCalledWith('lease-2');
   });
 
-  it('coalesces focus requests during ACD preparation and discards a late check after refresh', async () => {
+  it('coalesces focus requests during preparation and discards a late check after refresh', async () => {
     const loading = deferred<{ label: string }>(), checking = deferred<Watch>();
     prepare.mockReturnValueOnce(loading.promise);
     mocks.check.mockReturnValueOnce(checking.promise);
-    const view = renderHook(() => useCapturedPlcReview(watchedACD));
+    const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
     act(() => { window.dispatchEvent(new Event('focus')); invalidate(); });
     await act(async () => loading.resolve({ label: 'A' }));
@@ -145,7 +144,7 @@ describe('frozen captured review lifecycle', () => {
     await waitFor(() => expect(view.result.current.outdated).toBe(true));
     act(() => { invalidate('/repo', 'Projects'); invalidate(); window.dispatchEvent(new Event('focus')); });
     expect(view.result.current.value).toBe(original);
-    expect(capture).toHaveBeenCalledOnce(); expect(prepare).toHaveBeenCalledOnce(); expect(mocks.check).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenCalledOnce(); expect(prepare).toHaveBeenCalledOnce(); expect(mocks.check).toHaveBeenCalledOnce();
   });
 
   it('ignores unrelated path invalidation when an absent side has no captured path', async () => {
@@ -219,8 +218,8 @@ describe('frozen captured review lifecycle', () => {
       { initialProps: { active: false } });
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'A' }));
     expect(mocks.register).toHaveBeenCalledWith('plc-tab', '/repo');
-    act(() => window.dispatchEvent(new Event('focus'))); expect(mocks.check).toHaveBeenCalledOnce();
-    view.rerender({ active: true }); await waitFor(() => expect(mocks.check).toHaveBeenCalledTimes(2));
+    act(() => window.dispatchEvent(new Event('focus'))); expect(mocks.check).not.toHaveBeenCalled();
+    view.rerender({ active: true }); await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
     watches.set('lease-1', { ...watches.get('lease-1')!, identity: 'new HEAD identity', changed: true });
     act(() => window.dispatchEvent(new Event('focus')));
     await waitFor(() => expect(view.result.current.outdated).toBe(true));
@@ -247,19 +246,18 @@ describe('frozen captured review lifecycle', () => {
     expect(view.result.current.outdated).toBe(false); expect(view.result.current.monitoringUnavailable).toBe(true);
   });
 
-  it.each(['changed', 'unavailable'])('retains a candidate %s event delivered before a stale Check response', async kind => {
-    const checked = deferred<Watch>();
+  it.each(['changed', 'unavailable'])('retains a candidate %s event delivered during a refresh', async kind => {
+    const next = deferred<{ label: string }>();
     const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'A' }));
     act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-1'), state: 'unavailable' } }));
     expect(view.result.current.monitoringUnavailable).toBe(true);
-    mocks.check.mockReturnValueOnce(checked.promise);
-    capture.mockImplementationOnce((_repo: string, next: { watchLeaseId?: string }) => Promise.resolve(value('B', next.watchLeaseId!)));
+    prepare.mockReturnValueOnce(next.promise);
     act(() => view.result.current.refresh());
-    await waitFor(() => expect(mocks.check).toHaveBeenCalledWith('lease-2'));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
     act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-2'), revision: '2', changed: kind === 'changed',
       state: kind === 'unavailable' ? 'unavailable' : 'watching' } }));
-    await act(async () => checked.resolve(watches.get('lease-2')!));
+    await act(async () => next.resolve({ label: 'B' }));
     expect(view.result.current.value).toEqual({ label: 'B' });
     expect(view.result.current.outdated).toBe(kind === 'changed');
     expect(view.result.current.monitoringUnavailable).toBe(kind === 'unavailable');
@@ -271,13 +269,13 @@ describe('frozen captured review lifecycle', () => {
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'A' }));
     mocks.check.mockReturnValueOnce(checked.promise);
     act(() => window.dispatchEvent(new Event('focus')));
-    await waitFor(() => expect(mocks.check).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
     capture.mockImplementationOnce((_repo: string, next: { watchLeaseId?: string }) => Promise.resolve(value('B', next.watchLeaseId!)));
     act(() => view.result.current.refresh());
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'B' }));
     expect(checked.promise.cancel).toHaveBeenCalledOnce();
     act(() => window.dispatchEvent(new Event('focus')));
-    await waitFor(() => expect(mocks.check).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mocks.check).toHaveBeenCalledTimes(2));
     await act(async () => checked.resolve({ ...watches.get('lease-1')!, state: 'unavailable' }));
     expect(view.result.current.outdated).toBe(false);
   });
@@ -289,6 +287,7 @@ describe('frozen captured review lifecycle', () => {
     capture.mockReturnValueOnce(next.promise); act(() => view.result.current.refresh());
     await waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
     act(() => invalidate()); await act(async () => next.resolve(value('B', 'lease-2')));
+    expect(mocks.check).toHaveBeenCalledExactlyOnceWith('lease-2');
     expect(view.result.current.value).toEqual({ label: 'B' }); expect(view.result.current.outdated).toBe(false);
   });
 

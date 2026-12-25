@@ -285,6 +285,12 @@ func comparisonAdminExcluded(root, path string) bool {
 // CheckComparisonWatch verifies paths and bytes after capture. A native
 // coverage error remains sticky even if metadata later looks unchanged.
 func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string) ComparisonWatchState {
+	return f.checkComparisonWatch(ctx, id, "")
+}
+
+// A capture that adds a path passes the Git identity it started from. The scan
+// still compares the metadata of every Git control file, without asking Git again.
+func (f *FileWatcherService) checkComparisonWatch(ctx context.Context, id, gitIdentity string) ComparisonWatchState {
 	f.mu.Lock()
 	w := f.comparisonWatches[id]
 	if w == nil {
@@ -314,7 +320,7 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 	var identity string
 	var err error
 	if !unavailable {
-		identity, _, err = f.scanComparisonWatch(ctx, w, true)
+		identity, _, err = f.scanComparisonWatch(ctx, w, true, gitIdentity)
 	}
 	if err == nil {
 		f.mu.Lock()
@@ -408,7 +414,7 @@ func (f *FileWatcherService) ServiceShutdown() error {
 	return nil
 }
 
-func (f *FileWatcherService) scanComparisonWatch(ctx context.Context, w *comparisonWatch, arm bool) (string, []string, error) {
+func (f *FileWatcherService) scanComparisonWatch(ctx context.Context, w *comparisonWatch, arm bool, gitIdentity string) (string, []string, error) {
 	f.mu.Lock()
 	git := f.comparisonGit
 	native := w.watcher
@@ -418,9 +424,13 @@ func (f *FileWatcherService) scanComparisonWatch(ctx context.Context, w *compari
 	if !healthy || native == nil || git == nil {
 		return "", nil, fmt.Errorf("coverage unavailable")
 	}
-	gitIdentity, adminPaths, err := git.comparisonWatchGitIdentity(ctx, w.repo, w.request)
-	if err != nil {
-		return "", nil, err
+	var adminPaths []string
+	if gitIdentity == "" {
+		var err error
+		gitIdentity, adminPaths, err = git.comparisonWatchGitIdentity(ctx, w.repo, w.request)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 	for _, admin := range adminPaths {
 		scopes = append(scopes, comparisonWatchScope{path: admin, recursive: true, admin: true})

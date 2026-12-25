@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { compareExplodedPreviews, openExplodedPreview, prepareBoundedPreviewComparison } from 'ladder-visualizer';
+import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
 import type { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
@@ -30,7 +30,7 @@ vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developer
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
-  return { ...actual, prepareBoundedPreviewComparison: vi.fn(actual.prepareBoundedPreviewComparison), openExplodedPreview: vi.fn(actual.openExplodedPreview), compareExplodedPreviews: vi.fn(actual.compareExplodedPreviews) };
+  return { ...actual, prepareBoundedPreviewComparison: vi.fn(actual.prepareBoundedPreviewComparison) };
 });
 
 interface OracleFile { path: string; size: number; sha256: string }
@@ -163,8 +163,6 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
     expect(comparison.subjects.every(subject => capture.fileDiffs.some(record => record.file.path === subject.record.file.path))).toBe(true);
     expect(comparison.subjects.every(subject => !/\/(?:manifest\.json|\.gitattributes)$/i.test(subject.record.file.path))).toBe(true);
     expect(prepareBoundedPreviewComparison).toHaveBeenCalledOnce();
-    expect(openExplodedPreview).not.toHaveBeenCalled();
-    expect(compareExplodedPreviews).not.toHaveBeenCalled();
     for (const subject of comparison.subjects) for (const side of ['previous', 'current'] as const) {
       const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
       const original = capturedOriginal(comparison, subject, side);
@@ -182,7 +180,6 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
     if (comparison.subjects.length) await screen.findByRole('region', { name: 'PLC file comparison' });
     else await screen.findByText(/No changed preview files were captured/);
     expect(prepareBoundedPreviewComparison).toHaveBeenCalledOnce();
-    expect(openExplodedPreview).not.toHaveBeenCalled(); expect(compareExplodedPreviews).not.toHaveBeenCalled();
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
 
     const expected = oracle.expectation;
@@ -305,7 +302,6 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
         break;
     }
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
-    expect(openExplodedPreview).not.toHaveBeenCalled(); expect(compareExplodedPreviews).not.toHaveBeenCalled();
     view.unmount(); comparison.dispose(); ownedComparisons.delete(comparison);
   }, 30_000);
 });

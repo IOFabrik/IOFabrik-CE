@@ -47,9 +47,10 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow")
+	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow", "--show-toplevel")
 	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
-	if !resolved.Success || len(paths) != 7 {
+	// Git prints the other paths before it reports that a bare repository has no top level.
+	if len(paths) != 8 && (resolved.Success || len(paths) != 7) {
 		return unavailable()
 	}
 	for _, name := range paths {
@@ -57,14 +58,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 			return unavailable()
 		}
 	}
-	top := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--show-toplevel")
-	if top.Success {
-		name := strings.TrimSuffix(top.Stdout, "\n")
-		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\r\n\x00") {
-			return unavailable()
-		}
+	if resolved.Success {
 		selected, e1 := os.Stat(absolute)
-		working, e2 := os.Stat(name)
+		working, e2 := os.Stat(paths[7])
 		if e1 != nil || e2 != nil || !selected.IsDir() || !os.SameFile(selected, working) {
 			return unavailable()
 		}

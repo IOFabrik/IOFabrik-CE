@@ -2,13 +2,12 @@ import type { BoundedPreviewDetail, BoundedPreviewItem, BoundedPreviewValue, Exp
 import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-acd-comparison';
 import { acdBrowseEntry } from '../file/acd-organizer';
 import { resolveACDDataType } from '../file/acd-data-type-reference';
-import { dataTypeNameKey } from '../file/l5x/data-type-reference';
+import { nameKey } from '../file/l5x/data-type-reference';
 import { resolveACDProgram } from '../file/acd-program-reference';
 
 export type ACDContextSide = 'previous' | 'current';
 export interface ACDRelatedView { label: string; target?: IndexedACDSelection; notice?: string }
 const unique = <T,>(values: readonly T[]) => values.length === 1 ? values[0] : undefined;
-const nameKey = (name: string) => name.trim().toUpperCase();
 
 export function acdContextItem(comparison: BoundedCapturedComparison, side: ACDContextSide, item: BoundedPreviewItem): IndexedACDSelection | undefined {
   if (!comparison.bounded[side].items.includes(item)) return;
@@ -34,7 +33,7 @@ export function acdContextDataTypeTarget(comparison: BoundedCapturedComparison, 
 
 export function acdContextDataTypeNotice(comparison: BoundedCapturedComparison, side: ACDContextSide, value: BoundedPreviewValue, name: string) {
   if (acdContextDataTypeTarget(comparison, side, value, name)
-    || value.declaration?.dataTypeCatalog?.some(type => type.resolution === 'Atomic' && dataTypeNameKey(type.name) === dataTypeNameKey(name))) return;
+    || value.declaration?.dataTypeCatalog?.some(type => type.resolution === 'Atomic' && nameKey(type.name) === nameKey(name))) return;
   return `The data type ${name} has no unambiguous captured definition.`;
 }
 

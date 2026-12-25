@@ -1,6 +1,5 @@
 import { memo, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { Cpu } from 'lucide-react';
-import { useLayout } from '../../../context/LayoutContext';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
 import { ViewerHeader } from './ViewerHeader';
@@ -33,7 +32,6 @@ export function PlcModeActions({ mode, onChange }: { mode: PlcDisplayMode; onCha
 
 /** Owns presentation selection; the individual viewers only render their content. */
 function PlcModeViewer({ filePath, showHeader = true, showOpenInDefaultApp, displayMode, onDisplayModeChange, onPrettyError, showLoadingProgress, pretty, raw, actions, notice, footerContent, onViewRaw }: PlcModeViewerProps): JSX.Element {
-  const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [localMode, setLocalMode] = useState<PlcDisplayMode>('pretty');
   const mode = displayMode ?? localMode;
@@ -66,8 +64,9 @@ function PlcModeViewer({ filePath, showHeader = true, showOpenInDefaultApp, disp
       )}
       {showHeader && <PlcBetaNotice onShowRaw={mode === 'pretty' ? viewRaw : undefined}>
         {footerContent}
-        {developerModeEnabled && parserNotices}
+        {parserNotices}
       </PlcBetaNotice>}
+      {!showHeader && parserNotices}
     </div>
   );
 }
