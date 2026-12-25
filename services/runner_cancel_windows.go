@@ -27,8 +27,9 @@ func (r *CommandRunner) cancelGitProcessTree(cmd *exec.Cmd) {
 }
 
 type treeProcess struct {
-	handle  windows.Handle
-	created int64
+	handle windows.Handle
+	parent uint32
+	order  uint64 // Increases with each process that Windows starts.
 }
 
 // stopProcessTree ends a process and all its descendants, one generation at a
@@ -63,8 +64,6 @@ func stopProcessTree(root uint32) error {
 // openChildren adds the running children of the processes in the tree to it, and
 // returns them.
 func openChildren(tree map[uint32]treeProcess) ([]treeProcess, error) {
-	var listed windows.Filetime
-	windows.GetSystemTimePreciseAsFileTime(&listed) // time.Now can be older than a new child.
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, err
@@ -81,9 +80,9 @@ func openChildren(tree map[uint32]treeProcess) ([]treeProcess, error) {
 		if err != nil {
 			continue // It has already ended.
 		}
-		// Windows reuses process IDs. A real child is younger than its parent
-		// and older than this list.
-		if child.created < parent.created || child.created > listed.Nanoseconds() {
+		// Windows reuses process IDs. A real child started after its parent, and
+		// the opened process can be a later one than the listed one.
+		if child.parent != entry.ParentProcessID || child.order < parent.order {
 			_ = windows.CloseHandle(child.handle)
 			continue
 		}
@@ -98,10 +97,28 @@ func openTreeProcess(id uint32) (treeProcess, error) {
 	if err != nil {
 		return treeProcess{}, err
 	}
-	var created, exited, kernel, user windows.Filetime
-	if err := windows.GetProcessTimes(handle, &created, &exited, &kernel, &user); err != nil {
+	var info windows.PROCESS_BASIC_INFORMATION
+	err = windows.NtQueryInformationProcess(handle, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil)
+	var order uint64
+	if err == nil {
+		order, err = startOrder(handle)
+	}
+	if err != nil {
 		_ = windows.CloseHandle(handle)
 		return treeProcess{}, err
 	}
-	return treeProcess{handle, created.Nanoseconds()}, nil
+	return treeProcess{handle, uint32(info.InheritedFromUniqueProcessId), order}, nil
+}
+
+// startOrder prefers the number that Windows gives each process at its start. A
+// clock correction can make a child look older than its parent. Windows versions
+// before 1803 do not report the number, so the creation time has to do there.
+func startOrder(handle windows.Handle) (uint64, error) {
+	var number uint64
+	if windows.NtQueryInformationProcess(handle, windows.ProcessSequenceNumber, unsafe.Pointer(&number), uint32(unsafe.Sizeof(number)), nil) == nil {
+		return number, nil
+	}
+	var created, exited, kernel, user windows.Filetime
+	err := windows.GetProcessTimes(handle, &created, &exited, &kernel, &user)
+	return uint64(created.Nanoseconds()), err
 }

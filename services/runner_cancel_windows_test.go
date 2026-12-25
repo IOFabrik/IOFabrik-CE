@@ -64,3 +64,42 @@ func TestCancelledGitLeavesNoProcessRunning(t *testing.T) {
 		}
 	}
 }
+
+// Windows can give the ID of an ended process to Git. A program that the ended
+// process had started is then listed as a child of Git, and must stay.
+func TestOnlyLaterProcessesAreChildren(t *testing.T) {
+	own, err := openTreeProcess(uint32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(own.handle)
+	if own.parent != uint32(os.Getppid()) {
+		t.Fatalf("read parent %d, want %d", own.parent, os.Getppid())
+	}
+	for _, test := range []struct {
+		name  string
+		order uint64
+		child bool
+	}{{"started before", own.order - 1, true}, {"started after", own.order + 1, false}} {
+		children, err := openChildren(map[uint32]treeProcess{own.parent: {order: test.order}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, child := range children {
+			found = found || child.order == own.order
+			_ = windows.CloseHandle(child.handle)
+		}
+		if found != test.child {
+			t.Errorf("parent that %s the process: child is %t, want %t", test.name, found, test.child)
+		}
+	}
+	// A clock correction must not change the order.
+	var created, exited, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(own.handle, &created, &exited, &kernel, &user); err != nil {
+		t.Fatal(err)
+	}
+	if own.order == uint64(created.Nanoseconds()) {
+		t.Error("this Windows version orders processes by their creation time")
+	}
+}
