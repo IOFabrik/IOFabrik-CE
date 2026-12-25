@@ -35,6 +35,7 @@ type GitService struct {
 	bus                 *RepoEventBus
 	projectionUploads   *acdProjectionUploads
 	comparisonTransfers *acdComparisonTransfers
+	outOfDate           *outOfDateCheck
 }
 
 // NewGitService creates a new GitService instance
@@ -44,6 +45,7 @@ func NewGitService() *GitService {
 		runner:              NewCommandRunner(),
 		projectionUploads:   &acdProjectionUploads{pending: make(map[string]*acdProjectionUpload)},
 		comparisonTransfers: &acdComparisonTransfers{pending: make(map[string]*acdComparisonTransfer)},
+		outOfDate:           &outOfDateCheck{},
 	}
 }
 

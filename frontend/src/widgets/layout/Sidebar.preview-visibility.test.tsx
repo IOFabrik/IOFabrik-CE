@@ -32,6 +32,7 @@ vi.mock('../../features/integration', () => ({
 vi.mock('../../viewers/components/file/l5x', () => ({ clearAllTabStates: () => {} }));
 
 vi.mock('../../../bindings/iofabrik/services/gitservice', () => ({
+  GetOutOfDateACDs: async () => [],
   DetectRepo: async () => ({ isRepo: true, branch }),
   Status: async () => status,
   GetMergeState: async () => ({ hasConflicts: false }),

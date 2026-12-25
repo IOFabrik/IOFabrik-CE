@@ -91,6 +91,7 @@ vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () =>
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  GetOutOfDateACDs: async () => [],
   DetectRepo,
   Status,
   CommitAll,

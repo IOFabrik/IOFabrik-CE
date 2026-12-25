@@ -1,3 +1,5 @@
+import type { OutOfDateACD } from '../../../bindings/iofabrik/services/models';
+
 export function isACDPreviewSourceName(name: string): boolean {
   return /^[^.\r\n]+\.acd$/i.test(name);
 }
@@ -27,4 +29,9 @@ export function getACDPreviewSourcePath(filePath: string, projectPath: string | 
   if (!file.toLowerCase().startsWith(root.toLowerCase() + '/')) return;
   const relative = file.slice(root.length + 1);
   if (isACDPreviewSourcePath(relative)) return relative;
+}
+
+export function findOutOfDateACD(acds: readonly OutOfDateACD[], filePath: string, projectPath: string | null): OutOfDateACD | undefined {
+  const project = getACDPreviewSourcePath(filePath, projectPath)?.toLowerCase();
+  return project ? acds.find(acd => acd.project.toLowerCase() === project) : undefined;
 }

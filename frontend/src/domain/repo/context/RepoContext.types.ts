@@ -1,10 +1,11 @@
 import type { ChangeRequestReview } from '../hooks/useChangeRequestReview';
-import type { PreviewNotificationState } from '../hooks/usePreviewGeneration';
+import type { PreviewNotificationState, PreviewWarning } from '../hooks/usePreviewGeneration';
 import type { ProjectDefaultBranchPrompt } from '../hooks/useProjectDefaultBranch';
 import type {
   FileEntry,
   UserProfile,
   MergeState,
+  OutOfDateACD,
   IntegrationSessionSnapshot,
   ProjectDefaultBranchResult,
   GitHubChangeRequest as GitHubChangeRequestModel,
@@ -490,6 +491,8 @@ export interface RepoContextValue {
   generatePreview: (filePath: string) => Promise<boolean>;
   previewNotification: PreviewNotificationState | null;
   dismissPreviewNotification: () => void;
+  previewWarning: PreviewWarning | null;
+  outOfDateACDs: readonly OutOfDateACD[];
 
   // Feedback
   showMessage: (type: MessageType, text: string, duration?: number) => void;

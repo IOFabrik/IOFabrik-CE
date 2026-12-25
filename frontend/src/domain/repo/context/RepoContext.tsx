@@ -82,6 +82,7 @@ import {
   RevealInFinder,
   OpenInTerminal,
 } from '../services/repo-commands';
+import { useOutOfDateACDs } from '../hooks/useOutOfDateACDs';
 import { usePreviewGeneration } from '../hooks/usePreviewGeneration';
 import { useProjectDefaultBranch } from '../hooks/useProjectDefaultBranch';
 import { useStatusPolling } from '../polling/useStatusPolling';
@@ -490,7 +491,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
     await Promise.all([refreshStatus(), refreshCommits(), refreshProjectDefaultBranch()]);
   }, [refreshStatus, refreshCommits, refreshProjectDefaultBranch]);
 
-  const { previewNotification, dismissPreviewNotification, generatePreview } = usePreviewGeneration(repoPath, refreshAll);
+  const { previewNotification, dismissPreviewNotification, generatePreview, previewWarning } = usePreviewGeneration(repoPath, refreshAll);
+  const outOfDateACDs = useOutOfDateACDs(repoPath, repoStatus);
 
   // Check if repository has remotes configured
   const refreshRemotes = useCallback(async (): Promise<boolean> => {
@@ -2206,6 +2208,8 @@ const generateOperationId = useCallback((): string => {
     ldsdkEnabled,
     previewNotification,
     dismissPreviewNotification,
+    previewWarning,
+    outOfDateACDs,
     dismissSyncProgress,
     
     // Feedback
@@ -2304,7 +2308,7 @@ const generateOperationId = useCallback((): string => {
     operationInProgress, operationLabel,
     hasRemote, refreshRemotes,
     projectDefaultState,
-    progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
+    progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification, previewWarning, outOfDateACDs,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
     gitIdentityPrompt, gitIdentityRevision, saveGitIdentity, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,

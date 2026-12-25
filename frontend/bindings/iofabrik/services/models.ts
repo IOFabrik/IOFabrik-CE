@@ -4440,6 +4440,43 @@ export class OperationResult {
 }
 
 /**
+ * OutOfDateACD is a project whose saved files no longer match the ACD that they
+ * were generated from, for example after a merge without a rebuild.
+ */
+export class OutOfDateACD {
+    "project": string;
+
+    /**
+     * Files names the saved project files that the ACD does not contain.
+     */
+    "files": string[];
+
+    /** Creates a new OutOfDateACD instance. */
+    constructor($$source: Partial<OutOfDateACD> = {}) {
+        if (!("project" in $$source)) {
+            this["project"] = "";
+        }
+        if (!("files" in $$source)) {
+            this["files"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new OutOfDateACD instance from a string or object.
+     */
+    static createFrom($$source: any = {}): OutOfDateACD {
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("files" in $$parsedSource) {
+            $$parsedSource["files"] = $$createField1_0($$parsedSource["files"]);
+        }
+        return new OutOfDateACD($$parsedSource as Partial<OutOfDateACD>);
+    }
+}
+
+/**
  * PresetPattern represents a preset LFS tracking pattern
  */
 export class PresetPattern {

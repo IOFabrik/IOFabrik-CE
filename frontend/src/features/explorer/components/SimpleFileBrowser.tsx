@@ -58,7 +58,7 @@ import { GetGitUser, LFSLsFiles, LFSLock, LFSLocks, LFSUnlock } from '../../../.
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import { useRepo, useLayout } from '../../../context';
 import { useIntegrationSession } from '../../integration';
-import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { findOutOfDateACD, getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 import { useWindowSize } from '../../../shared/hooks';
 import { openExternalUrl } from '../../../shared/runtime/browser';
@@ -76,6 +76,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../../../shared/ui/alert-dialog';
+import { Badge } from '../../../shared/ui/badge';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -679,6 +680,14 @@ const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, on
   );
 });
 
+function OutOfDateMark({ file }: { file: FileEntry }): JSX.Element | null {
+  const { outOfDateACDs, repoPath } = useRepo();
+  if (file.isDirectory || !findOutOfDateACD(outOfDateACDs, file.path, repoPath)) return null;
+  return <Badge variant="warning" className="shrink-0 text-left" title="This ACD does not contain all of the saved project files.">
+    Out of date: rebuild needed
+  </Badge>;
+}
+
 function getExplorerFileViewer(file: FileEntry, repoPath: string | null) {
   if (file.isDirectory) return;
   const viewer = getViewerForFile(file.name);
@@ -749,6 +758,7 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
               <Lock className={`w-3 h-3 shrink-0 ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`} />
             )}
           </span>
+          <OutOfDateMark file={file} />
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-56">
@@ -928,6 +938,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             <span className={`text-sm truncate flex-1 ${statusColor || 'text-theme-primary'}`}>
               {file.name}
             </span>
+            <OutOfDateMark file={file} />
             {isLocked && !file.isDirectory && (
               <span
                 className={`ml-2 flex items-center gap-1 text-xs ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`}

@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ generate: vi.fn(), onEvent: vi.fn(), unsubscribe: vi.fn() }));
-vi.mock('../services/repo-commands', () => ({ GeneratePreview: mocks.generate }));
+const mocks = vi.hoisted(() => ({ generate: vi.fn(), outOfDate: vi.fn(), onEvent: vi.fn(), unsubscribe: vi.fn() }));
+vi.mock('../services/repo-commands', () => ({ GeneratePreview: mocks.generate, GetOutOfDateACDs: mocks.outOfDate }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: mocks.onEvent }));
 import { usePreviewGeneration } from './usePreviewGeneration';
 
@@ -12,7 +12,7 @@ function deferred<T>() {
 }
 
 describe('preview generation lifecycle', () => {
-  beforeEach(() => { vi.resetAllMocks(); mocks.onEvent.mockReturnValue(mocks.unsubscribe); });
+  beforeEach(() => { vi.resetAllMocks(); mocks.onEvent.mockReturnValue(mocks.unsubscribe); mocks.outOfDate.mockResolvedValue([]); });
 
   it('tracks generation through refresh, filters events, and prevents duplicate SDK requests', async () => {
     const backend = deferred<{ success: boolean }>();
@@ -23,7 +23,7 @@ describe('preview generation lifecycle', () => {
     });
     const { result } = renderHook(() => usePreviewGeneration('C:\\Project', () => refresh.promise));
     let task!: Promise<boolean>;
-    act(() => { task = result.current.generatePreview('C:\\Project\\Controller.ACD'); });
+    await act(async () => { task = result.current.generatePreview('C:\\Project\\Controller.ACD'); });
     expect(result.current.previewNotification?.status).toBe('running');
     const event = mocks.onEvent.mock.calls[0][1];
     act(() => event({ data: { operationId: 'different', message: 'Wrong operation' } }));
@@ -57,5 +57,53 @@ describe('preview generation lifecycle', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     act(() => result.current.dismissPreviewNotification());
     expect(result.current.previewNotification).toBeNull();
+  });
+
+  it('changes nothing on an out-of-date ACD until the engineer confirms', async () => {
+    const acd = { project: 'Lines/Filler.ACD', files: ['RSLogix5000Content/Tags/Speed.xml'] };
+    mocks.outOfDate.mockResolvedValue([acd]);
+    mocks.generate.mockResolvedValue({ success: true });
+    const { result, rerender } = renderHook(({ project }) => usePreviewGeneration(project, async () => {}), { initialProps: { project: 'C:\\Project' } });
+    const file = 'C:\\Project\\Lines\\filler.acd';
+    let task!: Promise<boolean>;
+    const start = () => act(async () => { task = result.current.generatePreview(file); });
+    await start();
+    expect(result.current.previewWarning?.acd).toBe(acd);
+    expect(result.current.previewNotification).toBeNull();
+    await act(async () => { result.current.previewWarning?.answer(false); expect(await task).toBe(false); });
+    expect(result.current.previewWarning).toBeNull();
+    await start();
+    rerender({ project: 'C:\\Other' });
+    await act(async () => { expect(await task).toBe(false); });
+    rerender({ project: 'C:\\Project' });
+    expect(mocks.generate).not.toHaveBeenCalled();
+    await start();
+    await act(async () => { result.current.previewWarning?.answer(true); expect(await task).toBe(true); });
+    expect(mocks.generate).toHaveBeenCalledExactlyOnceWith('C:\\Project', file, expect.any(String));
+  });
+
+  it('starts nothing for a project that was closed during the check', async () => {
+    const check = deferred<object[]>();
+    mocks.outOfDate.mockReturnValueOnce(check.promise);
+    mocks.generate.mockResolvedValue({ success: true });
+    const { result, rerender } = renderHook(({ project }) => usePreviewGeneration(project, async () => {}), { initialProps: { project: '/Project' } });
+    let task!: Promise<boolean>;
+    await act(async () => { task = result.current.generatePreview('/Project/Controller.ACD'); });
+    rerender({ project: '/Other' });
+    await act(async () => { expect(await task).toBe(false); });
+    await act(async () => { check.resolve([{ project: 'Controller.ACD', files: [] }]); });
+    expect(result.current.previewWarning).toBeNull();
+    expect(mocks.generate).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.generatePreview('/Other/Controller.ACD')).toBe(true); });
+  });
+
+  it('asks before it replaces files that could not be checked', async () => {
+    mocks.outOfDate.mockRejectedValue(new Error('timed out'));
+    const { result } = renderHook(() => usePreviewGeneration('/Project', async () => {}));
+    let task!: Promise<boolean>;
+    await act(async () => { task = result.current.generatePreview('/Project/Controller.ACD'); });
+    expect(result.current.previewWarning?.acd).toBeNull();
+    await act(async () => { result.current.previewWarning?.answer(false); expect(await task).toBe(false); });
+    expect(mocks.generate).not.toHaveBeenCalled();
   });
 });

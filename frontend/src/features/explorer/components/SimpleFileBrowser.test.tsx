@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   reviewPending: false,
   previewNotification: null as PreviewNotificationState | null,
   ldsdkEnabled: true,
+  outOfDateACDs: [] as Array<{ project: string; files: string[] }>,
   repoPath: '/projects/Line.1',
   initialProjectData: null as InitialProjectData | null,
   projectWatcherReady: false,
@@ -64,7 +65,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ isSaveBlocked: mocks.reviewPending }) }));
 const IdentityRevision = createContext(0);
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ gitIdentityRevision: useContext(IdentityRevision), repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
+  useRepo: () => ({ gitIdentityRevision: useContext(IdentityRevision), repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -274,6 +275,17 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     await screen.findByText(child.name);
     expect(mocks.listDirectory).toHaveBeenLastCalledWith(hiddenFolder.path, false);
+  });
+
+  it('marks only the ACD that does not contain the saved project files', async () => {
+    mocks.outOfDateACDs = [{ project: 'Controller.ACD', files: ['RSLogix5000Content/Tags/Speed.xml'] }];
+    try {
+      await renderBrowser(layout, [fileEntry('Controller.ACD'), fileEntry('Other.ACD')]);
+      const mark = await screen.findByText('Out of date: rebuild needed');
+      expect(mark.closest(layout === 'grid' ? 'button' : '[role="row"]')).toHaveTextContent('Controller.ACD');
+    } finally {
+      mocks.outOfDateACDs = [];
+    }
   });
 
   it('hides LDSDK actions without an entitled license while retaining file actions', async () => {

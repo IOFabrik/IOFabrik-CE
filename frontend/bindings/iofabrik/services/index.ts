@@ -136,6 +136,7 @@ export {
     OpenFileResult,
     OpenFolderDialogResult,
     OperationResult,
+    OutOfDateACD,
     PresetPattern,
     ProjectDefaultBranchIdentity,
     ProjectDefaultBranchPreference,

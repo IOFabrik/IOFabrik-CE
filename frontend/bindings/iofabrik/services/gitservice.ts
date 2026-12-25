@@ -357,11 +357,24 @@ export function GetMergeState(repoPath: string): $CancellablePromise<$models.Mer
 }
 
 /**
+ * GetOutOfDateACDs compares the saved project files with their manifests.
+ * It reads only the current commit, so every computer shows the same result.
+ * Whether the ACD itself matches its record does not matter here: an ACD saved
+ * without a new preview is newer than the project files, not older. An error
+ * means that the answer is unknown, never that every ACD matches.
+ */
+export function GetOutOfDateACDs(repoPath: string): $CancellablePromise<$models.OutOfDateACD[]> {
+    return $Call.ByID(2177139204, repoPath).then(($result: any) => {
+        return $$createType15($result);
+    });
+}
+
+/**
  * GetRecentCommits returns recent commits from the repository
  */
 export function GetRecentCommits(repoPath: string, limit: number): $CancellablePromise<$models.CommitInfo[]> {
     return $Call.ByID(3126670883, repoPath, limit).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType17($result);
     });
 }
 
@@ -425,7 +438,7 @@ export function MoveFile(repoPath: string, source: string, destination: string):
  */
 export function OriginRemoteBranches(repoPath: string): $CancellablePromise<$models.RemoteBranch[]> {
     return $Call.ByID(565200448, repoPath).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType19($result);
     });
 }
 
@@ -449,7 +462,7 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
  */
 export function PrepareChangeRequestMerge(repoPath: string, snapshot: $models.ChangeRequestSnapshot, files: $models.GitHubChangeRequestFile[]): $CancellablePromise<$models.ChangeRequestMerge> {
     return $Call.ByID(530345752, repoPath, snapshot, files).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType20($result);
     });
 }
 
@@ -496,7 +509,7 @@ export function ReadChangeRequestMedia(repoPath: string, ref: string, path: stri
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType21($result);
     });
 }
 
@@ -506,7 +519,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType21($result);
     });
 }
 
@@ -652,7 +665,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType22($result);
     });
 }
 
@@ -681,7 +694,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType24($result);
     });
 }
 
@@ -709,7 +722,7 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType25($result);
     });
 }
 
@@ -755,13 +768,15 @@ const $$createType10 = $models.FileBase64Result.createFrom;
 const $$createType11 = $models.GitVersion.createFrom;
 const $$createType12 = $Create.Nullable($$createType11);
 const $$createType13 = $models.MergeState.createFrom;
-const $$createType14 = $models.CommitInfo.createFrom;
+const $$createType14 = $models.OutOfDateACD.createFrom;
 const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = $models.RemoteBranch.createFrom;
+const $$createType16 = $models.CommitInfo.createFrom;
 const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = $models.ChangeRequestMerge.createFrom;
-const $$createType19 = $models.FileContentResult.createFrom;
-const $$createType20 = $models.CommitDetail.createFrom;
-const $$createType21 = $models.StashEntry.createFrom;
-const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = $models.RepoStatus.createFrom;
+const $$createType18 = $models.RemoteBranch.createFrom;
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = $models.ChangeRequestMerge.createFrom;
+const $$createType21 = $models.FileContentResult.createFrom;
+const $$createType22 = $models.CommitDetail.createFrom;
+const $$createType23 = $models.StashEntry.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = $models.RepoStatus.createFrom;

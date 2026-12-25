@@ -17,6 +17,7 @@ export {
   EnsureChangeRequestFileContent,
   ReleaseChangeRequestReview,
   RecoverChangeRequestReviews,
+  GetOutOfDateACDs,
 } from '../../../../bindings/iofabrik/services/gitservice';
 
 export {

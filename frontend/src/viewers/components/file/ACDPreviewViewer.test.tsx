@@ -11,6 +11,7 @@ import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePre
 import fbdContext from './__fixtures__/acd-fbd-context.json';
 
 const mocks = vi.hoisted(() => ({
+  outOfDate: [] as Array<{ project: string; files: string[] }>,
   read: vi.fn(),
   file: vi.fn(),
   header: vi.fn(),
@@ -82,6 +83,7 @@ vi.mock('../../../context', async () => {
       operationInProgress: mocks.busy,
       generatePreview: mocks.generate,
       previewNotification: useSyncExternalStore(subscribe, () => mocks.notification),
+      outOfDateACDs: mocks.outOfDate,
     }),
   };
 });
@@ -916,6 +918,17 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect((await screen.findByLabelText('Original content')).textContent).toBe('{"captured":true}');
     expect(within(screen.getByRole('status')).getByText(reason)).toBeVisible();
+  });
+
+  it('explains an ACD that is out of date after a merge', async () => {
+    mocks.outOfDate = [{ project: 'Controls/Fixture.ACD', files: [skeleton] }];
+    try {
+      mocks.read.mockResolvedValue(capture({ status: 'invalid', revision: 'first', files: [original('manifest.json', '{}')] }));
+      render(<ACDPreviewViewer filePath={acdPath} />);
+      expect(await screen.findByText(/^Out of date: rebuild needed\./)).toBeVisible();
+    } finally {
+      mocks.outOfDate = [];
+    }
   });
 
   it('offers primary generation and secondary Retry in the recovery panel', async () => {

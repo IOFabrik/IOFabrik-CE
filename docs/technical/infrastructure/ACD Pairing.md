@@ -97,7 +97,8 @@ Selected Save's scoped hook delegates to those hooks. Conflict handling, branch
 policies, recovery flows and ordinary Git protections still apply.
 
 Text, XML and L5X viewers display previews as ordinary files. They have no
-freshness, verification or ACD-mismatch indicators. Unreadable files use the
+freshness, verification or ACD-mismatch indicators. Only the ACD itself can show
+[Out of date: rebuild needed](#out-of-date-acd-files). Unreadable files use the
 viewer's usual error handling.
 
 ## Generating a preview
@@ -247,6 +248,25 @@ If Git does not track the ACD, the commit contains only the merged files and
 preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
 replaces an existing file. It writes this file before the commit and removes it
 if the commit is refused, so a saved preview always has its ACD.
+
+### Out-of-date ACD files
+
+`GitService.GetOutOfDateACDs` compares the saved files under
+`RSLogix5000Content` with the manifest of the same commit. If they
+differ, the ACD that the manifest describes does not contain the saved project
+files, and Explorer shows **Out of date: rebuild needed**. The result comes only
+from the current commit, so it survives a restart and is the same on every
+computer. It disappears when a commit contains a matching manifest and files, and
+stays when the project is moved or renamed.
+
+The check ignores unsaved files and invalid manifests. It also ignores a
+difference between the ACD and its manifest, because an ACD that was saved
+without a new preview is newer than the project files. Object contents never
+change, so each check reads only blobs that it has not seen before.
+
+**Generate preview** on a marked ACD names the project files that would be
+replaced, and changes nothing until the engineer confirms. If the check fails,
+Explorer keeps the last mark and **Generate preview** also asks first.
 
 ## Capability and licensing
 
