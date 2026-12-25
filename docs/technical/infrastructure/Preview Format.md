@@ -29,9 +29,11 @@ Generate the preview again from the ACD if its origin matters.
 Helpers before 0.4.0 also wrote a `signature` field. The app ignores it, so
 previews saved with those helpers still open.
 
-The helper returns an empty `source.path`. The app sets this mutable locator and
-validates it against the source file and enclosing preview folder. An intact ACD
-and preview pair can move or be renamed without SDK work.
+The helper returns an empty `source.path`. The app writes the path of the ACD when
+it publishes the preview, and checks it only then. Later the path is a record: an
+intact ACD and preview pair can move, be renamed or be copied without SDK work.
+The preview folder must still be next to the ACD and have its name, and
+`source.sha256` must match the ACD.
 
 The file inventory includes the complete `RSLogix5000Content/` subtree and the
 prescribed `.gitattributes`. It excludes `manifest.json` itself. The helper writes

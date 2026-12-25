@@ -1,20 +1,10 @@
 import type { L5XDiffTabDescriptor } from './types';
 import {
   clearCachedPersistentTabState,
-  getCachedPersistentTabState,
   usePersistentTabs,
 } from '../../shared/usePersistentTabs';
 
-export interface L5XDiffTabState {
-  tabs: L5XDiffTabDescriptor[];
-  activeTabId: string | null;
-}
-
 const DIFF_TAB_CACHE_NAMESPACE = 'l5x-layout-diff';
-
-export function getCachedL5XDiffTabState(cacheKey: string): L5XDiffTabState | undefined {
-  return getCachedPersistentTabState<L5XDiffTabDescriptor>(DIFF_TAB_CACHE_NAMESPACE, cacheKey);
-}
 
 export function clearCachedL5XDiffTabState(cacheKey: string): void {
   clearCachedPersistentTabState(DIFF_TAB_CACHE_NAMESPACE, cacheKey);

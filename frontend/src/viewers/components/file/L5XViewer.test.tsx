@@ -10,8 +10,6 @@ const {
   readTextFileMock,
   controllerResultMock,
   onEventMock,
-  registerAOIsFromControllerMock,
-  clearAOIsMock,
   fbdDiagramMock,
   tagTableMock,
   testState,
@@ -19,8 +17,6 @@ const {
   readTextFileMock: vi.fn(),
   controllerResultMock: vi.fn(),
   onEventMock: vi.fn(),
-  registerAOIsFromControllerMock: vi.fn(),
-  clearAOIsMock: vi.fn(),
   fbdDiagramMock: vi.fn(),
   tagTableMock: vi.fn((_props: unknown) => <div>Tag Table</div>),
   testState: {
@@ -120,7 +116,6 @@ vi.mock('ladder-visualizer', async importOriginal => {
       <div>{`RLL:${routine.name}@${routine.versionTag ?? 'unknown'}`}</div>
     ),
     FBDDiagram: fbdDiagramMock,
-    ProgramNavigator: () => <div>Library comparison tree</div>,
     TagTable: tagTableMock,
     findSourceElement: () => undefined,
     StructuredTextViewer: ({ routine }: { routine: { name: string; versionTag?: string } }) => (
@@ -129,11 +124,6 @@ vi.mock('ladder-visualizer', async importOriginal => {
     RawRoutineViewer: ({ routine }: { routine: { rawSource?: { text: string } } }) => (
       <pre>{routine.rawSource?.text ?? 'Original XML source is unavailable for this routine.'}</pre>
     ),
-    AOIParameterTable: () => <div>AOI Parameters</div>,
-    AOILocalTagTable: () => <div>AOI Local Tags</div>,
-    registerAOIsFromController: registerAOIsFromControllerMock,
-    clearAOIs: clearAOIsMock,
-    DARK_THEME: { name: 'dark-theme' },
   };
 });
 
@@ -1145,11 +1135,6 @@ describe('L5XViewer refresh behavior', () => {
       width: '100%',
       height: '100%',
       className: 'h-full w-full',
-      showControls: true,
-      showBackground: true,
-      showMiniMap: false,
-      interactive: true,
-      theme: { bgPrimary: 'var(--lv-bg-primary)' },
       sheetIndex: 0,
     });
     expect(props.onDiagnostics).toEqual(expect.any(Function));
@@ -1177,10 +1162,6 @@ describe('L5XViewer refresh behavior', () => {
       width: '100%',
       height: '100%',
       className: 'h-full w-full',
-      showControls: true,
-      showBackground: true,
-      showMiniMap: false,
-      interactive: true,
     });
   });
 
@@ -1258,7 +1239,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(mainTabs().getAllByRole('tab', { name: /RoutineA/ })).toHaveLength(2);
   });
 
-  it('preserves FBD navigation while the CSS palette changes with the app theme', async () => {
+  it('preserves FBD navigation when the app theme changes', async () => {
     queueSuccessfulRead(['v1']);
     controllerResultMock.mockImplementation(() => ({
       success: true,
@@ -1270,10 +1251,6 @@ describe('L5XViewer refresh behavior', () => {
     await screen.findByText('No Content Selected');
     openProgramRoutine();
     await screen.findByText('FBD:v1:sheet-0');
-    expect(latestFBDDiagramProps().theme).toMatchObject({
-      bgPrimary: 'var(--lv-bg-primary)',
-    });
-
     fireEvent.click(screen.getByRole('button', { name: 'Next FBD sheet' }));
     expect(screen.getByText('FBD:v1:sheet-1')).toBeInTheDocument();
 
@@ -1282,12 +1259,7 @@ describe('L5XViewer refresh behavior', () => {
       testState.themeListeners.forEach((listener) => listener());
     });
 
-    await waitFor(() => {
-      expect(latestFBDDiagramProps().theme).toMatchObject({
-        bgPrimary: 'var(--lv-bg-primary)',
-      });
-      expect(screen.getByText('FBD:v1:sheet-1')).toBeInTheDocument();
-    });
+    expect(screen.getByText('FBD:v1:sheet-1')).toBeInTheDocument();
   });
 
   it('surfaces fatal FBD online-edit rejection in developer notices', async () => {

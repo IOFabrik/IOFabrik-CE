@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	maxWorkingPreviewFiles = 2048
+	// Match maxFiles in plc-parser-options.ts.
+	maxWorkingPreviewFiles = 10_000
 	// Keep a full-size selected XML file plus its companion files in one
 	// bounded snapshot. Each revision owns a separate snapshot.
 	maxPreviewGroupBytes = 2 * maxViewerBytes

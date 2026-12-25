@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileCode, Folder } from 'lucide-react';
@@ -6,7 +6,6 @@ import PlcModeViewer from './PlcModeViewer';
 import { PlcNavigationTree } from './PlcNavigationTree';
 import PlcViewerShell from './PlcViewerShell';
 
-vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: true }) }));
 vi.mock('./ViewerHeader', () => ({ ViewerHeader: ({ extraContent }: { extraContent: React.ReactNode }) => <header>{extraContent}</header> }));
 
 interface BlockNode {
@@ -97,6 +96,15 @@ describe('common PLC presentation', () => {
     expect(screen.getByText('Capture details')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(screen.getByRole('button', { name: 'Selection 1' })).toBeVisible();
+  });
+
+  it('keeps parser notices when a review shows the viewer without its header', () => {
+    function Reporter({ report }: { report: (notices: React.ReactNode) => void }) {
+      useEffect(() => report(<p>Parser notice</p>), [report]);
+      return null;
+    }
+    render(<PlcModeViewer filePath="/repo/Machine.plc" showHeader={false} pretty={(_showRaw, report) => <Reporter report={report} />} raw={null} />);
+    expect(screen.getByText('Parser notice')).toBeVisible();
   });
 
   it('keeps source inspection available when the Pretty renderer fails', () => {

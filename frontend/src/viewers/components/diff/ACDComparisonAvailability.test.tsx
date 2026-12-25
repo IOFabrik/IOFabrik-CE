@@ -26,8 +26,8 @@ it.each(['physical file', 'context entry', 'tag collection'] as const)('shows pe
   expect(detail.state).toBe(view === 'context entry' ? 'context' : 'changed');
   const collection = [...navigation.selections.values()].find(entry => entry.collection?.side === 'current' && entry.title === 'Controller Tags')!;
   const viewer = (showDeveloperDetails: boolean) => view === 'tag collection'
-    ? <ACDIndexedCollection selection={collection} comparison={pair} isDarkMode={false} showDeveloperDetails={showDeveloperDetails} />
-    : <ACDBoundedDetails detail={detail} isDarkMode={false} showDeveloperDetails={showDeveloperDetails} />;
+    ? <ACDIndexedCollection selection={collection} comparison={pair} showDeveloperDetails={showDeveloperDetails} />
+    : <ACDBoundedDetails detail={detail} showDeveloperDetails={showDeveloperDetails} />;
   const rendered = render(viewer(false));
   if (view === 'tag collection') {
     fireEvent.click(screen.getByRole('button', { name: 'Expand Value' }));

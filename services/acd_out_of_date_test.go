@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"iofabrik/internal/acdpair"
 )
 
 func outOfDate(files ...string) []OutOfDateACD {
@@ -88,6 +90,27 @@ func TestOutOfDateMarkNamesEachKindOfDifference(t *testing.T) {
 	commitFileAt(t, repo, "Line.preview/manifest.json", "{}", "replace the record")
 	if got := savedMarks(t, git, repo); len(got) != 0 {
 		t.Fatalf("an invalid record was trusted: %+v", got)
+	}
+}
+
+func TestOutOfDateMarkFollowsAMovedProject(t *testing.T) {
+	for name, moved := range map[string]string{"moved": "Plant/Moved.ACD", "extension case": "Line.acd"} {
+		t.Run(name, func(t *testing.T) {
+			repo := newProjectRepo(t, map[string]string{"Tags/Speed.xml": tagXML("Speed", "1")}, nil, nil)
+			commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "change project files")
+			if err := os.MkdirAll(filepath.Join(repo, "Plant"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			runGitCmd(t, repo, "mv", rebuildACD, moved)
+			if preview := acdpair.Preview(moved); preview != "Line.preview" {
+				runGitCmd(t, repo, "mv", "Line.preview", preview)
+			}
+			runGitCmd(t, repo, "commit", "-m", "move project")
+			want := []OutOfDateACD{{Project: moved, Files: []string{"RSLogix5000Content/Tags/Speed.xml"}}}
+			if got := savedMarks(t, NewGitService(), repo); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v", got)
+			}
+		})
 	}
 }
 

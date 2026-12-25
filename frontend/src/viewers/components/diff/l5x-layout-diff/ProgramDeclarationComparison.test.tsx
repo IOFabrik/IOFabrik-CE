@@ -22,8 +22,8 @@ function comparison(previous?: NormalizedProgram, current?: NormalizedProgram, c
     ...base('navigation'), kind: 'navigation', changes, pairing: previous && current ? 'matched' : previous ? 'old-only' : 'new-only',
     oldContext: previous ? { state: 'available', controller: controller(previous) } : { state: 'absent' },
     newContext: current ? { state: 'available', controller: controller(current) } : { state: 'absent' },
-    oldSelection: previous ? { data: { type: 'program-declarations', programIndex: 0, programName: previous.name }, value: previous, origins: [] } : undefined,
-    newSelection: current ? { data: { type: 'program-declarations', programIndex: 0, programName: current.name }, value: current, origins: [] } : undefined,
+    oldSelection: previous ? { data: { type: 'program-declarations', programIndex: 0, programName: previous.name }, value: previous } : undefined,
+    newSelection: current ? { data: { type: 'program-declarations', programIndex: 0, programName: current.name }, value: current } : undefined,
   });
 }
 

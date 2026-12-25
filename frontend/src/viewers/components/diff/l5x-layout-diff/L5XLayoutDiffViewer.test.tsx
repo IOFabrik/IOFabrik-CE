@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { useMemo } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { diffDocuments, type DocumentRevisionInput } from 'ladder-visualizer';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
@@ -8,8 +8,13 @@ import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import PlcModeViewer from '../../shared/PlcModeViewer';
 import { DocumentComparisonStatus } from './DocumentComparisonStatus';
 
-const layout = vi.hoisted(() => ({ theme: 'light', developerModeEnabled: true }));
-vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => layout }));
+const layout = vi.hoisted(() => ({ developerModeEnabled: true, listeners: new Set<() => void>() }));
+vi.mock('../../../../context/LayoutContext', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return { useLayout: () => ({ theme: 'light', developerModeEnabled: useSyncExternalStore(
+    listener => { layout.listeners.add(listener); return () => layout.listeners.delete(listener); },
+    () => layout.developerModeEnabled) }) };
+});
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
   return { ...actual, diffDocuments: vi.fn(actual.diffDocuments) };
@@ -91,13 +96,16 @@ describe('L5X captured document comparison', () => {
   it('toggles parser notices without redoing the captured comparison', async () => {
     layout.developerModeEnabled = false;
     const captured = inputs(fixture('document-envelope-v35'));
-    const view = render(<DiffViewer {...props} {...captured} />);
+    render(<DiffViewer {...props} {...captured} />);
     await screen.findByText(/No changes in supported comparisons/);
-    expect(screen.queryByRole('region', { name: 'Previous version parser status' })).not.toBeInTheDocument();
-    layout.developerModeEnabled = true;
-    view.rerender(<DiffViewer {...props} {...captured} />);
+    for (const label of ['Previous version', 'Current version']) {
+      expect(notices(label)).toHaveTextContent('Program First routine Main has online edits. These bodies are not shown');
+      expect(notices(label)).not.toHaveTextContent('vendor-specific content');
+    }
+    act(() => { layout.developerModeEnabled = true; layout.listeners.forEach(listener => listener()); });
     expectNoticeSummary('Previous version');
     expectNoticeSummary('Current version');
+    expect(notices('Current version')).toHaveTextContent('vendor-specific content');
     expect(diffDocuments).toHaveBeenCalledOnce();
   });
 

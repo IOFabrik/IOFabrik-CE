@@ -304,7 +304,7 @@ Require these observable results:
   declaration to remain Pretty without normalizing that unrelated body.
   Then select an oversized declaration directly. Require a bounded failure,
   its actual parser diagnostic, retained navigation, and exact Raw access.
-  Keep the 100,000-element detail budget and the separate model guard intact.
+  Keep the 300,000-element detail budget intact.
   Whole-source streaming validation has its own byte, token, depth, time, and
   cancellation bounds. A readable header cannot bypass a malformed suffix,
   invalid XML character, duplicate attribute, or unsupported XML declaration.

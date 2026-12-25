@@ -4,9 +4,6 @@ import { navigationDocument, navigationSource } from '../../shared/l5x-navigatio
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
 import * as organizer from './comparison-organizer';
 import { buildL5XDiffLayoutViewModel } from './adapter';
-import { capture, revision, routinePath, stPath } from '../acd-comparison-fixtures.test-support';
-import { openCapturedACDComparison } from '../complete-acd-reference.test-support';
-import { ACDComparisonCapture } from '../../../../../bindings/iofabrik/services/models';
 
 const flatten = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
 const available = (side: ReturnType<typeof navigationDocument>) => ({ state: 'available' as const, controller: side.controller, document: side.document });
@@ -47,11 +44,12 @@ describe('comparison original occurrences', () => {
     expect(new Set(routineIds).size).toBe(6);
   });
 
-  it('does not pair unchanged contexts by equal names or document-local paths', () => {
-    const old = navigationDocument(), current = navigationDocument();
+  it('does not pair equal names or document-local paths of different owners', () => {
+    const source = (owner: string) => navigationSource().replace('<AddOnInstructionDefinitions/>', `<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="${owner}"><Parameters/><LocalTags/><Routines><Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0"><Text>NOP();</Text></Rung></RLLContent></Routine></Routines></AddOnInstructionDefinition></AddOnInstructionDefinitions>`);
+    const old = navigationDocument(source('First')), current = navigationDocument(source('Second'));
     const result = organizer.buildComparisonOrganizer({ oldContext: available(old), newContext: available(current), changes: [] });
-    const oldIds = result.selectionIdsFor('old', old.controller.modules[1]);
-    const newIds = result.selectionIdsFor('new', current.controller.modules[1]);
+    const oldIds = result.selectionIdsFor('old', old.controller.aois[0].routines[0]);
+    const newIds = result.selectionIdsFor('new', current.controller.aois[0].routines[0]);
     expect(oldIds.length).toBeGreaterThan(0); expect(newIds.length).toBeGreaterThan(0);
     expect(oldIds.some(id => newIds.includes(id))).toBe(false);
     expect(oldIds.every(id => !result.entitiesByTabId[id].newSelection)).toBe(true);
@@ -99,28 +97,6 @@ describe('comparison original occurrences', () => {
     expect(compare()).toEqual(compare());
   });
 
-  it('retains public field origins for a routine sidecar as well as its owning descriptor', async () => {
-    const pair = await openCapturedACDComparison(ACDComparisonCapture.createFrom(capture(revision(1), revision(2), [stPath])), new AbortController().signal);
-    const oldPreview = pair.previous.preview!, newPreview = pair.current.preview!;
-    const oldDocument = oldPreview.parseResult.data!, newDocument = newPreview.parseResult.data!;
-    const oldController = oldDocument.resources.find(resource => resource.kind === 'controller')!.data;
-    const newController = newDocument.resources.find(resource => resource.kind === 'controller')!.data;
-    const model = buildL5XDiffLayoutViewModel({ oldController, newController, diff: pair.subjects[0].scoped!.typed! });
-    const result = organizer.buildComparisonOrganizer({
-      oldContext: { state: 'available', controller: oldController, preview: oldPreview },
-      newContext: { state: 'available', controller: newController, preview: newPreview },
-      changes: Object.values(model.entitiesByTabId).filter(entry => entry.kind !== 'navigation'),
-      pairings: pair.subjects[0].scoped!.entries,
-    });
-    const routine = newDocument.resources.find(resource => resource.kind === 'routine')!;
-    const id = result.selectionIdsFor('new', routine.data)[0];
-    const origins = result.entitiesByTabId[id].newSelection!.origins;
-    const source = newPreview.resolveSource({ resourceId: routine.id, field: 'stContent.0.text' })[0];
-    expect(source.filePath).toBe(stPath);
-    expect(origins).toContain(source);
-    expect(origins.some(origin => /Logic.xml$/.test(origin.filePath))).toBe(true);
-  });
-
   it('keeps module configuration and UDT member destinations on the same exact original', () => {
     const current = navigationDocument(navigationSource().replace('<DataTypes/>', '<DataTypes><DataType Name="T" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0"/></Members></DataType></DataTypes>'));
     const result = organizer.buildComparisonOrganizer({ oldContext: { state: 'absent' }, newContext: available(current), changes: [] });
@@ -139,8 +115,8 @@ describe('comparison original occurrences', () => {
     expect(changed.find(node => node.label === 'Tasks')?.defaultExpanded).toBe(true);
   });
 
-  it('keeps the original previous bus owner above a removed module', () => {
-    const old = navigationDocument(), current = navigationDocument(navigationSource().replace(/<Module Name="InputCard"[\s\S]*?<\/Module>/, ''));
+  it('keeps the original previous bus owner above a removed module when that owner is also gone', () => {
+    const old = navigationDocument(), current = navigationDocument(navigationSource().replace(/<Module Name="InputCard"[\s\S]*?<\/Module>/, '').replace('Name="Local"', 'Name="Rack"').replace('ParentModule="Local"', 'ParentModule="Rack"'));
     const model = buildL5XDiffLayoutViewModel({ oldController: old.controller, newController: current.controller, diff: diffControllers(old.controller, current.controller) });
     const result = organizer.buildComparisonOrganizer({ oldContext: available(old), newContext: available(current), changes: Object.values(model.entitiesByTabId).filter(entry => entry.kind !== 'navigation') });
     const id = result.selectionIdsFor('old', old.controller.modules[1])[0];
@@ -152,25 +128,6 @@ describe('comparison original occurrences', () => {
     visit(result.navigationTree, []);
     expect(owners.some(values => values.includes(old.controller.modules[0]))).toBe(true);
     expect(owners.every(values => !values.includes(current.controller.modules[0]))).toBe(true);
-  });
-
-  it('preserves separate physical-subject records for two changed edit sidecars on the same routine', async () => {
-    const first = stPath.replace('.st', '.Original.st'), second = stPath.replace('.st', '.Pending.st');
-    const descriptor = '<Routine Name="Logic" Type="ST"><STContent OnlineEditType="Original"/><STContent OnlineEditType="Pending"/></Routine>';
-    const pair = await openCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
-      revision(1, undefined, { [routinePath]: descriptor, [first]: 'First := 10;\n', [second]: 'Second := 30;\n' }),
-      revision(1, undefined, { [routinePath]: descriptor, [first]: 'First := 20;\n', [second]: 'Second := 40;\n' }), [first, second])), new AbortController().signal);
-    const oldPreview = pair.previous.preview!, newPreview = pair.current.preview!;
-    const oldController = oldPreview.parseResult.data!.resources.find(resource => resource.kind === 'controller')!.data;
-    const newController = newPreview.parseResult.data!.resources.find(resource => resource.kind === 'controller')!.data;
-    const changes = pair.subjects.flatMap(subject => Object.values(buildL5XDiffLayoutViewModel({ oldController, newController, diff: subject.scoped!.typed!, scope: subject.id }).entitiesByTabId).filter(entry => entry.kind !== 'navigation'));
-    const result = organizer.buildComparisonOrganizer({ oldContext: { state: 'available', controller: oldController, preview: oldPreview },
-      newContext: { state: 'available', controller: newController, preview: newPreview }, changes, pairings: pair.subjects.flatMap(subject => subject.scoped!.entries) });
-    const id = result.selectionIdsFor('new', newController.programs[0].routines[0])[0];
-    const records = result.entitiesByTabId[id].changes.filter(entry => entry.kind === 'routine');
-    expect(records.map(entry => entry.routineDiff)).toEqual(pair.subjects.map(subject => subject.scoped!.typed!.programs[0].routineDiffs[0]));
-    expect(new Set(records.map(entry => entry.tab.id)).size).toBe(2);
-    expect(records.every(entry => entry.oldOwner === oldController.programs[0] && entry.newOwner === newController.programs[0])).toBe(true);
   });
 
   it('retains task and logical-model move locations with the exact original program', () => {

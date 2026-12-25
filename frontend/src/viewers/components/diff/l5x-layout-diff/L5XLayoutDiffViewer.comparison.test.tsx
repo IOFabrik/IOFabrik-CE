@@ -241,25 +241,14 @@ it('opens module configuration links from unchanged context on both revisions', 
   render(<L5XLayoutDiffViewer {...props} />);
   await screen.findByText(/No changes in supported comparisons\./);
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
-  // No changed record proves a pair. Exercise both exact originals independently.
-  const modules = screen.getAllByRole('button', { name: /1756-IB16 FixtureModule$/ });
-  expect(modules).toHaveLength(2);
-  const visited = new Set<string>();
-  for (const module of modules) {
-    fireEvent.click(module);
-    const context = screen.getByRole('region', { name: /FixtureModule context$/ });
-    const links = within(context).getAllByRole('button', { name: 'Module configuration' });
-    expect(links).toHaveLength(1);
-    const side = ['Previous version', 'Current version'].find(label => within(context).getByRole('region', { name: label }).contains(links[0]))!;
-    visited.add(side);
-    fireEvent.click(links[0]);
+  for (const side of ['Previous version', 'Current version']) {
+    fireEvent.click(screen.getByRole('button', { name: /1756-IB16 FixtureModule$/ }));
+    const context = within(screen.getByRole('region', { name: /FixtureModule context$/ })).getByRole('region', { name: side });
+    fireEvent.click(within(context).getByRole('button', { name: 'Module configuration' }));
     const configuration = screen.getByRole('region', { name: /FixtureModule configuration context$/ });
-    expect(within(within(configuration).getByRole('region', { name: side })).getByRole('row', { name: 'CatalogNumber 1756-IB16' })).toBeVisible();
-    const other = within(configuration).getByRole('region', { name: side === 'Previous version' ? 'Current version' : 'Previous version' });
-    expect(other).toHaveTextContent('No reliable counterpart was established');
-    expect(within(other).queryByRole('row', { name: 'CatalogNumber 1756-IB16' })).not.toBeInTheDocument();
+    expect(within(configuration).getAllByRole('row', { name: 'CatalogNumber 1756-IB16' })).toHaveLength(2);
+    expect(configuration).not.toHaveTextContent('No reliable counterpart was established');
   }
-  expect([...visited].sort()).toEqual(['Current version', 'Previous version']);
 });
 
 it('opens unchanged datatype members and their nested types from either revision', async () => {
@@ -271,28 +260,18 @@ it('opens unchanged datatype members and their nested types from either revision
   await screen.findByText(/No changes in supported comparisons\./);
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'FixtureType' } });
-  const types = screen.getAllByRole('button', { name: 'FixtureType' });
-  expect(types).toHaveLength(2);
-  const visited = new Set<string>();
-  for (const type of types) {
-    fireEvent.click(type);
-    const context = screen.getByRole('region', { name: 'FixtureType context' });
-    const links = within(context).getAllByRole('button', { name: 'Member structure' });
-    expect(links).toHaveLength(1);
-    const side = ['Previous version', 'Current version'].find(label => within(context).getByRole('region', { name: label }).contains(links[0]))!;
-    const opposite = side === 'Previous version' ? 'Current version' : 'Previous version';
-    visited.add(side);
-    fireEvent.click(links[0]);
+  for (const side of ['Previous version', 'Current version']) {
+    fireEvent.click(screen.getByRole('button', { name: 'FixtureType' }));
+    const context = within(screen.getByRole('region', { name: 'FixtureType context' })).getByRole('region', { name: side });
+    fireEvent.click(within(context).getByRole('button', { name: 'Member structure' }));
     const members = screen.getByRole('region', { name: 'FixtureType members context' });
     const selected = within(members).getByRole('region', { name: side });
     expect(within(selected).getByRole('row', { name: 'Setpoint Nested —' })).toBeVisible();
-    expect(within(members).getByRole('region', { name: opposite })).toHaveTextContent('No reliable counterpart was established');
     fireEvent.click(within(selected).getByRole('button', { name: 'Open Nested' }));
     const nested = screen.getByRole('region', { name: 'Nested members context' });
-    expect(within(within(nested).getByRole('region', { name: side })).getByRole('row', { name: 'Value DINT —' })).toBeVisible();
-    expect(within(nested).getByRole('region', { name: opposite })).toHaveTextContent('No reliable counterpart was established');
+    expect(within(nested).getAllByRole('row', { name: 'Value DINT —' })).toHaveLength(2);
+    for (const view of [members, nested]) expect(view).not.toHaveTextContent('No reliable counterpart was established');
   }
-  expect([...visited].sort()).toEqual(['Current version', 'Previous version']);
 });
 
 it('preserves insertion correspondence from the new package instead of cascading rung changes', async () => {

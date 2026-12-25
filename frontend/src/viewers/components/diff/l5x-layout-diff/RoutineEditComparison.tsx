@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { RoutineDiff } from 'ladder-visualizer';
+import { editBodyLabel } from '../../file/l5x/RoutineNotice';
 import type { L5XDiffRoutineEntity } from './types';
 
 /** Select an already compared body without combining distinct Studio edit variants. */
@@ -28,7 +29,7 @@ export function RoutineEditComparison({ entity, children }: {
       <select aria-label="Routine edit body" value={index} onChange={event => setSelection(Number(event.target.value))}
         className="ml-2 max-w-full rounded border border-theme-default bg-theme-surface p-1">
         {edits.map((item, position) => <option key={position} value={position}>
-          {item.onlineEditType === undefined ? 'Unmarked body' : item.onlineEditType === '' ? 'Empty edit label' : item.onlineEditType}
+          {editBodyLabel(item.onlineEditType)}
         </option>)}
       </select>
     </label>
