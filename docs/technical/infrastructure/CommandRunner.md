@@ -56,12 +56,28 @@ them to the UI.
 ## Timeouts and cancellation
 
 `Run()`, `RunWithStdin()` and `RunGitRaw()` use `runner.Timeout`, which defaults
-to 30 seconds. The context methods use the supplied context instead. Give long
-operations, such as authentication or large transfers, an explicit deadline.
+to 30 seconds. With this default, a Git command that writes the index, such as
+`checkout`, `restore`, `add` or `commit`, gets five minutes in `Run()` and
+`RunWithStdin()`, because it can work on every file of a large project. The context
+methods use the supplied context instead. Give long operations, such as
+authentication or large transfers, an explicit deadline.
 
 When a context expires, the command fails and the text methods report the context
 error. The runner sets a two-second `WaitDelay` to bound waits on inherited output
-pipes. Git execution also uses the runner's process-tree cancellation handling.
+pipes.
+
+A cancelled Git command also stops the programs that Git started, because one that
+continues could still change the project after the caller reported a failure. On
+Windows, `C:\Program Files\Git\cmd\git.exe` is a launcher, and the real `git.exe`
+runs below it. The runner ends each generation of processes through the Windows API
+and waits up to 10 seconds in total for them to exit. It does not use `taskkill`,
+because starting a program can take many seconds on a busy computer. On macOS and
+Linux, the runner stops the process group.
+
+Git cannot remove its `index.lock` when it is stopped. On Windows, the runner removes
+the lock if a program held it open before the stop and no program holds it open
+afterwards. It keeps a lock that nobody held open, because it can belong to a Git
+command in a terminal that waits for its editor. On macOS and Linux, the lock stays.
 
 ## Child-process environment
 
