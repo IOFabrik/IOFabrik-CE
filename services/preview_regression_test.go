@@ -87,7 +87,7 @@ func TestPreviewReadQueriesDuringGeneration(t *testing.T) {
 			{"config", "--local", "--get", "remote.origin.url"}, {"config", "--local", "--list"}, {"config", "user.name"},
 			{"stash", "list", "--pretty=format:%gd|%gs"}, {"clean", "-fdn"},
 			{"reflog", "--format=%h|%gd|%gs|%ci", "-n", "20"},
-			{"lfs", "ls-files", "--name-only"}, {"lfs", "status", "--porcelain"}, {"lfs", "env"},
+			{"lfs", "locks", "--json"}, {"lfs", "locks", "--verify", "--json"}, {"lfs", "status", "--porcelain"}, {"lfs", "env"},
 			{"-c", "color.ui=false", "branch", "-vv"},
 		} {
 			if result := NewCommandRunner().RunGit(root, args...); !result.Success {

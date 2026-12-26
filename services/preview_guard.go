@@ -170,11 +170,13 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		if len(args) >= 2 && args[1] == "fetch" && !slices.Contains(args, "--prune") && !slices.Contains(args, "-p") {
 			return previewMutationLease(workDir)
 		}
-		if len(args) == 2 && (args[1] == "env" || args[1] == "locks" || args[1] == "version") {
+		if len(args) == 2 && (args[1] == "env" || args[1] == "version") {
 			return func() {}, nil
 		}
-		if len(args) == 3 && ((args[1] == "ls-files" && args[2] == "--name-only") ||
-			(args[1] == "status" && args[2] == "--porcelain") ||
+		if slices.Equal(args, []string{"lfs", "locks", "--json"}) || slices.Equal(args, []string{"lfs", "locks", "--verify", "--json"}) {
+			return func() {}, nil
+		}
+		if len(args) == 3 && ((args[1] == "status" && args[2] == "--porcelain") ||
 			(args[1] == "pointer" && strings.HasPrefix(args[2], "--file=")) ||
 			(args[1] == "prune" && args[2] == "--dry-run")) {
 			return func() {}, nil

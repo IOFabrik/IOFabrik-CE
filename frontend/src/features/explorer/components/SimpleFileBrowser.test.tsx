@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Call } from '@wailsio/runtime';
-import { createContext, StrictMode, useContext } from 'react';
+import { StrictMode } from 'react';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePreviewGeneration';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(),
   moveToTrash: vi.fn(),
   getRemoteURL: vi.fn(),
-  getGitUser: vi.fn(),
   lfsLsFiles: vi.fn(),
   lfsLock: vi.fn(),
   lfsLocks: vi.fn(),
@@ -35,7 +34,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   backendCall: vi.fn(),
-  repoStatus: { changedFiles: [] as Array<{ path: string; status: string }> },
+  repoStatus: { branch: 'main', hasUpstream: false, changedFiles: [] as Array<{ path: string; status: string }> },
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
@@ -51,7 +50,6 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/lfsservice', () => ({
-  GetGitUser: mocks.getGitUser,
   LFSLsFiles: mocks.lfsLsFiles,
   LFSLock: mocks.lfsLock,
   LFSLocks: mocks.lfsLocks,
@@ -64,9 +62,8 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ isSaveBlocked: mocks.reviewPending }) }));
-const IdentityRevision = createContext(0);
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ gitIdentityRevision: useContext(IdentityRevision), repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs, rebuildACD: mocks.rebuildACD }),
+  useRepo: () => ({ projectDefaultBranch: { effectiveBranch: 'trunk' }, repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs, rebuildACD: mocks.rebuildACD }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -145,7 +142,6 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout
     mocks.initialProjectData = null;
     mocks.projectWatcherReady = false;
     mocks.generatePreview.mockResolvedValue(true);
-    mocks.getGitUser.mockResolvedValue('Engineer');
     mocks.lfsLsFiles.mockResolvedValue([]);
     mocks.lfsLocks.mockResolvedValue([]);
     mocks.openFile.mockResolvedValue({ success: true });
@@ -164,7 +160,6 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout
       files: [fileEntry('Controller.ACD')],
       session: null,
     };
-    mocks.getGitUser.mockReturnValue(new Promise(() => {}));
     mocks.lfsLsFiles.mockReturnValue(new Promise(() => {}));
     mocks.lfsLocks.mockReturnValue(new Promise(() => {}));
     const view = render(<StrictMode><SimpleFileBrowser repoPath={mocks.repoPath} /></StrictMode>);
@@ -383,28 +378,74 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout
     }
   });
 
-  it('rechecks lock ownership when the Git identity changes', async () => {
-    mocks.listDirectory.mockResolvedValue({ entries: [fileEntry('Controller.ACD')] });
-    mocks.lfsLsFiles.mockResolvedValue(['Controller.ACD']);
-    mocks.lfsLocks.mockResolvedValue([{ path: 'Controller.ACD', owner: 'Engineer' }]);
-    const browser = (revision: number) => (
-      <IdentityRevision.Provider value={revision}><SimpleFileBrowser repoPath={mocks.repoPath} /></IdentityRevision.Provider>
-    );
-    const view = render(browser(0));
-    if (layout === 'grid') fireEvent.click(await screen.findByRole('button', { name: 'Grid view' }));
-    fireEvent.doubleClick(await screen.findByText('Controller.ACD'));
-    expect(mocks.openFile).toHaveBeenCalledOnce();
-    mocks.getGitUser.mockResolvedValue('New author');
-    await act(async () => view.rerender(browser(1)));
-    fireEvent.doubleClick(screen.getByText('Controller.ACD'));
-    expect(await screen.findByText('File is locked')).toBeVisible();
-    expect(mocks.openFile).toHaveBeenCalledOnce();
+  describe('Git LFS locks', () => {
+    const folder = fileEntry('Line 2', '/projects/Line.1', true);
+    const inFolder = (name: string) => fileEntry(name, folder.path);
+    const open = async (name: string) => { fireEvent.doubleClick(await screen.findByText(name)); };
+
+    async function renderProject() {
+      mocks.listDirectory.mockImplementation(async (path: string) => ({
+        entries: path === folder.path ? [inFolder('Mine.ACD'), inFolder('Plant.ACD')] : [folder, fileEntry('Plant.ACD')],
+      }));
+      render(<SimpleFileBrowser repoPath="/projects/Line.1" />);
+      if (layout === 'grid') fireEvent.click(await screen.findByRole('button', { name: 'Grid view' }));
+      await screen.findByText('Plant.ACD');
+    }
+
+    it('warns only about the file that somebody else has locked', async () => {
+      mocks.lfsLocks.mockResolvedValue([
+        { path: 'Line 2/Plant.ACD', owner: 'colleague', own: false },
+        { path: 'Line 2/Mine.ACD', owner: 'colleague', own: true },
+      ]);
+      await renderProject();
+      await open('Plant.ACD');
+      expect(mocks.openFile).toHaveBeenLastCalledWith('/projects/Line.1/Plant.ACD');
+      await open('Line 2');
+      await open('Mine.ACD');
+      expect(mocks.openFile).toHaveBeenLastCalledWith('/projects/Line.1/Line 2/Mine.ACD');
+      await open('Plant.ACD');
+      expect(await screen.findByText('File is locked')).toBeVisible();
+      expect(mocks.openFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads the project once for all folders and again after a refresh', async () => {
+      await renderProject();
+      await open('Line 2');
+      await screen.findByText('Mine.ACD');
+      expect(mocks.lfsLocks).toHaveBeenCalledOnce();
+      expect(mocks.lfsLsFiles).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+      await waitFor(() => expect(mocks.lfsLocks).toHaveBeenCalledTimes(2));
+    });
+
+    it('keeps the last locks when a read fails, and asks again', async () => {
+      mocks.lfsLocks.mockResolvedValueOnce([{ path: 'Plant.ACD', owner: 'colleague', own: false }]).mockRejectedValue(new Error('offline'));
+      await renderProject();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reload' })); });
+      await open('Plant.ACD');
+      expect(await screen.findByText('File is locked')).toBeVisible();
+      expect(mocks.openFile).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await open('Line 2');
+      await waitFor(() => expect(mocks.lfsLocks).toHaveBeenCalledTimes(3));
+    });
+  });
+
+  it.each([[true, 'feature/pump'], [false, 'trunk']])('copies a link to the folder (branch is shared: %s)', async (hasUpstream, branch) => {
+    Object.assign(mocks.repoStatus, { branch: 'feature/pump', hasUpstream });
+    mocks.getRemoteURL.mockResolvedValue('git@github.com:plant/line.git');
+    const folder = fileEntry('Main folder', '/projects/Line.1', true);
+    await renderBrowser(layout, [folder]);
+    fireEvent.doubleClick(await screen.findByText('Main folder'));
+    await waitFor(() => expect(mocks.listDirectory).toHaveBeenLastCalledWith(folder.path, false));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'More actions' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy Link' }));
+    await waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledWith(`https://github.com/plant/line/tree/${branch}/Main%20folder`));
   });
 
   it('generates the selected file and refreshes the browser without opening a viewer', async () => {
     await renderBrowser(layout, [fileEntry('Controller.ACD')]);
     await waitFor(() => {
-      expect(mocks.getGitUser).toHaveBeenCalled();
       expect(mocks.lfsLsFiles).toHaveBeenCalled();
       expect(mocks.lfsLocks).toHaveBeenCalled();
     });

@@ -55,15 +55,17 @@ import {
   MoveToTrash,
 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { GetRemoteURL } from '../../../../bindings/iofabrik/services/gitservice';
-import { GetGitUser, LFSLsFiles, LFSLock, LFSLocks, LFSUnlock } from '../../../../bindings/iofabrik/services/lfsservice';
+import { LFSLock, LFSUnlock } from '../../../../bindings/iofabrik/services/lfsservice';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import { useRepo, useLayout } from '../../../context';
 import { useIntegrationSession } from '../../integration';
+import { useProjectLfs, type FolderLfs } from '../hooks/useProjectLfs';
 import { findOutOfDateACD, getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 import { useWindowSize } from '../../../shared/hooks';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { toast } from 'sonner';
+import { gitUrlToWebUrl, remoteFolderUrl } from '../../../shared/utils/gitRemoteUrl';
 import { onEvent } from '../../../shared/runtime/events';
 import { FILE_STATUS_COLORS, ICON_SIZES, type ExplorerTab } from '../../../shared/constants';
 import { getViewerForFile } from '../../../viewers/registry/viewer-registry';
@@ -109,30 +111,6 @@ async function revealInFileManager(path: string): Promise<boolean> {
     toast.error(`Failed to reveal in ${FILE_MANAGER_NAME}`);
     return false;
   }
-}
-
-/**
- * Convert a git remote URL to a web-browseable URL
- * Handles SSH (git@github.com:user/repo.git) and HTTPS formats
- */
-function gitUrlToWebUrl(gitUrl: string): string {
-  if (!gitUrl) return '';
-  
-  let webUrl = gitUrl.trim();
-  
-  // Handle SSH format: git@github.com:user/repo.git -> https://github.com/user/repo
-  if (webUrl.startsWith('git@')) {
-    webUrl = webUrl
-      .replace(/^git@/, 'https://')
-      .replace(/:([^/])/, '/$1'); // Replace first : with /
-  }
-  
-  // Remove .git suffix if present
-  if (webUrl.endsWith('.git')) {
-    webUrl = webUrl.slice(0, -4);
-  }
-  
-  return webUrl;
 }
 
 /**
@@ -459,7 +437,7 @@ function Toolbar({
   repoPath,
 }: ToolbarProps) {
   const { width } = useWindowSize();
-  const { operationInProgress } = useRepo();
+  const { operationInProgress, projectDefaultBranch, repoStatus } = useRepo();
 
   const showButtonLabels = width >= TOOLBAR_BREAKPOINTS.compactLabels;
   const showSecondaryActionsInline = width >= TOOLBAR_BREAKPOINTS.overflowSecondaryActions;
@@ -493,32 +471,15 @@ function Toolbar({
       // Calculate relative path from repo root
       const relativePath = getRelativePathFromRoot(currentPath, repoPath);
       
-      // URL-encode the path segments to handle special characters:
-      // - Spaces → %20
-      // - # → %23 (hash/anchor)
-      // - ? → %3F (query string)
-      // - & → %26 (query params)
-      // - + → %2B (plus sign)
-      // - % → %25 (percent sign itself)
-      // - Special chars like !, @, $, etc.
-      // We encode each path segment separately to preserve the / separators
-      const encodedPath = relativePath
-        .split('/')
-        .map(segment => encodeURIComponent(segment))
-        .join('/');
-      
-      // Construct the full web URL (e.g., https://github.com/user/repo/tree/main/path/to/folder)
-      // Note: We use /tree/main as a common default, but this could be enhanced to detect the actual branch
-      const fullUrl = encodedPath
-        ? `${webBaseUrl}/tree/main${encodedPath}`
-        : webBaseUrl;
-      
+      // A branch without a shared copy has no page on the server.
+      const branch = (repoStatus?.hasUpstream && repoStatus.branch) || projectDefaultBranch?.effectiveBranch || 'main';
+      const fullUrl = remoteFolderUrl(webBaseUrl, branch, relativePath);
       await copyTextToClipboard(fullUrl, 'Remote link copied to clipboard');
     } catch (err) {
       console.error('Failed to get remote URL:', err);
       toast.error('Failed to get remote repository URL');
     }
-  }, [currentPath, repoPath]);
+  }, [currentPath, projectDefaultBranch, repoPath, repoStatus]);
 
   const handleViewInCloud = useCallback(async () => {
     if (!repoPath) {
@@ -1383,8 +1344,7 @@ interface VirtualizedFileTableProps {
   files: FileEntry[];
   gitStatusMap: Record<string, string>;
   lfsFilesSet: Set<string>;
-  lockOwnerByName: Record<string, string>;
-  isOwnLockByName: Record<string, boolean>;
+  locks: FolderLfs['locks'];
   selectedPath: string | null;
   onSelect: (path: string) => void;
   onDoubleClick: (file: FileEntry) => void;
@@ -1396,8 +1356,7 @@ function VirtualizedFileTable({
   files, 
   gitStatusMap, 
   lfsFilesSet,
-  lockOwnerByName,
-  isOwnLockByName,
+  locks,
   selectedPath, 
   onSelect, 
   onDoubleClick,
@@ -1453,8 +1412,8 @@ function VirtualizedFileTable({
                 file={file}
                 gitStatus={gitStatusMap[file.name]}
                 isLfs={lfsFilesSet.has(file.name)}
-                lockOwner={lockOwnerByName[file.name]}
-                isOwnLock={isOwnLockByName[file.name]}
+                lockOwner={locks[file.name]?.owner}
+                isOwnLock={locks[file.name]?.own}
                 columnVisibility={columnVisibility}
                 isSelected={selectedPath === file.path}
                 onSelect={() => onSelect(file.path)}
@@ -1489,7 +1448,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
   const integration = useIntegrationSession();
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady, gitIdentityRevision } = useRepo();
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady } = useRepo();
   const operationInProgress = integration.isSaveBlocked || busy;
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
@@ -1504,10 +1463,6 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [lfsFiles, setLfsFiles] = useState<Set<string>>(new Set());
-
-  const [gitUser, setGitUser] = useState<string>('');
-  const [lockOwnerByName, setLockOwnerByName] = useState<Record<string, string>>({});
   const [lockRefreshKey, setLockRefreshKey] = useState(0);
 
   const [lockedOpenModal, setLockedOpenModal] = useState<{ open: boolean; file: FileEntry | null; owner: string }>({
@@ -1524,40 +1479,13 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   
   const { openExplorerTab } = useLayout();
 
-  const isOwnLockByName = useMemo(() => {
-    const out: Record<string, boolean> = {};
-    if (!gitUser) return out;
-    for (const [name, owner] of Object.entries(lockOwnerByName)) {
-      out[name] = owner === gitUser;
-    }
-    return out;
-  }, [gitUser, lockOwnerByName]);
+  const { files: lfsFiles, locks } = useProjectLfs(repoPath, getRelativePathFromRoot(currentPath, repoPath), repoStatus, lockRefreshKey);
 
   // Reset current path when repo changes
   useEffect(() => {
     setCurrentPath(repoPath);
     setSelectedPath(null);
   }, [repoPath]);
-
-  // Load git user for lock ownership comparisons
-  useEffect(() => {
-    if (!repoPath) {
-      setGitUser('');
-      return;
-    }
-
-    let aborted = false;
-    (async () => {
-      try {
-        const user = await GetGitUser(repoPath);
-        if (!aborted) setGitUser(user);
-      } catch {
-        if (!aborted) setGitUser('');
-      }
-    })();
-
-    return () => { aborted = true; };
-  }, [repoPath, gitIdentityRevision]);
 
   // Clear selection when navigating to a new directory
   useEffect(() => {
@@ -1602,77 +1530,6 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
     () => buildGitStatusMap(repoStatus, currentPath, repoPath),
     [repoStatus, currentPath, repoPath]
   );
-
-  // Load LFS tracked files list.
-  // Also re-run when repo status changes so new auto-tracked files update
-  // their LFS badges immediately (without requiring explorer reload).
-  useEffect(() => {
-    if (!repoPath) {
-      setLfsFiles(new Set());
-      return;
-    }
-
-    let aborted = false;
-    (async () => {
-      try {
-        const fileList = await LFSLsFiles(repoPath);
-        if (aborted) return;
-        // LFSLsFiles returns paths relative to repo root
-        // Extract just the file names for files in the current directory
-        const lfsSet = new Set<string>();
-        const relCurrentPath = getRelativePathFromRoot(currentPath, repoPath);
-        for (const filePath of fileList) {
-          const dir = filePath.includes('/')
-            ? filePath.substring(0, filePath.lastIndexOf('/'))
-            : '';
-          if (dir === relCurrentPath) {
-            const name = filePath.split('/').pop();
-            if (name) lfsSet.add(name);
-          }
-        }
-        setLfsFiles(lfsSet);
-      } catch {
-        // LFS not available or error — silently ignore
-        if (!aborted) setLfsFiles(new Set());
-      }
-    })();
-    return () => { aborted = true; };
-  }, [repoPath, currentPath, repoStatus]);
-
-  // Load LFS locks for the current directory (repo-wide locks filtered to current folder)
-  useEffect(() => {
-    if (!repoPath) {
-      setLockOwnerByName({});
-      return;
-    }
-
-    let aborted = false;
-    (async () => {
-      try {
-        const locks = await LFSLocks(repoPath);
-        if (aborted) return;
-
-        const relCurrentPath = getRelativePathFromRoot(currentPath, repoPath);
-
-        const map: Record<string, string> = {};
-        for (const lock of locks) {
-          const p = lock.path || '';
-          if (!p) continue;
-          const dir = p.includes('/') ? p.substring(0, p.lastIndexOf('/')) : '';
-          if (dir !== relCurrentPath) continue;
-          const name = p.split('/').pop();
-          if (!name) continue;
-          map[name] = lock.owner || '';
-        }
-
-        setLockOwnerByName(map);
-      } catch {
-        if (!aborted) setLockOwnerByName({});
-      }
-    })();
-
-    return () => { aborted = true; };
-  }, [repoPath, currentPath, lockRefreshKey]);
 
   const getRepoRelativePath = useCallback((absPath: string): string => {
     if (!repoPath) return normalizePathSeparators(absPath);
@@ -1795,17 +1652,14 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
       return;
     }
 
-    const isLfs = lfsFiles.has(file.name);
-    const lockOwner = lockOwnerByName[file.name];
-
-    // Only warn if file is LFS + locked by someone else.
-    if (isLfs && lockOwner && lockOwner !== gitUser) {
-      setLockedOpenModal({ open: true, file, owner: lockOwner });
+    const lock = locks[file.name];
+    if (lock && !lock.own) {
+      setLockedOpenModal({ open: true, file, owner: lock.owner });
       return;
     }
 
     await handleOpenInApp(file);
-  }, [gitUser, handleOpenInApp, lfsFiles, lockOwnerByName, repoPath]);
+  }, [handleOpenInApp, locks, repoPath]);
 
   // Handle file/folder double-click - opens in default application
   const handleItemDoubleClick = useCallback(async (file: FileEntry) => {
@@ -1819,6 +1673,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   // Handle refresh
   const handleRefresh = useCallback(() => {
     setRefreshTrigger(prev => prev + 1);
+    setLockRefreshKey(k => k + 1);
     void refreshProjectDefaultBranch(true);
   }, [refreshProjectDefaultBranch]);
 
@@ -1963,8 +1818,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
           toast.error('No repository open');
           break;
         }
-        const owner = lockOwnerByName[file.name] || '';
-        setForceUnlockModal({ open: true, file, owner });
+        setForceUnlockModal({ open: true, file, owner: locks[file.name]?.owner ?? '' });
         break;
       }
       case 'reveal-in-finder':
@@ -1987,10 +1841,9 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
         setSelectedPath(file.path);
         break;
     }
-  }, [getRepoRelativePath, handleItemDoubleClick, handleMoveToTrash, handlePreview, lockOwnerByName, repoPath, generatePreview, operationInProgress]);
+  }, [getRepoRelativePath, handleItemDoubleClick, handleMoveToTrash, handlePreview, locks, repoPath, generatePreview, operationInProgress]);
 
-  const selectedLockOwner = selectedFile ? lockOwnerByName[selectedFile.name] : undefined;
-  const selectedIsOwnLock = selectedFile ? isOwnLockByName[selectedFile.name] : undefined;
+  const selectedLock = selectedFile ? locks[selectedFile.name] : undefined;
 
   const handleConfirmForceUnlock = useCallback(async () => {
     if (!repoPath || !forceUnlockModal.file) return;
@@ -2069,8 +1922,8 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
                     file={file}
                     gitStatus={gitStatusMap[file.name]}
                     isLfs={lfsFiles.has(file.name)}
-                    lockOwner={lockOwnerByName[file.name]}
-                    isOwnLock={isOwnLockByName[file.name]}
+                    lockOwner={locks[file.name]?.owner}
+                    isOwnLock={locks[file.name]?.own}
                     isSelected={selectedPath === file.path}
                     onSelect={() => handleSelect(file.path)}
                     onDoubleClick={() => handleItemDoubleClick(file)}
@@ -2085,8 +1938,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
               files={files}
               gitStatusMap={gitStatusMap}
               lfsFilesSet={lfsFiles}
-              lockOwnerByName={lockOwnerByName}
-              isOwnLockByName={isOwnLockByName}
+              locks={locks}
               selectedPath={selectedPath}
               onSelect={handleSelect}
               onDoubleClick={handleItemDoubleClick}
@@ -2102,8 +1954,8 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
             file={selectedFile}
             gitStatus={selectedFile ? gitStatusMap[selectedFile.name] : undefined}
             isLfs={selectedFile ? lfsFiles.has(selectedFile.name) : false}
-            lockOwner={selectedLockOwner}
-            isOwnLock={selectedIsOwnLock}
+            lockOwner={selectedLock?.owner}
+            isOwnLock={selectedLock?.own}
             onClose={handleCloseSidebar}
             onPreview={handlePreview}
             onOpenInApp={attemptOpenWithLockWarning}
