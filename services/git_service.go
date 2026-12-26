@@ -1903,44 +1903,24 @@ func (g *GitService) tryFetchLFSForFile(repoPath string, filePath string, refs .
 	// Normalise the path for the --include glob (forward slashes, no leading ./).
 	includePath := filepath.ToSlash(strings.TrimPrefix(filePath, "./"))
 	hadSuccess := false
-
-	refCandidates := make([]string, 0, len(refs)*4)
-	seenRefs := map[string]struct{}{}
-	addRefCandidate := func(ref string) {
-		ref = strings.TrimSpace(ref)
-		if ref == "" {
-			return
-		}
-		if _, ok := seenRefs[ref]; ok {
-			return
-		}
-		seenRefs[ref] = struct{}{}
-		refCandidates = append(refCandidates, ref)
-	}
-
 	for _, ref := range refs {
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
 			continue
 		}
-
-		addRefCandidate(ref)
-
-		if strings.HasPrefix(ref, "origin/") {
-			addRefCandidate(strings.TrimPrefix(ref, "origin/"))
+		candidates := []string{ref}
+		if branch, ok := strings.CutPrefix(ref, "origin/"); ok {
+			candidates = append(candidates, branch)
 		}
-
-		if !strings.HasPrefix(ref, "refs/") {
-			addRefCandidate("refs/heads/" + ref)
-			addRefCandidate("refs/remotes/origin/" + ref)
+		// No branch can have the name of a complete commit hash.
+		if !strings.HasPrefix(ref, "refs/") && !historyObjectID(ref) {
+			candidates = append(candidates, "refs/heads/"+ref, "refs/remotes/origin/"+ref)
 		}
-	}
-
-	for _, ref := range refCandidates {
-		args := []string{"lfs", "fetch", "--include=" + includePath, remote, ref}
-		result := g.runner.RunGit(repoPath, args...)
-		if result.Success {
-			hadSuccess = true
+		for _, candidate := range candidates {
+			if g.runner.RunGit(repoPath, "lfs", "fetch", "--include="+includePath, remote, candidate).Success {
+				hadSuccess = true
+				break
+			}
 		}
 	}
 

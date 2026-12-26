@@ -837,51 +837,28 @@ func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationR
 	}
 	defer previewRelease()
 
-	var repairs []string
-	var errors []string
-
-	// 1. Run fsck to check for issues
-	fsckResult := r.runner.RunGit(repoPath, "fsck", "--full")
-	if !fsckResult.Success {
-		errors = append(errors, "Repository check found issues")
+	// Saved work that no branch contains, for example after a branch was deleted,
+	// stays for two weeks, as in Git's own cleanup. The check comes last, so that it
+	// reports only what the other steps could not repair.
+	var problems []string
+	for _, step := range []struct {
+		args    []string
+		problem string
+	}{
+		{[]string{"gc", "--auto"}, "the cleanup failed"},
+		{[]string{"repack", "-A", "-d"}, "saved versions could not be repacked"},
+		{[]string{"prune", "--expire=2.weeks.ago"}, "old unused data could not be removed"},
+		{[]string{"commit-graph", "write", "--reachable"}, "the history index could not be updated"},
+		{[]string{"fsck", "--full"}, "the project check still finds damaged or missing data"},
+	} {
+		if !r.runner.RunGit(repoPath, step.args...).Success {
+			problems = append(problems, step.problem)
+		}
 	}
-
-	// 2. Run garbage collection to clean up
-	gcResult := r.runner.RunGit(repoPath, "gc", "--auto")
-	if gcResult.Success {
-		repairs = append(repairs, "Garbage collection completed")
-	} else {
-		errors = append(errors, "Garbage collection failed: "+gcResult.Stderr)
+	if len(problems) > 0 {
+		return failedOp("The repair is not complete: " + strings.Join(problems, "; ") + ".")
 	}
-
-	// 3. Prune unreachable objects
-	pruneResult := r.runner.RunGit(repoPath, "prune")
-	if pruneResult.Success {
-		repairs = append(repairs, "Pruned unreachable objects")
-	}
-
-	// 4. Update commit graph
-	graphResult := r.runner.RunGit(repoPath, "commit-graph", "write", "--reachable")
-	if graphResult.Success {
-		repairs = append(repairs, "Updated commit graph")
-	}
-
-	// 5. Repack objects
-	repackResult := r.runner.RunGit(repoPath, "repack", "-a", "-d")
-	if repackResult.Success {
-		repairs = append(repairs, "Repacked objects")
-	}
-
-	if len(errors) > 0 && len(repairs) == 0 {
-		return failedOp("Repair failed: " + strings.Join(errors, "; "))
-	}
-
-	message := "Repairs completed: " + strings.Join(repairs, ", ")
-	if len(errors) > 0 {
-		message += ". Warnings: " + strings.Join(errors, "; ")
-	}
-
-	return successOp(message)
+	return successOp("Repairs completed")
 }
 
 // ResetHard performs a hard reset to a specific ref (use with caution)

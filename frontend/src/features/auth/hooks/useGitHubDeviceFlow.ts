@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRepo } from '../../../context';
 import type { GitHubDeviceFlowResult } from '../../../domain/repo/context/RepoContext.types';
@@ -23,6 +24,7 @@ function toOpenDeviceFlowState(result: GitHubDeviceFlowResult): GitHubDeviceFlow
 }
 
 interface UseGitHubDeviceFlowOptions {
+  /** Shows why sign-in could not start. Without it, a toast shows the message. */
   onStartError?: (message: string) => void;
 }
 
@@ -34,8 +36,12 @@ interface UseGitHubDeviceFlowResult {
   handleDeviceFlowOpenChange: (open: boolean) => void;
 }
 
+function showStartError(message: string): void {
+  toast.error(message);
+}
+
 export function useGitHubDeviceFlow(
-  options: UseGitHubDeviceFlowOptions = {},
+  { onStartError = showStartError }: UseGitHubDeviceFlowOptions = {},
 ): UseGitHubDeviceFlowResult {
   const { startGitHubLogin, isStartingGitHubLogin } = useRepo();
   const [deviceFlow, setDeviceFlow] = useState<GitHubDeviceFlowState>(CLOSED_DEVICE_FLOW_STATE);
@@ -72,11 +78,11 @@ export function useGitHubDeviceFlow(
         setDeviceFlow(toOpenDeviceFlowState(result));
         return true;
       }
-      options.onStartError?.(result.error || 'GitHub sign-in could not start. Try connecting again.');
+      onStartError(result.error || 'GitHub sign-in could not start. Try connecting again.');
       return false;
     } catch {
       if (request === requestRef.current) {
-        options.onStartError?.('GitHub sign-in could not start. Try connecting again.');
+        onStartError('GitHub sign-in could not start. Try connecting again.');
       }
       return false;
     } finally {
@@ -85,7 +91,7 @@ export function useGitHubDeviceFlow(
         setIsStarting(false);
       }
     }
-  }, [options, startGitHubLogin]);
+  }, [onStartError, startGitHubLogin]);
 
   const handleDeviceFlowOpenChange = useCallback((open: boolean): void => {
     if (!open) {

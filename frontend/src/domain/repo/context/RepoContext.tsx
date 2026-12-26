@@ -1467,10 +1467,10 @@ const generateOperationId = useCallback((): string => {
       }
       return result as GitHubAuthResult;
     } catch (err) {
-      const error = err as Error;
+      console.error('Failed to check the GitHub sign-in:', err);
       return {
         success: false,
-        error: error.message || 'GitHub login not completed',
+        error: 'Could not check your GitHub sign-in. Close this window and try connecting again.',
       };
     }
   }, [checkGitHubAuth, showMessage]);
@@ -1481,11 +1481,8 @@ const generateOperationId = useCallback((): string => {
       const result = await AuthLoginCancel();
       return result as GitHubAuthResult;
     } catch (err) {
-      const error = err as Error;
-      return {
-        success: false,
-        error: error.message || 'Failed to cancel GitHub login',
-      };
+      console.error('Failed to cancel the GitHub sign-in:', err);
+      return { success: false, error: 'Could not cancel the GitHub sign-in.' };
     }
   }, []);
 
@@ -1499,17 +1496,14 @@ const generateOperationId = useCallback((): string => {
         await checkGitHubAuth();
         showMessage('success', 'Disconnected from GitHub');
       } else {
-        showMessage('error', result.error || 'GitHub logout failed');
+        showMessage('error', result.error || 'Could not disconnect GitHub. Try again.');
       }
       return result as GitHubAuthResult;
     } catch (err) {
-      const error = err as Error;
-      const result: GitHubAuthResult = {
-        success: false,
-        error: error.message || 'GitHub logout failed',
-      };
-      showMessage('error', result.error!);
-      return result;
+      console.error('Failed to disconnect GitHub:', err);
+      const error = 'Could not disconnect GitHub. Try again.';
+      showMessage('error', error);
+      return { success: false, error };
     }
   }, [checkGitHubAuth, resetGitHubAuth, showMessage]);
 
@@ -1597,52 +1591,47 @@ const generateOperationId = useCallback((): string => {
   // Determine whether Home may offer Create Change Request for
   // the current synced branch. Ineligible outcomes carry a code and
   // message so the button can be shown disabled with guidance rather than hidden.
+  const eligibilityCheck = useRef(0);
   const checkChangeRequestCreateEligibility = useCallback(async (
     _sourceBranch: string,
   ): Promise<ChangeRequestCreateEligibility> => {
-    if (!repoPath) {
-      const unknown: ChangeRequestCreateEligibility = { status: 'unknown' };
-      setChangeRequestCreateEligibility(unknown);
-      return unknown;
-    }
+    const check = ++eligibilityCheck.current;
+    // A slow reply must not describe another project or an earlier sign-in.
+    const publish = (result: ChangeRequestCreateEligibility): ChangeRequestCreateEligibility => {
+      if (check === eligibilityCheck.current && activeRepoPath.current === repoPath) setChangeRequestCreateEligibility(result);
+      return result;
+    };
+    if (!repoPath) return publish({ status: 'unknown' });
 
     try {
       const viewer = await GetAuthenticatedUser();
       if (!viewer.success || !viewer.user?.login) {
-        const result: ChangeRequestCreateEligibility = {
+        return publish({
           status: 'ineligible',
           code: (viewer.errorCode as GitHubChangeRequestErrorCode) || 'auth_required',
           message: 'Connect to GitHub to create Change Requests.',
-        };
-        setChangeRequestCreateEligibility(result);
-        return result;
+        });
       }
 
       const repository = await GetChangeRequestRepository(repoPath);
       if (!repository.success) {
-        const result: ChangeRequestCreateEligibility = {
+        return publish({
           status: 'ineligible',
           code: repository.errorCode as GitHubChangeRequestErrorCode,
           message: repository.error || 'Change Requests need a GitHub connection.',
-        };
-        setChangeRequestCreateEligibility(result);
-        return result;
+        });
       }
 
-      const result: ChangeRequestCreateEligibility = {
+      return publish({
         status: 'eligible',
         repository: (repository.repository as GitHubChangeRequestRepository) ?? null,
-      };
-      setChangeRequestCreateEligibility(result);
-      return result;
+      });
     } catch (error) {
-      const result: ChangeRequestCreateEligibility = {
+      return publish({
         status: 'ineligible',
         code: 'internal_error',
         message: error instanceof Error ? error.message : 'Unable to check Change Request availability.',
-      };
-      setChangeRequestCreateEligibility(result);
-      return result;
+      });
     }
   }, [repoPath]);
 

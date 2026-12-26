@@ -340,7 +340,6 @@ interface LFSStatusState {
   isEnabled: boolean;
   version?: string;
   hasError: boolean;
-  error?: string;
   loading: boolean;
 }
 
@@ -353,7 +352,7 @@ interface LFSPanelState {
   isAddingPattern: boolean;
 }
 
-const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pick<PanelProps, 'onUpdate' | 'repoPath'>): JSX.Element {
+export const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pick<PanelProps, 'onUpdate' | 'repoPath'>): JSX.Element {
   // LFS status state
   const [lfsStatus, setLfsStatus] = useState<LFSStatusState>({
     isInstalled: false,
@@ -389,7 +388,6 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
         isEnabled: lfsInfo.enabled,
         version: lfsInfo.version,
         hasError: lfsInfo.hasError,
-        error: lfsInfo.error,
         loading: false,
       });
       
@@ -400,13 +398,7 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
       }));
     } catch (err) {
       console.error('Failed to check LFS status:', err);
-      setLfsStatus({
-        isInstalled: false,
-        isEnabled: false,
-        loading: false,
-        hasError: true,
-        error: err instanceof Error ? err.message : 'Failed to check LFS status',
-      });
+      setLfsStatus({ isInstalled: true, isEnabled: false, loading: false, hasError: true });
     }
   }, [repoPath]);
 
@@ -425,11 +417,16 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
       }
       // If there are selected presets, track them
       const selectedPatterns = Array.from(panelState.selectedPresets);
+      const failedPatterns: string[] = [];
       for (const pattern of selectedPatterns) {
-        await TrackPattern(repoPath, pattern);
+        if (!(await TrackPattern(repoPath, pattern)).success) failedPatterns.push(pattern);
       }
-      
-      toast.success(`Git LFS enabled${selectedPatterns.length > 0 ? ` with ${selectedPatterns.length} tracked patterns` : ''}`);
+
+      if (failedPatterns.length > 0) {
+        toast.error(`Git LFS could not track ${failedPatterns.join(', ')}. Add these file types again.`);
+      } else {
+        toast.success(`Git LFS enabled${selectedPatterns.length > 0 ? ` with ${selectedPatterns.length} tracked patterns` : ''}`);
+      }
       await checkLFSStatus();
       onUpdate();
     } catch (err) {
@@ -560,6 +557,23 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
           </CardContent>
         </Card>
       </div>
+    );
+  }
+
+  if (lfsStatus.hasError) {
+    return (
+      <Card className="bg-theme-surface">
+        <CardHeader>
+          <CardTitle>Could not check Git LFS</CardTitle>
+          <CardDescription>IOFabrik could not read which large files this project tracks.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button variant="secondary" size="sm" onClick={checkLFSStatus}>
+            <RefreshCw style={iconStyleSm} />
+            Check Again
+          </Button>
+        </CardContent>
+      </Card>
     );
   }
 
