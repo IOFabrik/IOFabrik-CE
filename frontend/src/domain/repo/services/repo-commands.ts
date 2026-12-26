@@ -46,7 +46,7 @@ export {
 
 export {
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,

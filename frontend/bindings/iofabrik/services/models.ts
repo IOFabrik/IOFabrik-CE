@@ -634,6 +634,41 @@ export class AppSettings {
 }
 
 /**
+ * AppSettingsChange holds the values to save. A missing value stays as it is on
+ * disk, so a change that waited for something else cannot undo a newer one.
+ */
+export class AppSettingsChange {
+    "onboardingStatus"?: string | null;
+
+    /**
+     * Added to the tips seen before.
+     */
+    "onboardingTipsSeen"?: string[];
+    "lastRepoPath"?: string | null;
+    "developerModeEnabled"?: boolean | null;
+    "timelineHeight"?: number | null;
+    "showChangeRequestPreviewFiles"?: boolean | null;
+
+    /** Creates a new AppSettingsChange instance. */
+    constructor($$source: Partial<AppSettingsChange> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AppSettingsChange instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AppSettingsChange {
+        const $$createField1_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("onboardingTipsSeen" in $$parsedSource) {
+            $$parsedSource["onboardingTipsSeen"] = $$createField1_0($$parsedSource["onboardingTipsSeen"]);
+        }
+        return new AppSettingsChange($$parsedSource as Partial<AppSettingsChange>);
+    }
+}
+
+/**
  * BackgroundTaskConfig represents configuration for a background task
  */
 export class BackgroundTaskConfig {

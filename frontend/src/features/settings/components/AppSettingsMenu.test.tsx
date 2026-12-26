@@ -6,10 +6,9 @@ import DebugPage from '../../debug/pages/DebugPage';
 
 const settings = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
+  UpdateAppSettings: vi.fn(),
   GetDataLocations: vi.fn(),
   GetUserProfile: vi.fn(),
-  SetShowChangeRequestPreviewFiles: vi.fn(),
 }));
 const debug = vi.hoisted(() => ({ IsEnabled: vi.fn(), SetEnabled: vi.fn(), GetStats: vi.fn(), GetLogs: vi.fn() }));
 const updates = vi.hoisted(() => ({ GetCurrentVersion: vi.fn(), CheckForUpdates: vi.fn() }));
@@ -95,7 +94,7 @@ describe('App settings', () => {
   });
 
   it('keeps the previous preview choice on failure and stays open for retry', async () => {
-    settings.SetShowChangeRequestPreviewFiles.mockRejectedValueOnce(new Error('disk'));
+    settings.UpdateAppSettings.mockRejectedValueOnce(new Error('disk'));
     await openMenu();
     const preview = screen.getByRole('menuitemcheckbox', { name: 'Show ACD preview changes' });
     fireEvent.click(preview);
@@ -103,13 +102,13 @@ describe('App settings', () => {
     expect(preview).not.toBeChecked();
     fireEvent.click(preview);
     await waitFor(() => expect(preview).toBeChecked());
-    expect(settings.SetShowChangeRequestPreviewFiles).toHaveBeenCalledWith(true);
+    expect(settings.UpdateAppSettings).toHaveBeenCalledWith({ showChangeRequestPreviewFiles: true });
     expect(screen.getByRole('menu')).toBeVisible();
   });
 
   it('loads data paths only on request after Developer Mode is saved', async () => {
     settings.GetDataLocations.mockResolvedValue({ logsDir: '/local/logs' });
-    settings.SaveAppSettings.mockRejectedValueOnce(new Error('disk'));
+    settings.UpdateAppSettings.mockRejectedValueOnce(new Error('disk'));
     await openMenu();
     fireEvent.click(developer());
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('Developer Mode')));
@@ -137,7 +136,7 @@ describe('App settings', () => {
     await act(async () => finish(true));
     expect(screen.getByLabelText('Name')).toHaveValue('New name');
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
+    expect(settings.UpdateAppSettings).not.toHaveBeenCalled();
   });
 
   it('blocks starting debug logging while Developer Mode is being disabled', async () => {
@@ -145,12 +144,12 @@ describe('App settings', () => {
     debug.IsEnabled.mockResolvedValue(false);
     debug.GetStats.mockResolvedValue({ totalEntries: 0 });
     let finish!: () => void;
-    settings.SaveAppSettings.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    settings.UpdateAppSettings.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
     render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>);
     fireEvent.contextMenu(gear());
     await waitFor(() => expect(developer()).toBeChecked());
     fireEvent.click(developer());
-    await waitFor(() => expect(settings.SaveAppSettings).toHaveBeenCalledOnce());
+    await waitFor(() => expect(settings.UpdateAppSettings).toHaveBeenCalledOnce());
     fireEvent.keyDown(developer(), { key: 'Escape' });
     const logging = screen.getByRole('switch', { name: 'Toggle debug logging' });
     expect(logging).toBeDisabled();
@@ -187,7 +186,7 @@ describe('App settings', () => {
     fireEvent.click(developer());
     fireEvent.click(await screen.findByText('Keep Developer Mode on'));
     expect(debug.SetEnabled).not.toHaveBeenCalled();
-    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
+    expect(settings.UpdateAppSettings).not.toHaveBeenCalled();
     for (const attempt of [1, 2]) {
       fireEvent.contextMenu(gear());
       expect(developer()).toBeChecked();
@@ -195,9 +194,9 @@ describe('App settings', () => {
       fireEvent.click(await screen.findByText('Stop logging and disable'));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       expect(debug.SetEnabled).toHaveBeenCalledWith(false);
-      expect(settings.SaveAppSettings).toHaveBeenCalledTimes(attempt - 1);
+      expect(settings.UpdateAppSettings).toHaveBeenCalledTimes(attempt - 1);
     }
-    expect(settings.SaveAppSettings).toHaveBeenCalledWith(expect.objectContaining({ developerModeEnabled: false }));
+    expect(settings.UpdateAppSettings).toHaveBeenCalledWith({ developerModeEnabled: false });
   });
 
   it('opens global identity and GitHub controls without exposing inactive accounts', async () => {

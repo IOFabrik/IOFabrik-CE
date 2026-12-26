@@ -72,7 +72,7 @@ import {
   EnsurePortableToolchainIfNeeded,
   SyncWithProgress,
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   GetUserProfile,
   SetUserProfile,
   WriteRepoLocalConfig,
@@ -587,8 +587,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     queueRepositoryLifecycle(async () => {
       await stopRepository(previousPath);
       if (session !== repoRefreshSession.current) return;
-      const settings = await GetAppSettings();
-      if (session === repoRefreshSession.current) await SaveAppSettings({ ...settings, lastRepoPath: '' });
+      await UpdateAppSettings({ lastRepoPath: '' });
     });
   }, [clearRepository, queueRepositoryLifecycle, stopRepository]);
 
@@ -652,9 +651,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       queueRepositoryLifecycle(async () => {
         if (session !== repoRefreshSession.current) return;
         try {
-          const settings = await GetAppSettings();
-          if (session !== repoRefreshSession.current) return;
-          await SaveAppSettings({ ...settings, lastRepoPath: path });
+          await UpdateAppSettings({ lastRepoPath: path });
         } catch (err) {
           console.error('Failed to save project settings:', err);
         }

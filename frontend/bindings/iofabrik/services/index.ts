@@ -50,6 +50,7 @@ export {
     ACDRebuildPlan,
     AppFeatures,
     AppSettings,
+    AppSettingsChange,
     BackgroundTaskConfig,
     BackgroundTaskStatus,
     BackgroundTaskType,

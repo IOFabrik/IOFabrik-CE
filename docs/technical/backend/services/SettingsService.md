@@ -28,13 +28,16 @@ type AppSettings struct {
 	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
 	DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
 	TimelineHeight       int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
+	ShowChangeRequestPreviewFiles bool `json:"showChangeRequestPreviewFiles"`
 }
 ```
+
+A caller sends only the values that it changes. The service reads the file, applies them and writes the file under one lock, so a change that arrives late cannot undo a newer one. If the service cannot read the file, it returns an error and leaves the file as it is.
 
 | Method | Purpose |
 |--------|---------|
 | `GetAppSettings()` | Load app preferences |
-| `SaveAppSettings(settings)` | Write app preferences |
+| `UpdateAppSettings(change)` | Save the given preferences and keep all others |
 | `GetDataLocations()` | Return the resolved storage paths |
 
 ## Recent folders

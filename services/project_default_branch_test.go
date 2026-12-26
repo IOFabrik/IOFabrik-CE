@@ -336,7 +336,7 @@ func TestPersonalConfigAtomicWriteDoesNotStagePersonalFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer dir.Close()
-			err = writePersonalConfigAtomic(dir, payload, func(source, destination string) error {
+			err = writeSettingsFileAtomic(dir, personalConfigFile, 0600, payload, func(source, destination string) error {
 				replaced = true
 				if _, err := dir.Stat(source); err != nil {
 					t.Fatalf("temporary file unavailable during Save: %v", err)

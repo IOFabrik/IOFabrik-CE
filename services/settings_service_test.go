@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -49,15 +51,16 @@ func TestSaveAndGetAppSettings(t *testing.T) {
 	svc.legacyDir = tmpDir
 
 	// Save settings
-	settings := AppSettings{
-		Theme:                "light",
-		LastRepoPath:         "/path/to/repo",
-		DeveloperModeEnabled: true,
-		TimelineHeight:       224,
-		OnboardingStatus:     "paused",
-		OnboardingTipsSeen:   []string{"review"},
+	if err := os.WriteFile(filepath.Join(tmpDir, "settings.json"), []byte(`{"theme":"light"}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	err = svc.SaveAppSettings(settings)
+	err = svc.UpdateAppSettings(AppSettingsChange{
+		LastRepoPath:         new("/path/to/repo"),
+		DeveloperModeEnabled: new(true),
+		TimelineHeight:       new(224),
+		OnboardingStatus:     new("paused"),
+		OnboardingTipsSeen:   []string{"review"},
+	})
 	if err != nil {
 		t.Errorf("Failed to save settings: %v", err)
 	}
@@ -124,68 +127,106 @@ func TestGetAppSettings_MissingDeveloperModeDefaultsFalse(t *testing.T) {
 	}
 }
 
-func TestChangeRequestPreviewPreferenceSurvivesOlderSettingsSnapshots(t *testing.T) {
+func settingsServiceIn(t *testing.T, content string) (*SettingsService, string) {
+	t.Helper()
 	svc := NewSettingsService()
-	svc.settingsDir = t.TempDir()
-	svc.legacyDir = t.TempDir()
-	legacySettings := `{"theme":"light","lastRepoPath":"/tmp/repo","timelineHeight":224}`
-	if err := os.WriteFile(filepath.Join(svc.legacyDir, "settings.json"), []byte(legacySettings), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	olderSettings := svc.GetAppSettings()
-	if olderSettings.ShowChangeRequestPreviewFiles {
-		t.Fatal("older settings should default to grouped ACD previews")
-	}
-	if err := svc.SetShowChangeRequestPreviewFiles(true); err != nil {
-		t.Fatal(err)
-	}
-	if settings := svc.GetAppSettings(); settings.Theme != "light" || settings.LastRepoPath != "/tmp/repo" || settings.TimelineHeight != 224 {
-		t.Fatalf("preference save changed other settings: %+v", settings)
-	}
-
-	olderSettings.TimelineHeight = 256
-	if err := svc.SaveAppSettings(olderSettings); err != nil {
-		t.Fatal(err)
-	}
-
-	restarted := NewSettingsService()
-	restarted.settingsDir = svc.settingsDir
-	restarted.legacyDir = svc.legacyDir
-	if settings := restarted.GetAppSettings(); !settings.ShowChangeRequestPreviewFiles || settings.TimelineHeight != 256 {
-		t.Fatalf("expected the preference and latest Timeline height after restart: %+v", settings)
-	}
-	if err := restarted.SetShowChangeRequestPreviewFiles(false); err != nil {
-		t.Fatal(err)
-	}
-	if svc.GetAppSettings().ShowChangeRequestPreviewFiles {
-		t.Fatal("expected the preference to be turned off")
-	}
-}
-
-func TestChangeRequestPreviewPreferencePreservesUnreadableSettings(t *testing.T) {
-	svc := NewSettingsService()
-	svc.settingsDir = t.TempDir()
-	svc.legacyDir = t.TempDir()
+	svc.settingsDir, svc.legacyDir = t.TempDir(), t.TempDir()
 	path := filepath.Join(svc.settingsDir, "settings.json")
-	invalidJSON := `{"lastRepoPath":`
-	if err := os.WriteFile(path, []byte(invalidJSON), 0o644); err != nil {
-		t.Fatal(err)
+	if content != "" {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return svc, path
+}
 
-	if err := svc.SetShowChangeRequestPreviewFiles(true); err == nil {
-		t.Fatal("expected the preference save to fail when existing settings cannot be read")
+// Each part of the app saves its own values at any time. No order may lose a value of another part.
+func TestSettingsChangesKeepAllOtherValues(t *testing.T) {
+	changes := map[string]func(*SettingsService) error{
+		"project": func(s *SettingsService) error {
+			return s.UpdateAppSettings(AppSettingsChange{LastRepoPath: new("/projects/b")})
+		},
+		"recent project": func(s *SettingsService) error { return s.AddRecentFolder("/projects/b") },
+		"developer mode": func(s *SettingsService) error {
+			return s.UpdateAppSettings(AppSettingsChange{DeveloperModeEnabled: new(true)})
+		},
+		"timeline": func(s *SettingsService) error {
+			return s.UpdateAppSettings(AppSettingsChange{TimelineHeight: new(240)})
+		},
+		"previews": func(s *SettingsService) error {
+			return s.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)})
+		},
+		"onboarding": func(s *SettingsService) error {
+			return s.UpdateAppSettings(AppSettingsChange{OnboardingStatus: new("active"), OnboardingTipsSeen: []string{"save", "review"}})
+		},
 	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	want := AppSettings{
+		Theme: "light", LastRepoPath: "/projects/b", RecentFolders: []string{"/projects/b", "/projects/a"},
+		DeveloperModeEnabled: true, TimelineHeight: 240, ShowChangeRequestPreviewFiles: true,
+		OnboardingStatus: "active", OnboardingTipsSeen: []string{"review", "save"},
 	}
-	if string(content) != invalidJSON {
-		t.Fatalf("preference save overwrote unreadable settings: %q", content)
+	saved := `{"theme":"light","lastRepoPath":"/projects/a","recentFolders":["/projects/a"],"onboardingTipsSeen":["review"],"timelineHeight":200}`
+	for range 20 { // Go changes the order of a map on each pass.
+		svc, _ := settingsServiceIn(t, saved)
+		var wg sync.WaitGroup
+		for name, change := range changes {
+			wg.Go(func() {
+				if err := change(svc); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+			})
+		}
+		wg.Wait()
+		if got := svc.GetAppSettings(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("got  %+v\nwant %+v", got, want)
+		}
 	}
 }
 
-func TestChangeRequestPreviewPreferencePreservesSettingsSymlink(t *testing.T) {
+func TestSettingsChangesCanTurnValuesOff(t *testing.T) {
+	svc, _ := settingsServiceIn(t, `{"lastRepoPath":"/projects/a","recentFolders":["/projects/a"],"developerModeEnabled":true,"showChangeRequestPreviewFiles":true}`)
+	if err := svc.UpdateAppSettings(AppSettingsChange{LastRepoPath: new(""), DeveloperModeEnabled: new(false), ShowChangeRequestPreviewFiles: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ClearRecentFolders(); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.GetAppSettings(); got.LastRepoPath != "" || got.DeveloperModeEnabled || got.ShowChangeRequestPreviewFiles || len(got.RecentFolders) != 0 {
+		t.Fatalf("values are still set: %+v", got)
+	}
+}
+
+func TestFirstSettingsChangeKeepsValuesOfTheOldFolder(t *testing.T) {
+	svc, _ := settingsServiceIn(t, "")
+	if err := os.WriteFile(filepath.Join(svc.legacyDir, "settings.json"), []byte(`{"theme":"light","lastRepoPath":"/tmp/repo","timelineHeight":224}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.GetAppSettings(); got.Theme != "light" || got.LastRepoPath != "/tmp/repo" || got.TimelineHeight != 224 || !got.ShowChangeRequestPreviewFiles {
+		t.Fatalf("the change lost other values: %+v", got)
+	}
+}
+
+func TestSettingsChangesKeepAFileThatCannotBeRead(t *testing.T) {
+	const damaged = `{"lastRepoPath":`
+	svc, path := settingsServiceIn(t, damaged)
+	for name, err := range map[string]error{
+		"change": svc.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)}),
+		"add":    svc.AddRecentFolder("/projects/a"),
+		"clear":  svc.ClearRecentFolders(),
+	} {
+		if err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	if content, err := os.ReadFile(path); err != nil || string(content) != damaged {
+		t.Fatalf("the file changed: %q, %v", content, err)
+	}
+}
+
+func TestSettingsChangesKeepALinkedFile(t *testing.T) {
 	for _, missing := range []bool{false, true} {
 		name := "existing target"
 		if missing {
@@ -209,12 +250,10 @@ func TestChangeRequestPreviewPreferencePreservesSettingsSymlink(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			older := svc.GetAppSettings()
-			if err := svc.SetShowChangeRequestPreviewFiles(true); err != nil {
+			if err := svc.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)}); err != nil {
 				t.Fatal(err)
 			}
-			older.TimelineHeight = 240
-			if err := svc.SaveAppSettings(older); err != nil {
+			if err := svc.UpdateAppSettings(AppSettingsChange{TimelineHeight: new(240)}); err != nil {
 				t.Fatal(err)
 			}
 			if path, err := os.Readlink(link); err != nil || path != target {
