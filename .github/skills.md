@@ -215,7 +215,7 @@ func TestStatusParsing(t *testing.T) {
 
 | Pitfall | Why It's Bad | What to Do Instead |
 |---------|-------------|-------------------|
-| Using `go-git` library | Inconsistent behavior vs real git CLI, especially on Windows | Always shell out via `CommandRunner` |
+| Using `go-git` library | Inconsistent behavior vs real git CLI, especially on Windows | Always shell out via `CommandRunner`. Only `internal/gitread` may read saved versions, and it leaves all other cases to Git |
 | Import from `frontend/bindings/` directly in service code | Bindings are auto-generated; edits will be overwritten | Let Wails regenerate bindings from Go structs |
 | Creating a new React Context | More contexts = more re-render cascading | Add state to existing `RepoContext` or `LayoutContext` |
 | Using `git rebase` | Users can't understand or recover from rebase conflicts | Use `git merge` (with squash option) exclusively |

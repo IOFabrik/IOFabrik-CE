@@ -31,6 +31,7 @@ type GitService struct {
 	requestReviews      *changeRequestReviews
 	fileWatcher         *FileWatcherService
 	localLFSDependency  func(context.Context, string, string) error
+	localLFSObjects     string // Known LFS storage of one capture. Empty asks Git.
 	runner              *CommandRunner
 	bus                 *RepoEventBus
 	projectionUploads   *acdProjectionUploads

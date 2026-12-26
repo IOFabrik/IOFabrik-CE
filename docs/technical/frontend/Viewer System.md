@@ -231,6 +231,15 @@ The Git file list, original sources, and both presentations use the same pair.
 This requirement applies to L5X as well as ACD previews
 ([#226](https://github.com/IOFabrik/IOFabrik-CE/issues/226)).
 
+An L5X file that exists in both versions is compared without a list of the
+project's changes. Git pairs only deleted files with added files, so such a file
+cannot be part of a move, and other files cannot affect the result. The app reads
+both versions with `internal/gitread`, converts line endings by Git's rules, and
+takes LFS contents from the local LFS storage. Git still makes the text patch.
+New, deleted, and moved files, `ident`, `working-tree-encoding`, and filters other
+than LFS need Git for the complete comparison. Both ways give the same result.
+`TestComparisonGitCommandCount` limits the number of Git commands.
+
 Git diff records define which files have changes. The complete L5X file or ACD
 preview directory on each available side supplies navigation, definitions, and
 other context. An ACD comparison uses that revision's preview directory,
