@@ -217,11 +217,11 @@ vi.mock('sonner', () => ({
 
 import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
+import { AuthLoginCancel, AuthLoginComplete, AuthLogout } from '../../../../bindings/iofabrik/services/githubservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
 import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
-import { AuthLoginCancel, AuthLoginComplete, AuthLogout } from '../../../../bindings/iofabrik/services/githubservice';
 import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
