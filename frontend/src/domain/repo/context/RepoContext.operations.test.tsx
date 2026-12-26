@@ -106,7 +106,6 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   StashAndSwitchBranch: vi.fn(),
   ResetSoftHead: vi.fn(),
   ResetHardHead: vi.fn(),
-  DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo: vi.fn(),
   GetMergeState,

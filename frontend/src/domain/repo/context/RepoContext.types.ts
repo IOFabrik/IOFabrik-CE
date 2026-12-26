@@ -541,7 +541,6 @@ export interface RepoContextValue {
 
   // v2: Recovery actions
   undoLastCommit: () => Promise<boolean>;
-  discardAllChanges: () => Promise<boolean>;
   discardFileChanges: (filePath: string) => Promise<boolean>;
   rewindToLastSnapshot: () => Promise<boolean>;
 

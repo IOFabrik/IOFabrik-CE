@@ -9,7 +9,6 @@ export {
   StashAndSwitchBranch,
   ResetSoftHead,
   ResetHardHead,
-  DiscardAll,
   DiscardFile,
   InitRepo,
   EnsureChangeRequestSnapshotsLocal,

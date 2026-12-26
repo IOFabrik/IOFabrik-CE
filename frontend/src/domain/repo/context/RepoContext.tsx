@@ -57,7 +57,6 @@ import {
   DeleteBranch,
   ResetSoftHead,
   ResetHardHead,
-  DiscardAll,
   DiscardFile,
   InitRepo,
   AuthLoginStart,
@@ -1323,35 +1322,6 @@ const generateOperationId = useCallback((): string => {
     return result ?? false;
   }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
 
-  // Discard all changes
-  const discardAllChanges = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return false;
-    }
-    
-    const result = await withOperationLock('Discarding changes', async () => {
-      try {
-        const result = await DiscardAll(repoPath, true);
-        
-        if (!result.success) {
-          showMessage('error', result.error || 'Failed to discard changes');
-          return false;
-        }
-
-        showMessage('success', result.message || 'All changes discarded');
-        clearSelection();
-        await refreshAll();
-        return true;
-      } catch (err) {
-        const error = err as Error;
-        showMessage('error', `Failed to discard: ${error.message || err}`);
-        return false;
-      }
-    });
-    return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
-
   // Rewind to last snapshot
   const rewindToLastSnapshot = useCallback(async (): Promise<boolean> => {
     if (!repoPath) {
@@ -2258,7 +2228,6 @@ const generateOperationId = useCallback((): string => {
     
     // v2: Recovery actions
     undoLastCommit,
-    discardAllChanges,
     discardFileChanges,
     rewindToLastSnapshot,
     
@@ -2318,7 +2287,7 @@ const generateOperationId = useCallback((): string => {
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,
     refreshBranches, switchBranch, createBranch, renameBranch, deleteBranch, branchAndCommit,
-    undoLastCommit, discardAllChanges, discardFileChanges, rewindToLastSnapshot,
+    undoLastCommit, discardFileChanges, rewindToLastSnapshot,
     mergeState, restoreFileAtCommit,
     // GitHub dependencies
     ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,

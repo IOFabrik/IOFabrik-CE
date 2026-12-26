@@ -806,21 +806,6 @@ func TestGetGitVersion(t *testing.T) {
 	t.Logf("Git version: %d.%d.%d", version.Major, version.Minor, version.Patch)
 }
 
-func TestSupportsRestore(t *testing.T) {
-	svc := NewGitService()
-	supportsRestore := svc.SupportsRestore()
-
-	version, err := svc.GetGitVersion()
-	if err != nil {
-		t.Skipf("Git not available: %v", err)
-	}
-
-	expected := version.Major > 2 || (version.Major == 2 && version.Minor >= 23)
-	if supportsRestore != expected {
-		t.Errorf("SupportsRestore() = %v, expected %v for git %d.%d", supportsRestore, expected, version.Major, version.Minor)
-	}
-}
-
 func TestShowCommit_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
@@ -1635,101 +1620,6 @@ func TestResetSoftHead_NotEnoughCommits(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "Not enough commits") {
 		t.Errorf("Expected error about not enough commits, got: %s", result.Error)
-	}
-}
-
-func TestDiscardAll_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit a file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("original"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Modify the file and add an untracked file
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-	newFile := filepath.Join(repoPath, "new.txt")
-	if err := os.WriteFile(newFile, []byte("new content"), 0644); err != nil {
-		t.Fatalf("Failed to create new file: %v", err)
-	}
-
-	// Verify changes exist
-	status := svc.Status(repoPath)
-	if !status.HasChanges {
-		t.Fatal("Expected changes before discard")
-	}
-
-	// Discard all with confirmation
-	result := svc.DiscardAll(repoPath, true)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify no changes
-	newStatus := svc.Status(repoPath)
-	if newStatus.HasChanges {
-		t.Errorf("Expected no changes after discard, got %d files", len(newStatus.ChangedFiles))
-	}
-
-	// Verify file content is restored
-	content, _ := os.ReadFile(testFile)
-	if string(content) != "original" {
-		t.Errorf("Expected 'original', got '%s'", string(content))
-	}
-}
-
-func TestDiscardAll_WithoutConfirmation(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create changes
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-
-	// Try to discard without confirmation
-	result := svc.DiscardAll(repoPath, false)
-
-	if result.Success {
-		t.Error("Expected failure without confirmation")
-	}
-	if !strings.Contains(result.Error, "requires confirmation") {
-		t.Errorf("Expected error about confirmation, got: %s", result.Error)
-	}
-}
-
-func TestDiscardAll_NoChanges(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Try to discard when there are no changes
-	result := svc.DiscardAll(repoPath, true)
-
-	if result.Success {
-		t.Error("Expected failure when no changes to discard")
-	}
-	if !strings.Contains(result.Error, "No changes to discard") {
-		t.Errorf("Expected error about no changes, got: %s", result.Error)
 	}
 }
 
