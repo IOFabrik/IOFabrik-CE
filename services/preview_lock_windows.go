@@ -20,6 +20,16 @@ func platformPreviewStateDirectory() string {
 	return filepath.Join(root, "IOFabrik", "LDSDK")
 }
 
+// platformPreviewSDKPackageDirectory returns the folder where the Logix Designer
+// SDK installs its .NET client package.
+func platformPreviewSDKPackageDirectory() string {
+	root, err := windows.KnownFolderPath(windows.FOLDERID_PublicDocuments, 0)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(root, "Studio 5000", "Logix Designer SDK", "dotnet")
+}
+
 func lockPreviewFile(file *os.File, exclusive, wait bool) error {
 	flags := uint32(0)
 	if !wait {

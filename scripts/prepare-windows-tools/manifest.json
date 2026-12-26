@@ -11,6 +11,12 @@
       "url": "https://github.com/git-lfs/git-lfs/releases/download/v3.8.0/git-lfs-windows-amd64-v3.8.0.zip",
       "sha256": "b62e7b8ceddee635f691233d77de8eaa4b213e9209e0173811d8cfa77f7882c1",
       "executable": "git-lfs.exe"
+    },
+    {
+      "tool": "ldsdk",
+      "url": "https://github.com/IOFabrik/LDSDK-Service/releases/download/v0.4.0/ldsdk-helper-0.4.0-win-x64.zip",
+      "sha256": "8efb9eefd859ac7d63171d0a7780989bf45b22032ee09131c028598f35ca8306",
+      "executable": "0.4.0/LDSDK.Helper.exe"
     }
   ],
   "arm64": [
