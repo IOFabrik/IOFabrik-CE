@@ -35,17 +35,13 @@ import {
   Minus,
   Box,
 } from 'lucide-react';
-import { onEvent } from '../../../shared/runtime/events';
+import { useFileChange } from '../../../shared/runtime/file-changes';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import type { DiffSide } from '../../registry/diff-registry';
-import { maxCachedViewerBytes } from '../../registry/viewer-cache';
 import { base64ToFile } from '../file/model3d-utils';
 import { getPathFileName } from '../shared/path-utils';
-import {
-  loadBinarySide,
-  serializeDiffSide,
-} from './diff-side-loaders';
+import { loadBinarySide, workingPath } from './diff-side-loaders';
 
 // ============================================================================
 // Types
@@ -54,7 +50,6 @@ import {
 type DiffMode = 'side-by-side' | 'overlay';
 
 export interface Model3DDiffViewerProps {
-  cacheContents?: boolean;
   /** Absolute path to the git repository root. */
   repoPath: string;
   /** Path to the 3D model file (repo-relative). */
@@ -68,67 +63,6 @@ interface ModelPair {
   oldFile: File | null;
   newFile: File | null;
   status: 'added' | 'modified' | 'deleted';
-}
-
-// ============================================================================
-// Cache — avoid re-fetching when switching tabs or modes
-// ============================================================================
-
-const modelDiffCache = new Map<string, ModelPair>();
-
-export function makeCacheKey(
-  repoPath: string,
-  oldSide: DiffSide,
-  newSide: DiffSide,
-): string {
-  return `3d::${repoPath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
-}
-
-export function clear3DDiffCacheForTests(): void {
-  modelDiffCache.clear();
-}
-
-export function prime3DDiffCacheForTests(
-  repoPath: string,
-  oldSide: DiffSide,
-  newSide: DiffSide,
-): string {
-  const key = makeCacheKey(repoPath, oldSide, newSide);
-  modelDiffCache.set(key, {
-    oldFile: null,
-    newFile: null,
-    status: 'modified',
-  });
-  return key;
-}
-
-export function has3DDiffCacheKeyForTests(key: string): boolean {
-  return modelDiffCache.has(key);
-}
-
-/** Invalidate all working-tree 3D diff caches. */
-export function invalidateWorkingTree3DDiffCache(): void {
-  for (const key of modelDiffCache.keys()) {
-    if (key.includes('::working:')) {
-      modelDiffCache.delete(key);
-    }
-  }
-}
-
-/** Invalidate a specific file's cache entry. */
-export function invalidate3DDiffCacheForFile(repoPath: string, filePath: string): void {
-  const normalizedRepoPath = repoPath.replace(/\\/g, '/');
-  const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase();
-
-  for (const key of modelDiffCache.keys()) {
-    if (!key.startsWith(`3d::${normalizedRepoPath}::`)) {
-      continue;
-    }
-
-    if (key.toLowerCase().includes(`:${normalizedPath}`)) {
-      modelDiffCache.delete(key);
-    }
-  }
 }
 
 // ============================================================================
@@ -571,21 +505,13 @@ function Model3DDiffViewer({
   filePath,
   oldSide,
   newSide,
-  cacheContents = true,
 }: Model3DDiffViewerProps): JSX.Element {
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
 
-  const key = useMemo(
-    () => makeCacheKey(repoPath, oldSide, newSide),
-    [repoPath, oldSide, newSide],
-  );
-  const cache = cacheContents ? modelDiffCache : undefined;
-  const cached = cache?.get(key);
-
-  const [modelPair, setModelPair] = useState<ModelPair | null>(cached ?? null);
-  const [isLoading, setIsLoading] = useState(!cached);
+  const [modelPair, setModelPair] = useState<ModelPair | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshCounter, setRefreshCounter] = useState(0);
 
@@ -600,53 +526,8 @@ function Model3DDiffViewer({
     () => getPathFileName(filePath),
     [filePath],
   );
-  const usesWorkingTree = useMemo(
-    () => oldSide.kind === 'working' || newSide.kind === 'working',
-    [oldSide, newSide],
-  );
-  const normalizedTargetPath = useMemo(() => {
-    const workingSide = newSide.kind === 'working'
-      ? newSide
-      : oldSide.kind === 'working'
-        ? oldSide
-        : null;
-    return workingSide?.absolutePath.replace(/\\/g, '/').toLowerCase() ?? null;
-  }, [newSide, oldSide]);
-
-  // ---------------------------------------------------------------------------
-  // File change subscription (for working tree diffs)
-  // ---------------------------------------------------------------------------
-
-  useEffect(() => {
-    if (!usesWorkingTree || !normalizedTargetPath) return;
-
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path?.replace(/\\/g, '/').toLowerCase();
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
-
-      if (!changedPath || isDir) return;
-      if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
-      if (changedPath !== normalizedTargetPath) return;
-
-      cache?.delete(key);
-      setRefreshCounter((c) => c + 1);
-    };
-
-    const unsubscribe = onEvent('files-changed', handleFilesChanged);
-
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [cache, key, normalizedTargetPath, usesWorkingTree]);
+  const handleReload = useCallback(() => setRefreshCounter((c) => c + 1), []);
+  useFileChange(workingPath(oldSide, newSide), handleReload);
 
   // ---------------------------------------------------------------------------
   // Mode change handler — persist to localStorage
@@ -656,11 +537,6 @@ function Model3DDiffViewer({
     setMode(m);
     localStorage.setItem('3d-diff-mode', m);
   }, []);
-
-  const handleReload = useCallback(() => {
-    cache?.delete(key);
-    setRefreshCounter((c) => c + 1);
-  }, [cache, key]);
 
   // ---------------------------------------------------------------------------
   // Keyboard shortcuts: 1/2 to switch modes
@@ -686,15 +562,6 @@ function Model3DDiffViewer({
 
   useEffect(() => {
     mountedRef.current = true;
-
-    // Use cache when available
-    const c = cache?.get(key);
-    if (c) {
-      setModelPair(c);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
 
     let cancelled = false;
     setIsLoading(true);
@@ -753,7 +620,6 @@ function Model3DDiffViewer({
 
         const pair: ModelPair = { oldFile, newFile, status };
 
-        if ((oldFile?.size ?? 0) + (newFile?.size ?? 0) <= maxCachedViewerBytes) cache?.set(key, pair);
         setModelPair(pair);
         setIsLoading(false);
       } catch (err: any) {
@@ -770,7 +636,7 @@ function Model3DDiffViewer({
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [cache, fileName, key, newSide, oldSide, refreshCounter, repoPath]);
+  }, [fileName, newSide, oldSide, refreshCounter, repoPath]);
 
   // ---------------------------------------------------------------------------
   // Derived state

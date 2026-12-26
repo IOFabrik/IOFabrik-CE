@@ -92,6 +92,7 @@ import { WatchDirectory, StopWatching } from '../../../../bindings/iofabrik/serv
 import { PrepareSync, GetProjectSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { onEvent } from '../../../shared/runtime/events';
+import { changedFile, type FileChangeEvent } from '../../../shared/runtime/file-changes';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
 import { reportClosedReview } from '../lib/review-notice';
@@ -935,7 +936,7 @@ const generateOperationId = useCallback((): string => {
       setIsSyncing(true);
       setProgressModal({ isOpen: true, operationId, logs: '' });
       let unsubscribe = () => {};
-      let syncResult: { success: boolean; outcome?: string; error?: string; output?: string };
+      let syncResult: { success: boolean; outcome?: string; error?: string; output?: string; updated?: boolean };
       try {
         // Subscribe before invoking the backend, including for very fast commands.
         unsubscribe = onEvent('git-progress', (event: { data: { operationId: string; output?: string } }) => {
@@ -958,6 +959,7 @@ const generateOperationId = useCallback((): string => {
         return false;
       }
 
+      if (syncResult.updated) invalidateAllExplorerPreviews();
       if (syncResult.outcome === 'needs-decisions') {
         setSharedUpdateStatus('ready');
         setProgressModal(CLOSED_SYNC_PROGRESS);
@@ -982,7 +984,7 @@ const generateOperationId = useCallback((): string => {
       return syncResult.success;
     });
     return result ?? false;
-  }, [repoPath, repoInfo, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForSync]);
+  }, [repoPath, repoInfo, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForSync, invalidateAllExplorerPreviews]);
 
   // ===== Diff Operations =====
 
@@ -1340,6 +1342,7 @@ const generateOperationId = useCallback((): string => {
         }
 
         showMessage('success', result.message || 'All changes discarded');
+        invalidateAllExplorerPreviews();
         clearSelection();
         await refreshAll();
         return true;
@@ -1350,7 +1353,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, invalidateAllExplorerPreviews, withOperationLock]);
 
   // Rewind to last snapshot
   const rewindToLastSnapshot = useCallback(async (): Promise<boolean> => {
@@ -1369,6 +1372,7 @@ const generateOperationId = useCallback((): string => {
         }
         
         showMessage('success', result.message || 'Rewound to last snapshot');
+        invalidateAllExplorerPreviews();
         clearSelection();
         await refreshAll();
         return true;
@@ -1379,7 +1383,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, invalidateAllExplorerPreviews, withOperationLock]);
 
   // Discard changes to a single file
   const discardFileChanges = useCallback(async (filePath: string): Promise<boolean> => {
@@ -1398,6 +1402,7 @@ const generateOperationId = useCallback((): string => {
         }
 
         showMessage('success', result.message || `Discarded changes to ${filePath}`);
+        invalidateExplorerPreviewsForFile(filePath);
         setSelectedFileIndex(null);
         setCurrentDiff(null);
         await refreshStatus();
@@ -1409,7 +1414,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, refreshStatus, withOperationLock]);
+  }, [repoPath, showMessage, refreshStatus, invalidateExplorerPreviewsForFile, withOperationLock]);
 
   const restoreFileAtCommit = useCallback(async (commitHash: string, filePath: string): Promise<boolean> => {
     if (!repoPath) return false;
@@ -2042,28 +2047,15 @@ const generateOperationId = useCallback((): string => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const normalizedRepoPath = repoPath.replace(/\\/g, '/');
     
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path;
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
+    const handleFilesChanged = (event: FileChangeEvent) => {
+      const repoPrefix = `${normalizedRepoPath}/`;
+      const changedPath = changedFile(event);
+      if (changedPath?.startsWith(repoPrefix)) {
+        const relativePath = changedPath.slice(repoPrefix.length);
 
-      if (!isDir && changedPath && (eventType === 'write' || eventType === 'rename' || eventType === 'remove')) {
-        const normalizedChangedPath = changedPath.replace(/\\/g, '/');
-        const repoPrefix = `${normalizedRepoPath}/`;
-
-        if (normalizedChangedPath.startsWith(repoPrefix)) {
-          const relativePath = normalizedChangedPath.slice(repoPrefix.length);
-
-          // Ignore internal git metadata updates.
-          if (relativePath && !relativePath.startsWith('.git/')) {
-            invalidateExplorerPreviewsForFile(relativePath);
-          }
+        // Ignore internal git metadata updates.
+        if (relativePath && !relativePath.startsWith('.git/')) {
+          invalidateExplorerPreviewsForFile(relativePath);
         }
       }
 

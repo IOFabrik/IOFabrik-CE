@@ -73,7 +73,7 @@ describe('TextDiffViewer', () => {
   it('retries a failed text diff for the same snapshots', async () => {
     const result = { path: 'Docs/retry.txt', status: 'modified', binary: false, rawDiff: '', hasError: true, error: 'Could not load comparison.' };
     vi.mocked(DiffWorkingRaw).mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, hasError: false, error: '', rawDiff: '@@ -1 +1 @@' });
-    render(<TextDiffViewer repoPath="/repo" filePath={result.path} cacheContents={false} textDiffSource={{ kind: 'working' }} />);
+    render(<TextDiffViewer repoPath="/repo" filePath={result.path} textDiffSource={{ kind: 'working' }} />);
 
     expect(await screen.findByText(result.error)).toBeInTheDocument();
     expect(screen.queryByTestId('diff-viewer')).not.toBeInTheDocument();

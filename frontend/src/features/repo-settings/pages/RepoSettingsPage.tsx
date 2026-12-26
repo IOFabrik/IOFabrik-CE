@@ -1611,7 +1611,8 @@ function RepoSettingsPage(): JSX.Element {
   const { selectedRepoSettingsCategory } = useLayout();
   const { repoPath, repoInfo, operationInProgress } = useRepo();
   const [settings, setSettings] = useState<RepoSettings | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const currentRepoPath = useRef(repoPath);
+  currentRepoPath.current = repoPath;
 
   const categoryInfo = REPO_SETTINGS_CATEGORIES.find(
     (c) => c.id === selectedRepoSettingsCategory
@@ -1620,19 +1621,17 @@ function RepoSettingsPage(): JSX.Element {
   const loadSettings = useCallback(async (): Promise<void> => {
     if (!repoPath) return;
     
-    setIsLoading(true);
     try {
       const result = await GetSettings(repoPath);
-      setSettings(result as unknown as RepoSettings);
+      if (currentRepoPath.current === repoPath) setSettings(result as unknown as RepoSettings);
     } catch (err) {
       console.error('Failed to load repo settings:', err);
       toast.error('Failed to load repository settings');
-    } finally {
-      setIsLoading(false);
     }
   }, [repoPath]);
 
   useEffect(() => {
+    setSettings(null);
     loadSettings();
   }, [loadSettings]);
 
@@ -1663,7 +1662,8 @@ function RepoSettingsPage(): JSX.Element {
       );
     }
 
-    if (isLoading || !settings) {
+    // A panel stays open while its settings load again.
+    if (!settings) {
       return (
         <div className="text-center py-12">
           <RefreshCw style={{ width: 24, height: 24 }} className="text-theme-muted mx-auto mb-4 animate-spin" />

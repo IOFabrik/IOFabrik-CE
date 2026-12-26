@@ -207,7 +207,6 @@ export function buildChangeRequestDiffRequest({
 }: ChangeRequestDiffRequestInput): DiffRenderRequest {
   return {
     ...buildMergeReviewDiffRequest({ ...input, targetRef: baseRef, sourceRef: headRef }),
-    cacheContents: false,
     textDiffSource: { kind: 'refs', oldRef: baseRef, newRef: headRef, exactCommits: true },
   };
 }

@@ -5440,6 +5440,11 @@ export class SyncResult {
     "error"?: string;
     "output": string;
 
+    /**
+     * Updated means that Sync brought shared changes into the project files.
+     */
+    "updated": boolean;
+
     /** Creates a new SyncResult instance. */
     constructor($$source: Partial<SyncResult> = {}) {
         if (!("success" in $$source)) {
@@ -5453,6 +5458,9 @@ export class SyncResult {
         }
         if (!("output" in $$source)) {
             this["output"] = "";
+        }
+        if (!("updated" in $$source)) {
+            this["updated"] = false;
         }
 
         Object.assign(this, $$source);

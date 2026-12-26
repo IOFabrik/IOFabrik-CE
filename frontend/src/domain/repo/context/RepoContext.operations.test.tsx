@@ -220,7 +220,7 @@ import { toast } from 'sonner';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
 import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
+import { CheckoutBranch, DiscardAll, DiscardFile, ResetHardHead } from '../../../../bindings/iofabrik/services/gitservice';
 import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
@@ -751,6 +751,28 @@ describe('RepoContext project operations', () => {
       expect(await syncing).toBe(false);
     });
     expect(SyncWithProgress).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a discarded file', { relativePath: 'Panel.png' }, () => { vi.mocked(DiscardFile).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.discardFileChanges('Panel.png')],
+    ['all discarded changes', {}, () => { vi.mocked(DiscardAll).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.discardAllChanges()],
+    ['a rewind', {}, () => { vi.mocked(ResetHardHead).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.rewindToLastSnapshot()],
+    ['a Sync with shared changes', {}, () => { SyncWithProgress.mockResolvedValueOnce({ success: true, outcome: 'synced', updated: true }); }, (api: ReturnType<typeof useRepo>) => api.syncRepo()],
+    ['a Sync that only shared saves', null, () => { SyncWithProgress.mockResolvedValueOnce({ success: true, outcome: 'synced', updated: false }); }, (api: ReturnType<typeof useRepo>) => api.syncRepo()],
+  ])('closes only the previews that are out of date after %s', async (_name, detail, prepare, run) => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const invalidated = vi.fn();
+    window.addEventListener('iofabrik:explorer-previews-invalidated', invalidated);
+    renderHarness(value => { api = value; });
+    try {
+      await act(async () => { await api!.openRepo('/tmp/project'); });
+      prepare();
+      await act(async () => { expect(await run(api!)).toBe(true); });
+      expect(invalidated.mock.calls.map(([event]) => (event as CustomEvent).detail))
+        .toEqual(detail ? [{ repoPath: '/tmp/project', ...detail }] : []);
+    } finally {
+      window.removeEventListener('iofabrik:explorer-previews-invalidated', invalidated);
+    }
   });
 
   it('invalidates loaded previews on branch changes without sending project teardown', async () => {

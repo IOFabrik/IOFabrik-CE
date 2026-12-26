@@ -55,7 +55,7 @@ export function reviewDiffRequests(file: ReviewFile, subject: ReviewSubject): Re
     const availability = file.comparisons?.[side];
     const error = before.state === 'unavailable' ? before.error : after.state === 'unavailable' ? after.error : availability?.rawError;
     const status = before.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : renamedFrom ? 'renamed' : 'modified';
-    const request: DiffRenderRequest = { filePath: newPath, fileStatus: status, oldPath: renamedFrom, showHeader: false, cacheContents: false };
+    const request: DiffRenderRequest = { filePath: newPath, fileStatus: status, oldPath: renamedFrom, showHeader: false };
     const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
     const heading = file.conflicted ? `Changes from ${branch}` : 'Diff';
     const comparison = { side, heading, request, rawAvailable: !error };
@@ -111,7 +111,7 @@ export function captureReviewComparisons(repoPath: string, file: ReviewFile, sub
     const filePath = after.state === 'absent' ? oldPath : newPath;
     const status = before.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : oldPath !== filePath ? 'renamed' : 'modified';
     const request: DiffRenderRequest = {
-      filePath, fileStatus: status, oldPath: oldPath !== filePath ? oldPath : undefined, showHeader: false, cacheContents: false,
+      filePath, fileStatus: status, oldPath: oldPath !== filePath ? oldPath : undefined, showHeader: false,
     };
     const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
     const heading = file.conflicted ? `Changes from ${branch}` : 'Diff';

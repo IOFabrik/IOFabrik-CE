@@ -31,7 +31,7 @@ import {
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { MediaViewerProps } from '../../registry/viewer-registry';
-import { canCacheViewerMedia } from '../../registry/viewer-cache';
+import { useFileChange } from '../../../shared/runtime/file-changes';
 import { getPathFileName } from '../shared/path-utils';
 
 import 'react-pdf/dist/Page/TextLayer.css';
@@ -67,33 +67,15 @@ const PAGE_PADDING = 16;
 const OVERSCAN_COUNT = 2;
 
 // ---------------------------------------------------------------------------
-// Cache – LRU with size limit to avoid unbounded memory growth
-// ---------------------------------------------------------------------------
-
-const MAX_PDF_CACHE_ENTRIES = 5;
-const pdfCache = new Map<string, string>();
-
-/** Add to the PDF cache with LRU eviction */
-function cachePdf(filePath: string, dataUrl: string): void {
-  // Delete + re-add moves entry to end (most recent) for LRU ordering
-  pdfCache.delete(filePath);
-  if (pdfCache.size >= MAX_PDF_CACHE_ENTRIES) {
-    const oldest = pdfCache.keys().next().value;
-    if (oldest !== undefined) pdfCache.delete(oldest);
-  }
-  pdfCache.set(filePath, dataUrl);
-}
-
-// ---------------------------------------------------------------------------
 // PDFViewer Component
 // ---------------------------------------------------------------------------
 
 function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
-  const cached = captured ? undefined : pdfCache.get(filePath);
-
-  const [dataUrl, setDataUrl] = useState<string | null>(cached ?? null);
-  const [isLoading, setIsLoading] = useState(!cached);
+  const [dataUrl, setDataUrl] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshCounter, setRefreshCounter] = useState(0);
+  useFileChange(captured ? undefined : filePath, () => setRefreshCounter((c) => c + 1));
 
   const [numPages, setNumPages] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -136,15 +118,8 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
   useEffect(() => {
     let mounted = true;
 
-    // Already cached – skip backend call
     if (captured) {
       setDataUrl(`data:application/pdf;base64,${captured.data}`);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
-    if (pdfCache.has(filePath)) {
-      setDataUrl(pdfCache.get(filePath)!);
       setIsLoading(false);
       setError(null);
       return;
@@ -166,9 +141,6 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
         const url = `data:application/pdf;base64,${result.data}`;
         setDataUrl(url);
         setIsLoading(false);
-
-        // Cache with LRU eviction for tab-switch performance
-        if (canCacheViewerMedia(result)) cachePdf(filePath, url);
       })
       .catch((err) => {
         if (!mounted) return;
@@ -179,7 +151,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
     return () => {
       mounted = false;
     };
-  }, [captured, filePath]);
+  }, [captured, filePath, refreshCounter]);
 
   // -----------------------------------------------------------------------
   // Handlers
