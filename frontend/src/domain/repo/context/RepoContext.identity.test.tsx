@@ -553,13 +553,14 @@ describe('RepoContext identity and GitHub authentication', () => {
 
   it('rejects branch-and-save on detached HEAD before switching or staging', async () => {
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
-    DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: '', hasError: false });
+    Status.mockResolvedValue({ branch: '', changedFiles: [] });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/repo'); });
     await act(async () => { expect(await api.branchAndCommit('work', 'Keep work')).toBe(false); });
     expect(StashAndSwitchBranch).not.toHaveBeenCalled();
     expect(CommitAll).not.toHaveBeenCalled();
+    expect(toastMocks.error).toHaveBeenCalledWith('Switch to a branch before branching and saving.', expect.any(Object));
   });
 
   it.each(['save', 'branch-save'])('rejects a stale %s callback retained after a project switch', async (action) => {

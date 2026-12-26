@@ -81,7 +81,7 @@ func TestPreviewReadQueriesDuringGeneration(t *testing.T) {
 		}
 		for _, args := range [][]string{
 			{"remote"}, {"remote", "-v"}, {"remote", "get-url", "origin"},
-			{"branch", "-vv"}, {"branch", "-r"}, {"branch", "-a", "--format=%(refname:short)|%(objectname)"},
+			{"branch", "-vv"}, {"branch", "-r"},
 			{"show-ref", "--verify", "--quiet", "refs/heads/main"},
 			{"symbolic-ref", "--quiet", "HEAD"},
 			{"config", "--local", "--get", "remote.origin.url"}, {"config", "--local", "--list"}, {"config", "user.name"},

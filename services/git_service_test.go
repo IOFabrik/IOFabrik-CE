@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -1118,6 +1119,96 @@ func TestBranchesUsesTrackingMetadata(t *testing.T) {
 			t.Fatal(branch)
 		}
 	}
+}
+
+// A branch list reads the recorded upstreams once, however many branches lack a tracking ref.
+func TestBranchesReadsRecordedUpstreamsOnce(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	want := map[string]string{"release": "company/release", "plain": "", "work.remote": "company/feature/pump", "Work": "company/upper", "no-merge": ""}
+	for name := range want {
+		if name != "release" {
+			runGitCmd(t, f.local, "branch", "--no-track", name)
+		}
+	}
+	runGitCmd(t, f.local, "config", "branch.work.remote.remote", "company")
+	runGitCmd(t, f.local, "config", "branch.work.remote.merge", "refs/heads/feature/pump")
+	runGitCmd(t, f.local, "config", "branch.Work.remote", "company")
+	runGitCmd(t, f.local, "config", "branch.Work.merge", "refs/heads/upper")
+	runGitCmd(t, f.local, "config", "branch.no-merge.remote", "company")
+
+	got := map[string]string{}
+	for _, branch := range NewGitService().Branches(f.local).Local {
+		got[branch.Name] = branch.Upstream
+		single, _ := configuredBranchUpstream(NewCommandRunner(), f.local, branch.Name)
+		if single != branch.Upstream {
+			t.Errorf("%s: one branch gives %q, the list gives %q", branch.Name, single, branch.Upstream)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("upstreams = %v, want %v", got, want)
+	}
+}
+
+func TestStatusReadsTheBranchState(t *testing.T) {
+	type state struct {
+		branch                     string
+		hasUpstream                bool
+		ahead, behind, unpublished int
+	}
+	check := func(t *testing.T, repo string, want state) {
+		t.Helper()
+		status := NewGitService().Status(repo)
+		if got := (state{status.Branch, status.HasUpstream, status.Ahead, status.Behind, status.TotalLocalCommits}); status.HasError || got != want {
+			t.Fatalf("status = %+v (%s), want %+v", got, status.Error, want)
+		}
+	}
+	diverged := func(t *testing.T) defaultSyncFixture {
+		f := newDefaultSyncFixture(t, true)
+		f.createConflict(t)
+		commitFileAt(t, f.local, "more.txt", "more\n", "second local change")
+		runGitCmd(t, f.local, "fetch", "company")
+		return f
+	}
+	t.Run("ahead and behind", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "config", "status.aheadBehind", "false")
+		check(t, f.local, state{branch: "release", hasUpstream: true, ahead: 2, behind: 1})
+	})
+	t.Run("upstream outside the fetch mapping", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+		check(t, f.local, state{branch: "release", hasUpstream: true, ahead: 2, behind: 1})
+	})
+	t.Run("upstream deleted", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "update-ref", "-d", "refs/remotes/company/release")
+		check(t, f.local, state{branch: "release", hasUpstream: true})
+	})
+	t.Run("branch without an upstream", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "checkout", "-b", "feature/pump")
+		check(t, f.local, state{branch: "feature/pump", unpublished: 2})
+	})
+	t.Run("detached", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "checkout", "--detach")
+		check(t, f.local, state{unpublished: 2})
+	})
+	t.Run("local upstream without a remote", func(t *testing.T) {
+		repo := createTestRepo(t)
+		defer cleanupTestRepo(t, repo)
+		commitFileAt(t, repo, "a.txt", "a", "first")
+		runGitCmd(t, repo, "branch", "-M", "main")
+		runGitCmd(t, repo, "checkout", "-b", "work", "--track", "main")
+		check(t, repo, state{branch: "work", unpublished: 1})
+	})
+	t.Run("before the first save", func(t *testing.T) {
+		repo := createTestRepo(t)
+		defer cleanupTestRepo(t, repo)
+		runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
+		check(t, repo, state{branch: "main"})
+	})
 }
 
 func TestBranches_Success(t *testing.T) {

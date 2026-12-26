@@ -319,7 +319,7 @@ export function FindRebuiltACD(repoPath: string, project: string): $CancellableP
 }
 
 /**
- * GetCommitGraph returns commits with parent references and branch/tag info for graph visualization
+ * GetCommitGraph returns commits with their parents and the refs that point to them
  */
 export function GetCommitGraph(repoPath: string, limit: number): $CancellablePromise<$models.CommitGraphResult> {
     return $Call.ByID(2306091647, repoPath, limit).then(($result: any) => {

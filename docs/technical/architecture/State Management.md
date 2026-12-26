@@ -10,6 +10,8 @@ Repository refreshes use these mechanisms:
 2. Actions refresh the relevant state after Git operations. For example, saving changes refreshes repository status and commit history.
 3. `useStatusPolling` refreshes status every 30 seconds while a repository is open and a commit is not in progress.
 
+Opening a project reads the status once. The history, branches and default branch follow once the project is on screen. A file that changes during a save is checked when the save ends, because the save holds lock files of its own.
+
 ## Context architecture
 
 `frontend/src/app/App.tsx` composes the providers in this order:

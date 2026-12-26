@@ -14,6 +14,7 @@ const {
   CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
+  ListChangeRequests,
   EnsureChangeRequestSnapshotsLocal,
   IsLFSInstalled,
   GetGitVersion,
@@ -51,6 +52,7 @@ const {
   CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
+  ListChangeRequests: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
   IsLFSInstalled: vi.fn(),
   GetGitVersion: vi.fn(),
@@ -129,6 +131,8 @@ vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
   ListUserOrganizations: vi.fn(),
   CreateChangeRequest,
   GetChangeRequest,
+  ListChangeRequests,
+  GetAuthenticatedUser: vi.fn().mockResolvedValue({ success: true, user: { login: 'engineer' } }),
   ListChangeRequestFiles,
 }));
 
@@ -493,6 +497,60 @@ describe('RepoContext project operations', () => {
     await act(async () => { expect(await api.commitChanges('Save edited files')).toBe(true); });
     expect(toast.info).toHaveBeenCalledWith(notice.message, expect.anything());
     expect(CommitAll).toHaveBeenCalledOnce();
+  });
+
+  it('reads each kind of project information once on open and once after a save', async () => {
+    let api: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    const calls = () => ({
+      status: Status.mock.calls.length, merge: GetMergeState.mock.calls.length, history: GetCommitGraph.mock.calls.length,
+      branches: Branches.mock.calls.length, defaultBranch: GetProjectDefaultBranch.mock.calls.length, requests: ListChangeRequests.mock.calls.length,
+    });
+    await act(async () => { await api.openRepo('/tmp/project'); });
+    expect(calls()).toEqual({ status: 1, merge: 1, history: 1, branches: 1, defaultBranch: 1, requests: 0 });
+    await act(async () => { expect(await api.commitChanges('Save')).toBe(true); });
+    expect(calls()).toEqual({ status: 2, merge: 2, history: 2, branches: 1, defaultBranch: 2, requests: 0 });
+  });
+
+  it('checks a file that changed during a save after the save ends', async () => {
+    vi.useFakeTimers();
+    try {
+      let api: ReturnType<typeof useRepo>;
+      renderHarness(value => { api = value; });
+      await act(async () => { await api.openRepo('/tmp/project'); });
+      let finishSave!: (result: object) => void;
+      CommitAll.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve; }));
+      let save!: Promise<boolean>;
+      await act(async () => { save = api.commitChanges('Save'); await vi.advanceTimersByTimeAsync(0); });
+      expect(api!.isCommitting).toBe(true);
+      Status.mockClear();
+
+      const report = On.mock.calls.filter(([name]) => name === 'files-changed').slice(-1)[0][1];
+      await act(async () => {
+        report({ data: { path: '/tmp/project/Line.L5X', eventType: 'write' } });
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(Status).not.toHaveBeenCalled();
+      await act(async () => { finishSave({ success: true }); await save; });
+      expect(Status).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(Status).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the newest history when an older reply arrives last', async () => {
+    let api: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/project'); });
+    let finishOlder!: (result: object) => void;
+    GetCommitGraph.mockReturnValueOnce(new Promise(resolve => { finishOlder = resolve; }));
+    const older = api!.refreshCommits();
+    GetCommitGraph.mockResolvedValue({ hasError: false, commits: [{ hash: 'newest' }] });
+    await act(async () => { await api.refreshCommits(); });
+    await act(async () => { finishOlder({ hasError: false, commits: [{ hash: 'older' }] }); await older; });
+    expect(api!.graphCommits.map(commit => commit.hash)).toEqual(['newest']);
   });
 
   it('reports unreadable local data as an error and retries the same project', async () => {

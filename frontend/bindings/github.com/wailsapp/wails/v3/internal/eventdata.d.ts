@@ -17,7 +17,6 @@ declare module "@wailsio/runtime" {
             "folder-closed": string;
             "folder-selected": string;
             "local-bin:progress": services$0.LocalBinProgress;
-            "time": string;
         }
     }
 }

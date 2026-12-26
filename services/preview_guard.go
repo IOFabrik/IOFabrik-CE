@@ -109,7 +109,7 @@ func previewMutationLease(repo string) (func(), error) {
 }
 
 func (r *CommandRunner) previewCommandLease(workDir, name string, args []string) (func(), error) {
-	if r.previewOwner || workDir == "" || (name != GitPath() && name != "git") {
+	if r.previewOwner || workDir == "" || workDir == r.reserved || (name != GitPath() && name != "git") {
 		return func() {}, nil
 	}
 	command := ""
@@ -139,17 +139,14 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		return func() {}, nil
 	}
 	switch command {
-	case "rev-parse", "status", "diff", "log", "show", "show-ref", "ls-files", "ls-tree", "cat-file", "check-attr", "check-ignore", "merge-base", "rev-list", "for-each-ref", "version", "ls-remote", "check-ref-format":
+	case "rev-parse", "status", "diff", "diff-tree", "log", "show", "show-ref", "ls-files", "ls-tree", "cat-file", "check-attr", "check-ignore", "merge-base", "rev-list", "for-each-ref", "version", "ls-remote", "check-ref-format":
 		return func() {}, nil
 	case "branch":
 		if len(args) == 2 && (args[1] == "--show-current" || args[1] == "-vv" || args[1] == "-r") {
 			return func() {}, nil
 		}
-		if len(args) == 3 && args[1] == "-a" && strings.HasPrefix(args[2], "--format=") {
-			return func() {}, nil
-		}
 	case "remote":
-		if len(args) == 1 || (len(args) == 2 && args[1] == "-v") || (len(args) == 3 && args[1] == "get-url") {
+		if len(args) == 1 || (len(args) == 2 && args[1] == "-v") || args[1] == "get-url" {
 			return func() {}, nil
 		}
 	case "stash":
@@ -184,35 +181,30 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			return func() {}, nil
 		}
 	case "config":
-		if len(args) == 5 && args[1] == "--null" && args[2] == "--show-origin" && args[3] == "--name-only" && args[4] == "--list" {
-			return func() {}, nil
+		// Git accepts one action, and only before the key. A key alone is a query.
+		query, key := true, 1
+		for ; key < len(args) && strings.HasPrefix(args[key], "-"); key++ {
+			switch args[key] {
+			case "--get", "--get-all", "--get-regexp", "--list":
+				return func() {}, nil
+			case "--local", "--global", "--null", "--bool", "--type=bool":
+			default:
+				query = false
+			}
 		}
-		if len(args) == 4 && args[1] == "--type=bool" && args[2] == "--get" && args[3] == "core.useReplaceRefs" {
-			return func() {}, nil
-		}
-		if len(args) == 4 && args[1] == "--null" && args[2] == "--get-regexp" {
-			return func() {}, nil
-		}
-		if len(args) == 5 && args[1] == "--null" && args[2] == "--name-only" && args[3] == "--get-regexp" {
-			return func() {}, nil
-		}
-		if len(args) > 1 && args[1] == "--local" {
-			args = args[1:]
-		}
-		if len(args) == 2 && (args[1] == "--list" || !strings.HasPrefix(args[1], "-")) {
-			return func() {}, nil
-		}
-		if len(args) == 3 && (args[1] == "--get" || args[1] == "--get-all") {
+		if query && key == len(args)-1 {
 			return func() {}, nil
 		}
 	case "symbolic-ref":
-		// Only the existing query forms are read-only; setting/deleting a
-		// symbolic reference must hold a mutation lease too.
-		if len(args) == 3 && (args[1] == "-q" || args[1] == "--quiet" || args[1] == "--short") && args[2] == "HEAD" {
-			return func() {}, nil
+		// One name without a value is a query. Setting or deleting a symbolic
+		// reference must hold a mutation lease too.
+		others := 0
+		for _, arg := range args[1:] {
+			if !slices.Contains([]string{"-q", "--quiet", "--short", "--no-recurse"}, arg) {
+				others++
+			}
 		}
-		if len(args) == 4 && args[1] == "--quiet" && args[2] == "--no-recurse" &&
-			(args[3] == "HEAD" || strings.HasPrefix(args[3], "refs/heads/")) {
+		if others == 1 {
 			return func() {}, nil
 		}
 	case "worktree":

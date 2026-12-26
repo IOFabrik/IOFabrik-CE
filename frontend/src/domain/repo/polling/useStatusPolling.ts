@@ -5,37 +5,30 @@ interface UseStatusPollingOptions {
   repositoryKey?: string | null;
   intervalMs: number;
   onRefreshStatus: () => Promise<void> | void;
-  onInitialRefresh?: () => Promise<void> | void;
 }
 
+/** Refreshes the status at a fixed interval. The caller reads the first status itself. */
 export function useStatusPolling({
   enabled,
   repositoryKey,
   intervalMs,
   onRefreshStatus,
-  onInitialRefresh,
 }: UseStatusPollingOptions): void {
   const refreshStatusRef = useRef(onRefreshStatus);
-  const initialRefreshRef = useRef(onInitialRefresh);
 
   useEffect(() => {
     refreshStatusRef.current = onRefreshStatus;
   }, [onRefreshStatus]);
 
   useEffect(() => {
-    initialRefreshRef.current = onInitialRefresh;
-  }, [onInitialRefresh]);
-
-  useEffect(() => {
     if (!enabled) {
       return;
     }
 
-    let isUnmounted = false;
     let inFlight = false;
 
-    const runRefreshStatus = async () => {
-      if (inFlight || isUnmounted) {
+    const intervalId = setInterval(async () => {
+      if (inFlight) {
         return;
       }
 
@@ -46,17 +39,8 @@ export function useStatusPolling({
       } finally {
         inFlight = false;
       }
-    };
-
-    void initialRefreshRef.current?.();
-
-    const intervalId = setInterval(() => {
-      void runRefreshStatus();
     }, intervalMs);
 
-    return () => {
-      isUnmounted = true;
-      clearInterval(intervalId);
-    };
+    return () => clearInterval(intervalId);
   }, [enabled, intervalMs, repositoryKey]);
 }

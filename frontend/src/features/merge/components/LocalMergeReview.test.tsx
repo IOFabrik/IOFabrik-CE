@@ -186,6 +186,36 @@ describe('local merge target', () => {
     expect(merge()).toBeEnabled();
   });
 
+  it('checks again after 10 seconds and when the engineer returns, one check at a time', async () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = await openReview();
+      const checks = service.GetLocalMergeReviewStatus;
+      expect(checks).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+      expect(checks).toHaveBeenCalledTimes(1);
+      let finish!: (status: object) => void;
+      checks.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(checks).toHaveBeenCalledTimes(2);
+
+      await act(async () => { finish({ state: 'blocked', message: 'Save your changes first.' }); });
+      expect(merge()).toBeDisabled();
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(checks).toHaveBeenCalledTimes(3);
+      expect(merge()).toBeEnabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+      expect(checks).toHaveBeenCalledTimes(3);
+      unmount();
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(checks).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits for a verified ACD and saves it with the merge', async () => {
     service.PlanLocalMergeRebuild.mockResolvedValue({ success: true, tree: 'merged', projects: [{ project: 'Line.ACD', inGit: true, mentions: [], unchecked: [] }] });
     builder.BuildACD.mockResolvedValue({ success: true, unchecked: [] });

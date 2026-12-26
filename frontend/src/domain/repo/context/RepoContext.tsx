@@ -263,6 +263,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const operationIdCounter = useRef(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
   const statusRefreshOrder = useRef({ requested: 0, applied: 0 });
+  const historyRequest = useRef(0);
   const projectOpenRequest = useRef<{ pending: boolean; path: string | null }>({ pending: false, path: null });
   const activeRepoPath = useRef<string | null>(null);
   const repositoryLifecycle = useRef<Promise<void>>(Promise.resolve());
@@ -275,7 +276,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const gitIdentityPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const syncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const changeRequestLoadIdRef = useRef(0);
-  const changeRequestAuthStateRef = useRef<boolean | null>(null);
   const clearChangeRequestState = useCallback((): void => {
     changeRequestLoadIdRef.current += 1;
     closeReview();
@@ -374,21 +374,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
   }, [repoPath]);
 
   const refreshToolchainStatus = useCallback(async (): Promise<{ hasGit: boolean; hasLfs: boolean }> => {
-    let hasGit = false;
-    let hasLfs = false;
-
-    try {
-      const gitVersion = await GetGitVersion();
-      hasGit = !!gitVersion;
-    } catch {
-      hasGit = false;
-    }
-
-    try {
-      hasLfs = await IsLFSInstalled();
-    } catch {
-      hasLfs = false;
-    }
+    const isAvailable = async (read: () => Promise<unknown>): Promise<boolean> => {
+      try { return Boolean(await read()); } catch { return false; }
+    };
+    const [hasGit, hasLfs] = await Promise.all([isAvailable(GetGitVersion), isAvailable(IsLFSInstalled)]);
 
     setGitInstalled(hasGit);
     setLfsInstalled(hasLfs);
@@ -461,11 +450,13 @@ export function RepoProvider({ children }: RepoProviderProps) {
     if (!repoPath) return;
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return;
+    const request = ++historyRequest.current;
+    const isOutdated = () => session !== repoRefreshSession.current || request !== historyRequest.current;
     setHistoryStatus(previous => previous === 'error' ? 'loading' : previous);
     
     try {
       const result = await GetCommitGraph(repoPath, 50);
-      if (session !== repoRefreshSession.current) return;
+      if (isOutdated()) return;
       if (result.hasError) {
         setHistoryStatus('error');
         console.error('Failed to fetch graph commits:', result.error);
@@ -474,7 +465,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setGraphCommits((result.commits || []) as GraphCommit[]);
       setHistoryStatus('ready');
     } catch (err) {
-      if (session !== repoRefreshSession.current) return;
+      if (isOutdated()) return;
       setHistoryStatus('error');
       console.error('Failed to fetch graph commits:', err);
     }
@@ -1113,8 +1104,7 @@ const generateOperationId = useCallback((): string => {
         
         showMessage('success', result.message || `Switched to ${branchName}`);
         clearSelection();
-        await refreshAll();
-        await refreshBranches();
+        await Promise.all([refreshAll(), refreshBranches()]);
         return true;
       } catch (err) {
         const error = err as Error;
@@ -1145,8 +1135,7 @@ const generateOperationId = useCallback((): string => {
         
         showMessage('success', result.message || `Created branch ${branchName}`);
         clearSelection();
-        await refreshAll();
-        await refreshBranches();
+        await Promise.all([refreshAll(), refreshBranches()]);
         return true;
       } catch (err) {
         const error = err as Error;
@@ -1172,8 +1161,7 @@ const generateOperationId = useCallback((): string => {
       }
 
       showMessage('success', result.message || `Renamed branch '${oldName}' to '${newName}'`);
-      await refreshAll();
-      await refreshBranches();
+      await Promise.all([refreshAll(), refreshBranches()]);
       return true;
     } catch (err) {
       const error = err as Error;
@@ -1197,8 +1185,7 @@ const generateOperationId = useCallback((): string => {
       }
 
       showMessage('success', result.message || `Deleted branch '${branchName}'`);
-      await refreshAll();
-      await refreshBranches();
+      await Promise.all([refreshAll(), refreshBranches()]);
       return true;
     } catch (err) {
       const error = err as Error;
@@ -1244,10 +1231,7 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', 'The project could not be checked. Refresh the project and try again.');
           return false;
         }
-        const info = await DetectRepo(repoPath);
-        if (session !== repoRefreshSession.current) return false;
-        const fromBranch = info.branch || '';
-        if (info.hasError || !fromBranch || fromBranch === 'HEAD') {
+        if (!status.branch) {
           showMessage('error', 'Switch to a branch before branching and saving.');
           return false;
         }
@@ -1274,9 +1258,7 @@ const generateOperationId = useCallback((): string => {
 
           showMessage('success', `Created branch "${branchName}" and saved changes`);
           clearSelection();
-          await refreshAll();
-          if (session !== repoRefreshSession.current) return false;
-          await refreshBranches();
+          await Promise.all([refreshAll(), refreshBranches()]);
           return session === repoRefreshSession.current;
         } catch (err) {
           const error = err as Error;
@@ -1690,14 +1672,6 @@ const generateOperationId = useCallback((): string => {
     }
   }, [repoPath, loadChangeRequests]);
 
-  useEffect(() => {
-    if (!repoPath || changeRequestAuthStateRef.current === ghAuthStatus?.loggedIn) {
-      return;
-    }
-    changeRequestAuthStateRef.current = ghAuthStatus?.loggedIn ?? null;
-    void loadChangeRequests();
-  }, [ghAuthStatus?.loggedIn, loadChangeRequests, repoPath]);
-
   // Clone a GitHub repository
   const cloneGitHubRepo = useCallback(async (
     repo: string,
@@ -2031,9 +2005,17 @@ const generateOperationId = useCallback((): string => {
     enabled: Boolean(repoPath && repoInfo?.isRepo && !isCommitting),
     repositoryKey: repoPath,
     intervalMs: STATUS_POLL_INTERVAL,
-    onInitialRefresh: refreshAll,
     onRefreshStatus: refreshStatus,
   });
+
+  // A save holds lock files of its own, so a change during a save waits for its end.
+  const filesChanged = useRef(false);
+  const refreshChangedFiles = useCallback((): void => {
+    if (!filesChanged.current || isCommitting) return;
+    filesChanged.current = false;
+    void refreshStatus();
+  }, [isCommitting, refreshStatus]);
+  useEffect(refreshChangedFiles, [refreshChangedFiles]);
 
   // Event-based refresh for file changes
   useEffect(() => {
@@ -2070,9 +2052,8 @@ const generateOperationId = useCallback((): string => {
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
-      timeoutId = setTimeout(() => {
-        if (!isCommitting) refreshStatus();
-      }, 300);
+      filesChanged.current = true;
+      timeoutId = setTimeout(refreshChangedFiles, 300);
     };
     
     const unsubscribe = onEvent('files-changed', handleFilesChanged);
@@ -2085,7 +2066,7 @@ const generateOperationId = useCallback((): string => {
         unsubscribe();
       }
     };
-  }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, invalidateExplorerPreviewsForFile]);
+  }, [repoPath, repoInfo?.isRepo, refreshChangedFiles, invalidateExplorerPreviewsForFile]);
 
   // Listen for folder-selected event from native menu
   useEffect(() => {
@@ -2149,12 +2130,11 @@ const generateOperationId = useCallback((): string => {
     };
   }, [repoPath, projectOpening.status]);
 
-  // Refresh branches when repo changes
+  // Opening a project reads its files and status. The rest follows once.
   useEffect(() => {
-    if (repoPath) {
-      refreshBranches();
-    }
-  }, [repoPath, refreshBranches]);
+    if (!repoPath || !repoInfo?.isRepo) return;
+    void Promise.all([refreshCommits(), refreshBranches(), refreshProjectDefaultBranch()]);
+  }, [repoPath, repoInfo?.isRepo, refreshCommits, refreshBranches, refreshProjectDefaultBranch]);
 
   // ===== Memoized Context Value =====
   const value = useMemo<RepoContextValue>(() => ({
