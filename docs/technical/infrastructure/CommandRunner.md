@@ -68,8 +68,7 @@ pipes.
 
 A cancelled Git command also stops the programs that Git started, because one that
 continues could still change the project after the caller reported a failure. On
-Windows, `C:\Program Files\Git\cmd\git.exe` is a launcher, and the real `git.exe`
-runs below it. The runner ends each generation of processes through the Windows API
+Windows, the runner ends each generation of processes through the Windows API
 and waits up to 10 seconds in total for them to exit. It does not use `taskkill`,
 because starting a program can take many seconds on a busy computer. On macOS and
 Linux, the runner stops the process group.
@@ -78,6 +77,18 @@ Git cannot remove its `index.lock` when it is stopped. On Windows, the runner re
 the lock if a program held it open before the stop and no program holds it open
 afterwards. It keeps a lock that nobody held open, because it can belong to a Git
 command in a terminal that waits for its editor. On macOS and Linux, the lock stays.
+
+## Console on Windows
+
+The app has no console, so Windows would start a console host for each Git command.
+That takes about as long as a short Git command. `services/shared_console_windows.go`
+gives the app one hidden console before the first Git command, and Git and the
+programs that Git starts use it. The console comes from a short-lived Git command,
+because a console that the app creates itself would show a window first. This is
+the only Git command that starts outside the runner.
+
+Without a shared console, each Git command gets a hidden console of its own. Other
+programs always do.
 
 ## Child-process environment
 

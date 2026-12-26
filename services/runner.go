@@ -117,6 +117,7 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	cmd.Dir = workDir
 	cmd.SysProcAttr = hideWindowAttr()
 	if name == GitPath() || name == "git" {
+		cmd.SysProcAttr = gitWindowAttr()
 		r.cancelGitProcessTree(cmd)
 	}
 	cmd.Env = buildCommandEnv(name)
@@ -480,11 +481,15 @@ func buildCommandEnv(commandPath string) []string {
 
 		// Typical bundled layout:
 		//   <install>/git/cmd/git.exe
-		//   <install>/git/mingw64/bin/*.dll
+		//   <install>/git/mingw64/bin/git.exe and *.dll
 		if strings.EqualFold(filepath.Base(gitDir), "cmd") || strings.EqualFold(filepath.Base(gitDir), "bin") {
 			gitRoot := filepath.Dir(gitDir)
-			addDir(filepath.Join(gitRoot, "mingw64", "bin"))
-			addDir(filepath.Join(gitRoot, "clangarm64", "bin"))
+			if isGitSystemDir(gitRoot) {
+				gitRoot = filepath.Dir(gitRoot)
+			}
+			for _, system := range gitSystemDirs {
+				addDir(filepath.Join(gitRoot, system, "bin"))
+			}
 			addDir(filepath.Join(gitRoot, "usr", "bin"))
 		}
 	}
