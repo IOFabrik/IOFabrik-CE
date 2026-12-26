@@ -18,6 +18,18 @@ Keep Windows security protection enabled. If Windows blocks the installer,
 check that it came from the official release and review its digital signature
 in the file's Properties. Contact support if the signature is missing or invalid.
 
+## Prepare for ACD previews
+
+**Generate preview** and **Rebuild ACD** need these programs on the same computer:
+
+- Studio 5000 Logix Designer in the version of your project
+- Logix Designer SDK 2.01, activated
+- .NET 10 x64 runtime
+
+You can install them before or after IOFabrik. IOFabrik takes two Rockwell files
+from the SDK installation when you first generate a preview or rebuild an ACD.
+You do not need these programs to open a preview.
+
 ## Get updates
 
 Production Windows x64 builds check for stable releases at startup and every
@@ -25,6 +37,10 @@ six hours. To check manually, select the **App settings** gear at the bottom
 left, then select **Check for updates**.
 The update window shows download and verification progress. Choose
 **Restart & Apply** when the update is ready.
+
+An update from this window replaces only the application. If **Generate preview**
+then reports that the preview tools are missing or changed, download and run the
+latest installer.
 
 A skipped version is remembered until the application exits. Development builds
 and other platforms do not self-update. Older versions that use the retired

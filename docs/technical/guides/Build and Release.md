@@ -156,7 +156,8 @@ Related: [Development Setup](../../onboarding/Development%20Setup.md) | [Archite
 ## Offline Windows tools and storage
 
 Windows NSIS installers include regular MinGit and Git LFS, with
-support files and licenses. The installer does not include or download WebView2. The target
+support files and licenses. The x64 installer also includes
+[LDSDK Helper](#ldsdk-helper), without two Rockwell files. The installer does not include or download WebView2. The target
 machine must already have the WebView2 Runtime, which Windows 11 normally supplies.
 The standalone application executable is an update/development artifact, not a
 complete offline installation package.
@@ -190,10 +191,41 @@ A package includes one architecture; use the matching tools and application.
 The application never downloads missing tools; users repair an incomplete
 installation by rerunning the full installer.
 
+### LDSDK Helper
+
+`services/preview-helper-manifest.json` pins every helper file by SHA-256. The
+app checks these values before it starts the helper, and `prepare-windows-tools`
+checks the same file during the build. The build stops if a helper file is
+missing, extra, or different.
+
+Two pinned files have an `sdkPath`: `FtspAdapter.exe` and
+`RockwellAutomation.LogixDesigner.LogixProject.CSClient.dll`. They belong to
+Rockwell. Never put them in an installer, a release, or a download.
+`prepare-windows-tools` and `project.nsi` both reject them. The app copies them
+from the user's Logix Designer SDK, as described in
+[LDSDK helper protocol](../infrastructure/LDSDK%20Helper%20Protocol.md#runtime-and-packaging-boundary).
+
+To pin a new helper version:
+
+1. Build the helper from the merged commit of
+   [LDSDK-Service](https://github.com/IOFabrik/LDSDK-Service). The commit is part
+   of the version string in the files, so another commit gives other checksums.
+2. Update `services/preview-helper-manifest.json` with the new files. Keep an
+   `sdkPath` on each Rockwell file. If the SDK package changes, update `sdk` too.
+3. Create a ZIP archive that contains `THIRD-PARTY-NOTICES.txt` and a folder named
+   after the helper version. Leave out the Rockwell files.
+4. Publish the ZIP archive as an LDSDK-Service release asset.
+5. Update the `ldsdk` entry in `scripts/prepare-windows-tools/manifest.json`.
+
+To test an archive before you publish it, put it in `build/deps/.cache` and use
+`--offline`.
+
+### Storage
+
 The default Windows storage directory is `%LOCALAPPDATA%\IOFabrik`:
 
 - `app`: application and uninstaller. The installer also permits a custom path.
-- `tools\bin\git` and `tools\bin\lfs`: installer-managed tools.
+- `tools\bin\git`, `tools\bin\lfs`, and `tools\bin\ldsdk`: installer-managed tools.
 - `config`: app settings and `repositories` settings.
 - `logs`, `cache`, `integration`: diagnostics and working data.
 - `webview2`: browser profile data, not the WebView2 runtime itself.
@@ -213,7 +245,11 @@ folder; custom installation folders are not recursively removed. Uninstall remov
 application files and bundled tools. Settings, logs, cache, integration state, and
 browser data are retained unless the user selects **Remove user data**.
 
-Before distribution, disable networking in a clean Windows VM. Install and
+Before distribution, unpack the finished installer with 7-Zip and confirm that it
+contains neither Rockwell file. On a computer with the Logix Designer SDK, generate
+a preview.
+
+Also disable networking in a clean Windows VM. Install and
 launch the app, create a local project, save a change, and verify Git LFS
 initialization.
 Repeat with prior-version settings and with the optional data-removal uninstall

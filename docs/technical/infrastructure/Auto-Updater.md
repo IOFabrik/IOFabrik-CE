@@ -23,6 +23,9 @@ When a check finds a release, it calls `CheckAndInstall()`. Wails opens its
 update window, downloads the executable, verifies it and stages it. The user
 chooses **Restart & Apply** to replace the running version.
 
+The update does not replace Git, Git LFS, or LDSDK Helper. After an update that
+pins another helper version, previews require a run of the full installer.
+
 The **App settings** menu shows the current version and **Check for updates** on
 production Windows x64 builds. Wails' skip-version choice lasts only for the
 current session. No update preference is persisted in `AppSettings`.

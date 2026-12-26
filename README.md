@@ -35,7 +35,7 @@ You can save an `.ACD` file on its own. To let teammates inspect its logic witho
 
 **Generate preview** replaces the entire sibling folder. For example, generating a preview for `Pump.ACD` replaces everything in `Pump.preview/`, including manual edits. Keep other files outside that folder.
 
-Generation requires the [LDSDK helper](https://github.com/IOFabrik/LDSDK-Service), the .NET 10 x64 runtime, an activated Logix Designer SDK, and a compatible Studio 5000 Logix Designer installation on Windows x64. The [v0.0.1 installer](https://github.com/IOFabrik/IOFabrik-CE/releases/tag/v0.0.1) omits the helper. Opening a verified preview requires no SDK.
+Generation requires Windows x64, the .NET 10 x64 runtime, an activated Logix Designer SDK 2.01, and a compatible Studio 5000 Logix Designer installation. Installers after [v0.0.1](https://github.com/IOFabrik/IOFabrik-CE/releases/tag/v0.0.1) include the [LDSDK helper](https://github.com/IOFabrik/LDSDK-Service). IOFabrik takes two Rockwell files from your SDK installation, because it does not ship them. Opening a verified preview requires no SDK.
 
 ## Build from source
 
