@@ -52,7 +52,7 @@ type FileComparisonCapture struct {
 	Identity      string                   `json:"identity"`
 	OldRevision   ComparisonRevision       `json:"oldRevision"`
 	NewRevision   ComparisonRevision       `json:"newRevision"`
-	Files         []FileStatus             `json:"files"` // The changes that were needed to find the compared file.
+	Files         []FileStatus             `json:"files"`
 	FileDiff      RawDiffResult            `json:"fileDiff"`
 	HasError      bool                     `json:"hasError"`
 	Error         string                   `json:"error"`

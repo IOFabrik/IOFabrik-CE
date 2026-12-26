@@ -98,6 +98,7 @@ func (g *GitService) captureFileDirectly(ctx context.Context, repo string, reque
 	}
 	defer patches.closeLocalRead()
 	g.localLFSObjects, g.localLFSDependency = conversion.lfsObjects, fence.captureLFSInput
+	// Files stays empty: it lists the changes that were needed to find the compared file.
 	result := FileComparisonCapture{Files: []FileStatus{}}
 	if result.OldRevision, err = g.directRevision(ctx, repo, request.Path, old, conversion); err != nil {
 		return unanswered()

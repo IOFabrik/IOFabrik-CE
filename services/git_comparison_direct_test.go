@@ -81,6 +81,22 @@ func TestDirectComparisonAgreesWithGit(t *testing.T) {
 			writeComparisonFile(t, repo, name, after)
 			writeComparisonFile(t, repo, "Copy.L5X", before)
 		}}, false},
+		"file that Git no longer tracks": {project{before: before, change: func(t *testing.T, repo string) {
+			runGitCmd(t, repo, "rm", "--quiet", "--cached", name)
+			writeComparisonFile(t, repo, name, after)
+			writeComparisonFile(t, repo, "Copy.L5X", before)
+		}}, false},
+		"unfinished merge": {project{before: before, change: func(t *testing.T, repo string) {
+			runGitCmd(t, repo, "checkout", "--quiet", "-b", "other")
+			writeComparisonFile(t, repo, name, "other\n"+before)
+			runGitCmd(t, repo, "commit", "--quiet", "-am", "Other version")
+			runGitCmd(t, repo, "checkout", "--quiet", "-")
+			writeComparisonFile(t, repo, name, "current\n"+before)
+			runGitCmd(t, repo, "commit", "--quiet", "-am", "Current version")
+			if NewCommandRunner().RunGit(repo, "merge", "other").Success {
+				t.Fatal("the merge has no conflict")
+			}
+		}}, false},
 		"new file": {project{before: before, change: func(t *testing.T, repo string) {
 			writeComparisonFile(t, repo, name, after)
 		}, prepare: func(t *testing.T, repo string) {
