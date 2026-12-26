@@ -91,6 +91,9 @@ func preparePreviewHelper(root string) error {
 	}
 	var fromSDK []previewHelperFile
 	for _, file := range payload.Files {
+		if !previewWithin(root, filepath.Join(root, filepath.FromSlash(file.Path))) {
+			return fmt.Errorf("unsafe helper manifest")
+		}
 		err := verifyPreviewHelperFile(root, file)
 		if err != nil && file.SDKPath == "" {
 			return err
@@ -144,9 +147,6 @@ func readPreviewSDKFile(sdkPackage *zip.Reader, file previewHelperFile) ([]byte,
 
 func verifyPreviewHelperFile(root string, file previewHelperFile) error {
 	path := filepath.Join(root, filepath.FromSlash(file.Path))
-	if !previewWithin(root, path) {
-		return fmt.Errorf("unsafe helper manifest")
-	}
 	if err := previewPhysicalPath(path); err != nil {
 		return err
 	}

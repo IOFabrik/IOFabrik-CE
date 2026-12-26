@@ -97,6 +97,19 @@ func TestPreviewHelperTakesRockwellFilesFromTheSDK(t *testing.T) {
 	}
 }
 
+func TestPreviewHelperKeepsSDKFilesInsideItsFolder(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "helper")
+	installTestPreviewHelper(t, root)
+	installTestSDKPackage(t, map[string]string{"FtspAdapter/FtspAdapter.exe": "adapter bytes"})
+	previewHelperManifest = []byte(strings.Replace(string(previewHelperManifest), `"path":"FtspAdapter.exe"`, `"path":"../FtspAdapter.exe"`, 1))
+	if err := preparePreviewHelper(root); err == nil {
+		t.Fatal("unsafe path accepted")
+	}
+	if _, err := os.Stat(filepath.Join(root, "..", "FtspAdapter.exe")); !os.IsNotExist(err) {
+		t.Fatal("wrote outside the helper folder", err)
+	}
+}
+
 func TestPreviewHelperReportsMissingSDKFiles(t *testing.T) {
 	for name, content := range map[string]map[string]string{
 		"no package":      nil,
