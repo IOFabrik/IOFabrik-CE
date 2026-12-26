@@ -345,19 +345,6 @@ func (r *CommandRunner) RunGitWithStdin(repoPath string, stdinInput string, args
 	return r.RunWithStdin(repoPath, stdinInput, GitPath(), args...)
 }
 
-// MustRunGit runs a git command and returns an error if it fails
-func (r *CommandRunner) MustRunGit(repoPath string, args ...string) (string, error) {
-	result := r.RunGit(repoPath, args...)
-	if !result.Success {
-		errMsg := result.Stderr
-		if errMsg == "" {
-			errMsg = result.Error
-		}
-		return "", fmt.Errorf("git %v failed: %s", args, errMsg)
-	}
-	return result.Stdout, nil
-}
-
 // RunWithStdin executes a command with provided stdin input
 func (r *CommandRunner) RunWithStdin(workDir string, stdinInput string, name string, args ...string) CommandResult {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout(name, args))

@@ -30,7 +30,7 @@ func TestPreviewLinkedCacheAllowsOrdinaryMutations(t *testing.T) {
 	if result := NewGitService().CommitAll(root, "Save with linked cache"); !result.Success {
 		t.Fatalf("ordinary save blocked: %+v", result)
 	}
-	if result := NewGitService().CheckoutNewBranch(root, "linked-cache"); !result.Success {
+	if result := NewGitService().CreateBranchAndCheckout(root, "linked-cache"); !result.Success {
 		t.Fatalf("ordinary checkout blocked: %+v", result)
 	}
 
@@ -165,9 +165,8 @@ func TestPreviewRecoveryRemovesAbandonedWork(t *testing.T) {
 func TestPreviewCanStopBackgroundTasksDuringGeneration(t *testing.T) {
 	s, root, source := previewTestService(t)
 	settings := NewRepositorySettingsService()
-	ctx, cancel := context.WithCancel(context.Background())
+	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	settings.taskContexts[root] = ctx
 	settings.taskCancels[root] = cancel
 	settings.activeRepo = root
 	s.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) {
@@ -366,10 +365,10 @@ func TestPreviewUserOperationsDiscardPendingOutput(t *testing.T) {
 						t.Error(result)
 					}
 				case "switch-back":
-					if result := g.Checkout(root, "other"); !result.Success {
+					if result := g.CheckoutBranch(root, "other"); !result.Success {
 						t.Error(result)
 					}
-					if result := g.Checkout(root, branch); !result.Success {
+					if result := g.CheckoutBranch(root, branch); !result.Success {
 						t.Error(result)
 					}
 				case "delete-source":
@@ -455,7 +454,7 @@ func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
 			if result := NewGitService().CommitAll(root, "Save without preview recovery"); !result.Success {
 				t.Fatal(result)
 			}
-			if result := NewGitService().CheckoutNewBranch(root, "available"); !result.Success {
+			if result := NewGitService().CreateBranchAndCheckout(root, "available"); !result.Success {
 				t.Fatal(result)
 			}
 		})

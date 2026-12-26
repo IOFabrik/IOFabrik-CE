@@ -22,7 +22,7 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | **Merge without ACD** | Save a merge and keep the existing ACD | `IntegrationSessionService.ApplyLocalMergeReview()`, `IntegrationSessionService.FinishSession()` | The ACD is then marked **Out of date: rebuild needed**. |
 | **New Task** / **New Branch** | `git checkout -b <name>` | `GitService.CreateBranchAndCheckout()` | Create a new line of work |
 | **Switch Task** | `git checkout <branch>` | `GitService.CheckoutBranch()` | Move to a different line of work |
-| **Saved Work** | `git stash` | `GitService.StashPush()` | Temporarily set aside changes |
+| **Saved Work** | `git stash` | `GitService.StashAndSwitchBranch()` | Temporarily set aside changes |
 | **Connect to GitHub** | GitHub App device authorization | `GitHubService.AuthLoginStart()` | GitHub authentication |
 | **Create Change Request** | GitHub pull request API | `GitHubService.CreateChangeRequest()` | Submit a task for team review. See [Change Requests](Change%20Requests.md) |
 

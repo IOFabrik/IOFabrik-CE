@@ -9,6 +9,5 @@ export {
   type TabType, 
   generateTabId,
   getCachedTabState,
-  clearCachedTabState,
   clearAllTabStates,
 } from './useTabs';

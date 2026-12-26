@@ -12,11 +12,10 @@ Git commands use an operation-scoped credential helper for HTTPS on `github.com`
 
 ## Repositories
 
-- `RepoList` and `RepoListForOrg` page through repository results up to the requested limit.
+- `RepoList` pages through repository results up to the requested limit.
 - `RepoListAccessible` includes the signed-in user's owned, organization, and collaborator repositories from GitHub's authenticated catalog.
 - `ListUserOrganizations` lists organizations available to the signed-in user and app. It uses organization memberships for an OAuth App and installations for a GitHub App.
 - `CheckRepoNameExists` looks up a repository the user can see. GitHub checks name availability when the create request runs.
-- `RepoCreate` creates a repository with GitHub's REST API. It can also prepare a local copy.
 - `RepoCreateFromLocal` checks the working copy, creates an empty GitHub repository, and adds `origin`. Users confirm the first push in **Sync**.
 - `RepoClone` runs Git clone.
 

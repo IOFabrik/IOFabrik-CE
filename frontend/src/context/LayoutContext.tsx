@@ -62,11 +62,6 @@ interface LayoutContextValue {
   showChangeRequestPreviewFiles: boolean;
   setShowChangeRequestPreviewFiles: (show: boolean) => Promise<void>;
 
-  // Account dialog
-  accountDialogOpen: boolean;
-  setAccountDialogOpen: (open: boolean) => void;
-  openAccountDialog: () => void;
-  
   // Repository Settings
   selectedRepoSettingsCategory: string;
   setSelectedRepoSettingsCategory: (category: string) => void;
@@ -264,12 +259,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     _setSidebarCollapsed(false);
   }, [setActiveView]);
   
-  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
-
-  const openAccountDialog = useCallback(() => {
-    setAccountDialogOpen(true);
-  }, []);
-  
   // Repository settings category state (for repo-specific settings view)
   const [selectedRepoSettingsCategory, setSelectedRepoSettingsCategory] = useState('about');
   
@@ -464,9 +453,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     setShowChangeRequestPreviewFiles,
 
     // Account dialog
-    accountDialogOpen,
-    setAccountDialogOpen,
-    openAccountDialog,
     
     // Repository Settings
     selectedRepoSettingsCategory,
@@ -508,7 +494,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     developerModeEnabled,
     showChangeRequestPreviewFiles,
     setShowChangeRequestPreviewFiles,
-    accountDialogOpen,
     selectedRepoSettingsCategory,
     selectedWelcomeCategory,
     newProjectPrefillPath,
@@ -522,7 +507,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     closeLocalMergeReview,
     theme,
     setTheme,
-    openAccountDialog,
     setDeveloperModeEnabled,
     toggleSidebar,
   ]);

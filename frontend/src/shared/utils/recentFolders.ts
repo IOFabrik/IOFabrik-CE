@@ -11,9 +11,6 @@ import { readMigratedStorage } from './migratedStorage';
 const STORAGE_KEY = 'iofabrik-recent-folders';
 const MAX_RECENT = 5;
 
-// Export for UI components to use consistent limit
-export const MAX_RECENT_DISPLAY = MAX_RECENT;
-
 /**
  * Get the list of recent folders.
  * @returns Array of folder paths, most recent first.

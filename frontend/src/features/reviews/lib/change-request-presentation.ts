@@ -114,22 +114,6 @@ export function changeRequestFileSummaryText(files: GitHubChangeRequestFile[]): 
     : projectSummary;
 }
 
-export function changeRequestFileStatusLabel(status: string): string {
-  switch (status.toLowerCase()) {
-    case 'added':
-      return 'Added';
-    case 'removed':
-    case 'deleted':
-      return 'Removed';
-    case 'renamed':
-      return 'Renamed';
-    case 'copied':
-      return 'Copied';
-    default:
-      return 'Changed';
-  }
-}
-
 /**
  * Single source of user-facing recovery copy for every Change Request surface.
  * Views switch on the stable ErrorCode, never on backend error text.

@@ -34,7 +34,7 @@ frontend/src/
 │
 ├── shared/            # Cross-cutting reusables
 │   ├── constants/     # VIEWS, ICON_SIZES, FILE_STATUS, etc.
-│   ├── hooks/         # useWindowSize, useLoginTheme
+│   ├── hooks/         # useWindowSize
 │   ├── runtime/       # Browser utils, Wails event helpers
 │   ├── ui/            # shadcn-style Radix primitives
 │   └── utils/         # gitHelpers, path utils, misc

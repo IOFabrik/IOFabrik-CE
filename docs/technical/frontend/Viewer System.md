@@ -552,7 +552,7 @@ backend separately validates repository ownership. Root manifests, generated
 ### File viewers
 
 ```tsx
-import { registerViewer, getViewerForFile, unregisterViewer } from './registry/viewer-registry';
+import { registerViewer, getViewerForFile } from './registry/viewer-registry';
 
 // Register
 registerViewer({
@@ -566,9 +566,6 @@ registerViewer({
 // Lookup
 const viewer = getViewerForFile('project.custom');
 // Returns ViewerConfig with highest priority whose canHandle() returns true
-
-// Unregister (only non-builtIn)
-unregisterViewer('my-viewer');
 ```
 
 ### Diff viewers

@@ -469,7 +469,7 @@ func TestPreviewGenerationPrioritizesMutationsAndNormalExitWaits(t *testing.T) {
 	if result := NewCommandRunner().RunGit(root, "branch", "--show-current"); !result.Success {
 		t.Fatal("read-only branch query was blocked")
 	}
-	if result := NewGitService().CheckoutNewBranch(root, "during-generation"); !result.Success {
+	if result := NewGitService().CreateBranchAndCheckout(root, "during-generation"); !result.Success {
 		t.Fatalf("branch switch blocked by private conversion %+v", result)
 	}
 	closed := make(chan struct{})

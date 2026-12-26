@@ -527,7 +527,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 		}))
 		defer server.Close()
 		runGitCmd(t, f.local, "config", "lfs.url", server.URL)
-		if result := lfs.LFSFetch(f.local, "company", r.Files[0].Incoming.Ref); !result.Success {
+		if result := lfs.runner.RunGit(f.local, "lfs", "fetch", "company", r.Files[0].Incoming.Ref); !result.Success {
 			t.Fatal(result.Error)
 		}
 		if result := lfs.runner.RunGit(f.local, "lfs", "checkout"); result.Success || !strings.Contains(result.Error, "review") {

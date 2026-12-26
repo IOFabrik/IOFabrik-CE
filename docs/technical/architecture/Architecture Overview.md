@@ -66,7 +66,7 @@ The frontend separates shared state into these contexts:
 
 - [RepoContext](../frontend/Context%20Providers.md#repocontext) holds repository status, commits, diffs, branches, merge state, and stashes.
 - [LayoutContext](../frontend/Context%20Providers.md#layoutcontext) holds the active view, sidebar, theme, and explorer tabs.
-- [AuthContext](../frontend/Context%20Providers.md#authcontext) holds the Supabase session and coordinates sign-in, sign-out, and keychain persistence.
+- [AuthContext](../frontend/Context%20Providers.md#authcontext) holds a Supabase session stored by an earlier version, sign-out, and keychain persistence.
 - `IntegrationSessionContext` displays the current Sync or Restore review, including an interrupted save.
 
 ### 5. Event-driven sync

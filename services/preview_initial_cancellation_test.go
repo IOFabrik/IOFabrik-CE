@@ -37,11 +37,11 @@ func TestPreviewStartingActionsInvalidateInitialContext(t *testing.T) {
 					}
 					return
 				}
-				if result := NewGitService().CheckoutNewBranch(root, "during-validation"); !result.Success {
+				if result := NewGitService().CreateBranchAndCheckout(root, "during-validation"); !result.Success {
 					t.Fatal(result)
 				}
 				if action == "switch-away-and-back" {
-					if result := NewGitService().Checkout(root, branch); !result.Success {
+					if result := NewGitService().CheckoutBranch(root, branch); !result.Success {
 						t.Fatal(result)
 					}
 				}

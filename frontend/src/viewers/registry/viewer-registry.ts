@@ -171,26 +171,6 @@ export function registerViewer(config: ViewerConfig): void {
 }
 
 /**
- * Unregister a viewer by ID.
- * Cannot unregister built-in viewers.
- * 
- * @param id - The viewer ID to unregister
- * @returns true if viewer was removed, false if not found or built-in
- */
-export function unregisterViewer(id: string): boolean {
-  const index = viewers.findIndex(v => v.id === id);
-  if (index === -1) return false;
-  
-  if (viewers[index].builtIn) {
-    console.warn(`Cannot unregister built-in viewer: ${id}`);
-    return false;
-  }
-  
-  viewers.splice(index, 1);
-  return true;
-}
-
-/**
  * Find the first viewer that can handle a file.
  * Viewers are checked in priority order (highest first).
  * 

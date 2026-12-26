@@ -5,10 +5,8 @@ go 1.26.0
 require (
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/google/go-github/v93 v93.0.0
-	github.com/n7olkachev/imgdiff v1.0.2
 	github.com/wailsapp/wails/v3 v3.0.0-beta.16
 	github.com/zalando/go-keyring v0.2.6
-	golang.org/x/image v0.41.0
 	golang.org/x/sys v0.46.0
 )
 

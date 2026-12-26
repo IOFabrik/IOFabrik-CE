@@ -85,8 +85,6 @@ export const WELCOME_CATEGORIES: SettingsCategory[] = [
   { id: 'open-folder',     name: 'Open Folder',     description: 'Open an existing project folder' },
 ];
 
-export type WelcomeCategoryId = typeof WELCOME_CATEGORIES[number]['id'];
-
 // ============================================================================
 // PROJECT SETUP STATES (Phase 12)
 // Explicit project states derived from DetectRepo, Status, and GetRemotes.

@@ -102,7 +102,6 @@ func main() {
 			application.NewService(gitService),
 			application.NewService(lfsService),
 			application.NewService(githubService),
-			application.NewService(services.NewImageDiffService()),
 			application.NewService(settingsService),
 			application.NewService(fileSystemService),
 			application.NewService(fileDialogService),

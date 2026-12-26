@@ -244,27 +244,6 @@ func TestMoveToTrash_NonExistentPath(t *testing.T) {
 	}
 }
 
-func TestGetParentDirectory(t *testing.T) {
-	svc := NewFileSystemService()
-
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"/home/user/file.txt", "/home/user"},
-		{"/home/user/", "/home/user"},
-		{"/", "/"},
-		{"", ""},
-	}
-
-	for _, tt := range tests {
-		result := svc.GetParentDirectory(tt.input)
-		if result != tt.expected {
-			t.Errorf("GetParentDirectory(%q) = %q, expected %q", tt.input, result, tt.expected)
-		}
-	}
-}
-
 func TestListDirectory_FileSize(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "test-size-*")
 	if err != nil {
