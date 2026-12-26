@@ -1342,7 +1342,6 @@ const generateOperationId = useCallback((): string => {
         }
 
         showMessage('success', result.message || 'All changes discarded');
-        invalidateAllExplorerPreviews();
         clearSelection();
         await refreshAll();
         return true;
@@ -1353,7 +1352,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, invalidateAllExplorerPreviews, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
 
   // Rewind to last snapshot
   const rewindToLastSnapshot = useCallback(async (): Promise<boolean> => {

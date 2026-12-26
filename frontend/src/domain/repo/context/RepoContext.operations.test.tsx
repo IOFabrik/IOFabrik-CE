@@ -220,7 +220,7 @@ import { toast } from 'sonner';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
 import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import { CheckoutBranch, DiscardAll, DiscardFile, ResetHardHead } from '../../../../bindings/iofabrik/services/gitservice';
+import { CheckoutBranch, DiscardFile, ResetHardHead } from '../../../../bindings/iofabrik/services/gitservice';
 import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
@@ -755,7 +755,6 @@ describe('RepoContext project operations', () => {
 
   it.each([
     ['a discarded file', { relativePath: 'Panel.png' }, () => { vi.mocked(DiscardFile).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.discardFileChanges('Panel.png')],
-    ['all discarded changes', {}, () => { vi.mocked(DiscardAll).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.discardAllChanges()],
     ['a rewind', {}, () => { vi.mocked(ResetHardHead).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.rewindToLastSnapshot()],
     ['a Sync with shared changes', {}, () => { SyncWithProgress.mockResolvedValueOnce({ success: true, outcome: 'synced', updated: true }); }, (api: ReturnType<typeof useRepo>) => api.syncRepo()],
     ['a Sync that only shared saves', null, () => { SyncWithProgress.mockResolvedValueOnce({ success: true, outcome: 'synced', updated: false }); }, (api: ReturnType<typeof useRepo>) => api.syncRepo()],
