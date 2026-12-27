@@ -88,9 +88,6 @@ func (load comparisonLoad) capture(t *testing.T, git *GitService, repo string, r
 // Open one comparison with monitoring and return the Git commands that it started.
 func (load comparisonLoad) commands(t *testing.T, repo string) []string {
 	t.Helper()
-	// After a file is written again with the same content, the first Git diff updates
-	// the index. The watch sees that and checks once more. Update it here instead.
-	runGitCmd(t, repo, "status")
 	git, watcher := comparisonWatchACDServices(t)
 	trace := filepath.Join(t.TempDir(), "git-trace")
 	t.Setenv("GIT_TRACE", trace)
