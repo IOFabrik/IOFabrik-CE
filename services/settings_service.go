@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -164,16 +165,33 @@ func assign[T any](target *T, value *T) {
 }
 
 // updateAppSettings is the only way to change the settings file. It never
-// replaces a file that it could not read.
+// replaces a file that it could not read. It copies a damaged file first.
 func (s *SettingsService) updateAppSettings(change func(*AppSettings)) error {
 	s.appSettingsMu.Lock()
 	defer s.appSettingsMu.Unlock()
 	settings, err := s.readAppSettings()
+	var notJSON *json.SyntaxError
+	var wrongType *json.UnmarshalTypeError
+	if errors.As(err, &notJSON) || errors.As(err, &wrongType) {
+		err = s.copyDamagedSettings()
+	}
 	if err != nil {
 		return err
 	}
 	change(&settings)
 	return s.writeAppSettings(settings)
+}
+
+func (s *SettingsService) copyDamagedSettings() error {
+	path := filepath.Join(s.settingsDir, "settings.json")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil // The damaged file is in the old folder. Nothing writes there.
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path+".damaged", data, 0600)
 }
 
 func (s *SettingsService) writeAppSettings(settings AppSettings) error {

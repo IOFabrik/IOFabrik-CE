@@ -209,20 +209,36 @@ func TestFirstSettingsChangeKeepsValuesOfTheOldFolder(t *testing.T) {
 	}
 }
 
-func TestSettingsChangesKeepAFileThatCannotBeRead(t *testing.T) {
-	const damaged = `{"lastRepoPath":`
-	svc, path := settingsServiceIn(t, damaged)
-	for name, err := range map[string]error{
-		"change": svc.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)}),
-		"add":    svc.AddRecentFolder("/projects/a"),
-		"clear":  svc.ClearRecentFolders(),
+func TestSettingsChangesCopyADamagedFile(t *testing.T) {
+	for damaged, project := range map[string]string{
+		`{"lastRepoPath":`: "",
+		`{"lastRepoPath":"/projects/a","timelineHeight":"tall"}`: "/projects/a", // The other values are still usable.
 	} {
-		if err == nil {
-			t.Errorf("%s: expected an error", name)
+		svc, path := settingsServiceIn(t, damaged)
+		for range 2 { // The second change must not replace the copy.
+			if err := svc.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if content, err := os.ReadFile(path + ".damaged"); err != nil || string(content) != damaged {
+			t.Fatalf("the copy holds %q, %v", content, err)
+		}
+		if got := svc.GetAppSettings(); !got.ShowChangeRequestPreviewFiles || got.LastRepoPath != project {
+			t.Fatalf("settings after the change: %+v", got)
 		}
 	}
-	if content, err := os.ReadFile(path); err != nil || string(content) != damaged {
-		t.Fatalf("the file changed: %q, %v", content, err)
+}
+
+func TestSettingsChangesKeepAFileThatCannotBeRead(t *testing.T) {
+	svc, path := settingsServiceIn(t, "")
+	if err := os.Mkdir(path, 0o755); err != nil { // Reading a folder fails on every system.
+		t.Fatal(err)
+	}
+	if err := svc.UpdateAppSettings(AppSettingsChange{ShowChangeRequestPreviewFiles: new(true)}); err == nil {
+		t.Fatal("expected an error")
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Fatalf("the path changed: %v, %v", info, err)
 	}
 }
 

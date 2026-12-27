@@ -32,7 +32,7 @@ type AppSettings struct {
 }
 ```
 
-A caller sends only the values that it changes. The service reads the file, applies them and writes the file under one lock, so a change that arrives late cannot undo a newer one. If the service cannot read the file, it returns an error and leaves the file as it is.
+A caller sends only the values that it changes. The service reads the file, applies them and writes the file under one lock, so a change that arrives late cannot undo a newer one. If the file is damaged, the service copies it to `settings.json.damaged` and keeps the values that it can still read. If it cannot read the file at all, it returns an error and leaves the file as it is.
 
 | Method | Purpose |
 |--------|---------|
