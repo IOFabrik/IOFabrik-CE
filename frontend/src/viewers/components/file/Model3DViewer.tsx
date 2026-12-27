@@ -62,9 +62,9 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
       } catch {
         // Viewer may already be destroyed or DOM detached — safe to ignore
       }
-      // The library leaves its canvas in the page, where it would cover the next view.
-      viewerRef.current.canvas.remove();
       viewerRef.current = null;
+      // The library leaves its canvas in the page, where it would cover the next view.
+      containerRef.current?.replaceChildren();
     }
   }, []);
 

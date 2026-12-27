@@ -13,8 +13,7 @@ vi.mock('../../../shared/runtime/events', () => ({
 // Like the library, a destroyed view leaves its canvas in the page.
 vi.mock('online-3d-viewer', () => ({
   EmbeddedViewer: class {
-    canvas = document.createElement('canvas');
-    constructor(parent: HTMLElement) { parent.appendChild(this.canvas); }
+    constructor(parent: HTMLElement) { parent.appendChild(document.createElement('canvas')); }
     LoadModelFromFileList() {}
     Resize() {}
     Destroy() {}
