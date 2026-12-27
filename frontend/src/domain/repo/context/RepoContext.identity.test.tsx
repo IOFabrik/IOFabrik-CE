@@ -861,8 +861,12 @@ describe('RepoContext identity and GitHub authentication', () => {
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    GetPresetPatterns.mockResolvedValue([{ pattern: '*.acd' }, { pattern: '*.pdf' }]);
     await act(async () => { expect((await api.createProject({ path: '/tmp/project', remote: { skip: true } })).success).toBe(false); });
     await act(async () => { expect((await api.createProject({ path: '/tmp/project', remote: { skip: true } })).success).toBe(true); });
+    // One command for all file types: each start of Git LFS is slow on Windows.
+    expect(TrackPattern).toHaveBeenLastCalledWith('/tmp/project', '*.acd', '*.pdf');
+    expect(TrackPattern).toHaveBeenCalledTimes(InitializeLFS.mock.calls.length);
     expect(CommitAll).toHaveBeenCalledTimes(1);
     expect(WriteRepoLocalConfig).toHaveBeenCalledTimes(1);
   });

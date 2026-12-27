@@ -222,11 +222,11 @@ export function LFSUnlock(repoPath: string, filePath: string, force: boolean): $
 }
 
 /**
- * TrackPattern adds a file pattern to be tracked by Git LFS
- * Runs: git lfs track "<pattern>"
+ * TrackPattern adds file patterns to be tracked by Git LFS
+ * Runs: git lfs track "<pattern>"... once, because each start of Git LFS is slow on Windows
  */
-export function TrackPattern(repoPath: string, pattern: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2804154948, repoPath, pattern).then(($result: any) => {
+export function TrackPattern(repoPath: string, ...patterns: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2804154948, repoPath, patterns).then(($result: any) => {
         return $$createType8($result);
     });
 }
