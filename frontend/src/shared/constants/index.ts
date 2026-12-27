@@ -94,8 +94,7 @@ export type WelcomeCategoryId = typeof WELCOME_CATEGORIES[number]['id'];
 // ============================================================================
 
 export const PROJECT_STATES = {
-  EMPTY_UNTRACKED: 'empty-untracked',
-  HAS_FILES_UNTRACKED: 'has-files-untracked',
+  UNTRACKED: 'untracked',
   TRACKED_NO_REMOTE: 'tracked-no-remote',
   TRACKED_WITH_REMOTE: 'tracked-with-remote',
   JUST_CREATED: 'just-created',
@@ -112,16 +111,10 @@ export interface ProjectStateConfig {
 }
 
 export const PROJECT_STATE_CONFIGS: Record<ProjectState, ProjectStateConfig> = {
-  [PROJECT_STATES.EMPTY_UNTRACKED]: {
-    id: PROJECT_STATES.EMPTY_UNTRACKED,
-    title: 'Empty folder',
-    subtitle: 'This folder is empty and not tracked. Start a new project?',
-    actionLabel: 'Enable Version Control',
-  },
-  [PROJECT_STATES.HAS_FILES_UNTRACKED]: {
-    id: PROJECT_STATES.HAS_FILES_UNTRACKED,
-    title: 'Files found',
-    subtitle: 'Files found but not tracked by Git. Enable version control?',
+  [PROJECT_STATES.UNTRACKED]: {
+    id: PROJECT_STATES.UNTRACKED,
+    title: 'Folder not tracked yet',
+    subtitle: 'Enable version control to save versions of its files.',
     actionLabel: 'Enable Version Control',
   },
   [PROJECT_STATES.TRACKED_NO_REMOTE]: {
