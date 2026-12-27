@@ -27,7 +27,17 @@ var (
 	attachConsole         = kernel32.NewProc("AttachConsole")
 	freeConsole           = kernel32.NewProc("FreeConsole")
 	getConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
+	setConsoleCtrlHandler = kernel32.NewProc("SetConsoleCtrlHandler")
 )
+
+// Ctrl+C goes to every program of a console, and Wails ends the app for it. If a
+// hook sends Ctrl+C or Ctrl+Break, the app must keep running.
+var ignoreInterrupts = windows.NewCallback(func(event uint32) uintptr {
+	if event == windows.CTRL_C_EVENT || event == windows.CTRL_BREAK_EVENT {
+		return 1
+	}
+	return 0
+})
 
 // gitWindowAttr starts Git without a visible window.
 func gitWindowAttr() *syscall.SysProcAttr {
@@ -84,6 +94,7 @@ func takeHiddenConsole() error {
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		joined, _, err := attachConsole.Call(uintptr(holder.Process.Pid))
 		if joined != 0 {
+			_, _, _ = setConsoleCtrlHandler.Call(ignoreInterrupts, 1) // Joining a console can remove earlier handlers.
 			return nil
 		}
 		if time.Now().After(deadline) { // The command has no console until it has started.

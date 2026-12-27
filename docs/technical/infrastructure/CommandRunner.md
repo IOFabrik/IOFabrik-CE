@@ -87,6 +87,7 @@ programs that Git starts use it. The console comes from a short-lived Git comman
 because a console that the app creates itself would show a window first. This is
 the only Git command that starts outside the runner.
 
+If a hook sends Ctrl+C or Ctrl+Break to its whole console, the app ignores it.
 Without a shared console, each Git command gets a hidden console of its own. Other
 programs always do.
 

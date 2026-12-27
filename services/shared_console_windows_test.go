@@ -4,11 +4,14 @@ package services
 
 import (
 	"context"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -134,6 +137,27 @@ func TestGitStillRunsAfterItsConsoleHostEnds(t *testing.T) {
 	}
 	if result := runner.Run("", GitPath(), "--version"); !result.Success {
 		t.Fatalf("after the second host ended: %+v", result)
+	}
+}
+
+func TestInterruptFromAHookDoesNotReachTheApp(t *testing.T) {
+	leaveConsole(t)
+	received := make(chan os.Signal, 2)
+	signal.Notify(received, os.Interrupt) // As Wails does.
+	defer signal.Stop(received)
+	if result := NewCommandRunner().Run("", GitPath(), "--version"); !result.Success {
+		t.Fatal(result)
+	}
+	const everyProgramOfTheConsole = 0
+	for _, event := range []uint32{windows.CTRL_C_EVENT, windows.CTRL_BREAK_EVENT} {
+		if err := windows.GenerateConsoleCtrlEvent(event, everyProgramOfTheConsole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case got := <-received:
+		t.Fatal("the app received", got)
+	case <-time.After(2 * time.Second):
 	}
 }
 
