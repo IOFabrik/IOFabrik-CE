@@ -845,7 +845,8 @@ func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationR
 		args    []string
 		problem string
 	}{
-		{[]string{"gc", "--auto"}, "the cleanup failed"},
+		// In the background, the cleanup would still hold the lock files that the next steps need.
+		{[]string{"-c", "gc.autoDetach=false", "gc", "--auto"}, "the cleanup failed"},
 		{[]string{"repack", "-A", "-d"}, "saved versions could not be repacked"},
 		{[]string{"prune", "--expire=2.weeks.ago"}, "old unused data could not be removed"},
 		{[]string{"commit-graph", "write", "--reachable"}, "the history index could not be updated"},
