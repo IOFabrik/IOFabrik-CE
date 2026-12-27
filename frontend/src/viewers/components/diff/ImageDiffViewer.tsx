@@ -42,7 +42,7 @@ import {
 import { onEvent } from '../../../shared/runtime/events';
 
 import { ICON_SIZES } from '../../../shared/constants';
-import { ImageDiffResult } from '../../../../bindings/iofabrik/services/models';
+import type { ImageDiffResult } from './image-diff-result';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from '../file/image-utils';
 import { getPathFileName } from '../shared/path-utils';
 import type { BinarySidePayload, DiffSide } from '../../registry/diff-registry';
@@ -785,8 +785,7 @@ function ImageDiffViewer({
 
         const comparison = comparePages(oldRaster?.imageData ?? null, newRaster?.imageData ?? null);
         const status = !oldPayload ? 'added' : !newPayload ? 'deleted' : 'modified';
-        const computedResult = new ImageDiffResult({
-          success: true,
+        const computedResult: ImageDiffResult = {
           oldImage: stripDataUrlPrefix(comparison.oldDataUrl),
           newImage: stripDataUrlPrefix(comparison.newDataUrl),
           diffImage: stripDataUrlPrefix(comparison.diffDataUrl),
@@ -801,7 +800,7 @@ function ImageDiffViewer({
           totalPixels: comparison.totalPixels,
           isEqual: status === 'modified' ? comparison.isEqual : false,
           status,
-        });
+        };
 
         // The rendered PNGs can be much larger than their source images.
         const renderedBytes = estimateBinarySize(computedResult.oldImage) + estimateBinarySize(computedResult.newImage)
