@@ -17,9 +17,9 @@ func TestPreviewStartingActionsInvalidateInitialContext(t *testing.T) {
 			runGitCmd(t, root, "commit", "-m", "Initial project")
 			branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
 			writeActionFile(t, root, "Controller.preview/notes.txt", []byte("previous preview notes"))
-			if action == "switch-away-and-back" {
+			if action != "discard" { // The app switches branches only when everything is saved.
 				runGitCmd(t, root, "add", ".")
-				runGitCmd(t, root, "commit", "-m", "Save preview before switching back")
+				runGitCmd(t, root, "commit", "-m", "Save preview before switching")
 			}
 			helperRan := false
 			helper := s.runHelper
