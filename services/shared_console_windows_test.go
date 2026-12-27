@@ -76,14 +76,11 @@ func TestGitAndItsProgramsShareOneHiddenConsole(t *testing.T) {
 				break
 			}
 		}
-		attached := consolePrograms(t)
 		if len(tree) < 3 {
 			t.Errorf("found only %d programs of the alias", len(tree))
 		}
 		for id, process := range tree {
-			if !slices.Contains(attached, id) {
-				t.Errorf("program %d has a console of its own", id)
-			}
+			waitForConsole(t, id, process.handle)
 			_ = windows.CloseHandle(process.handle)
 		}
 		for window := range visibleWindows() {
@@ -105,6 +102,30 @@ func TestGitAndItsProgramsShareOneHiddenConsole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// waitForConsole checks that a running program uses the console of this test. A
+// new program joins its console only after Windows has loaded it.
+func waitForConsole(t *testing.T, id uint32, process windows.Handle) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !slices.Contains(consolePrograms(t), id); time.Sleep(5 * time.Millisecond) {
+		if ended, _ := windows.WaitForSingleObject(process, 0); ended == windows.WAIT_OBJECT_0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("%s has a console of its own", programName(process))
+			return
+		}
+	}
+}
+
+func programName(process windows.Handle) string {
+	name := make([]uint16, windows.MAX_PATH)
+	size := uint32(len(name))
+	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {
+		return err.Error()
+	}
+	return windows.UTF16ToString(name[:size])
 }
 
 func removeReady(repo string) error {
