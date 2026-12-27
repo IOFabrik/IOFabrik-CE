@@ -549,7 +549,7 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 }
 
 func (g *GitService) captureFileComparison(ctx context.Context, repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
-	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, comparisonTimeout)
 	defer cancel()
 	read, readErr := g.forLocalRead(ctx, repoPath)
 	if readErr != nil {
