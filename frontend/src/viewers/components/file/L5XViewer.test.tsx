@@ -378,7 +378,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it.each(['Local tags', 'Parameters'])('retains %s ownership and cached tabs across rename, reorder and removal', async label => {
-    queueSuccessfulRead(['v1', 'v2', 'v3']);
+    queueSuccessfulRead(['v1', 'v2', 'v2', 'v3']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = declarationController(version);
       if (version !== 'v1') {
@@ -406,7 +406,8 @@ describe('L5XViewer refresh behavior', () => {
     mounted.unmount();
     render(<L5XViewer filePath={path} />);
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
-    expect(readTextFileMock).toHaveBeenCalledTimes(2);
+    expect(readTextFileMock).toHaveBeenCalledTimes(3);
+    expect(controllerResultMock).toHaveBeenCalledTimes(2); // The same text is not parsed again.
     const count = mainTabs().getAllByRole('tab').length;
     clickEntry('Renamed');
     fireEvent.click(metadataView('Renamed').getByRole('button', { name: `Open ${label}: 1` }));
@@ -618,7 +619,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it.each([false, true])('retains an observed unique rename before a later UID collision, cached remount: %s', async remount => {
-    queueSuccessfulRead(['v1', 'v2', 'v3']);
+    queueSuccessfulRead(['v1', 'v2', ...(remount ? ['v2'] : []), 'v3']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = metadataController(version);
       const original = { ...data.programs[0], name: version === 'v1' ? 'Original' : 'Renamed', uid: '10',
@@ -691,7 +692,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it('deduplicates surviving duplicate-UID views after refresh and a cached viewer remount', async () => {
-    queueSuccessfulRead(['v1', 'v2']);
+    queueSuccessfulRead(['v1', 'v2', 'v2']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = metadataController(version);
       data.programs = ['DuplicateB', ...(version === 'v1' ? ['DuplicateA'] : [])]
@@ -939,7 +940,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it('retains datatype view selection through navigation, refresh and cached remount, then resets after closing', async () => {
-    queueSuccessfulRead(['v1', 'v2']);
+    queueSuccessfulRead(['v1', 'v2', 'v2']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = metadataController(version);
       data.dataTypeCatalog[0].description = `Description ${version}`;
