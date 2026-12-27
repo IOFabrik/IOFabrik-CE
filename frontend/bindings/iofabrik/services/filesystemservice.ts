@@ -24,13 +24,6 @@ export function CopyToClipboard(text: string): $CancellablePromise<$models.OpenF
 }
 
 /**
- * GetParentDirectory returns the parent directory of the given path
- */
-export function GetParentDirectory(path: string): $CancellablePromise<string> {
-    return $Call.ByID(1264526770, path);
-}
-
-/**
  * GetWorkingCopyACDPreviewRevision checks metadata without opening or hashing file contents.
  */
 export function GetWorkingCopyACDPreviewRevision(projectPath: string, acdPath: string): $CancellablePromise<string> {

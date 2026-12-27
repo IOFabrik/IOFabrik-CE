@@ -30,21 +30,11 @@ export function ExportLogs(): $CancellablePromise<string> {
 }
 
 /**
- * GetLogByID retrieves a single log entry by its unique ID.
- * Returns nil if not found.
- */
-export function GetLogByID(id: number): $CancellablePromise<$models.LogEntry | null> {
-    return $Call.ByID(1822498997, id).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
-/**
  * GetLogs returns log entries matching the given filter.
  */
 export function GetLogs(filter: $models.LogFilter): $CancellablePromise<$models.LogEntry[]> {
     return $Call.ByID(93718270, filter).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType1($result);
     });
 }
 
@@ -53,7 +43,7 @@ export function GetLogs(filter: $models.LogFilter): $CancellablePromise<$models.
  */
 export function GetStats(): $CancellablePromise<$models.DebugStats> {
     return $Call.ByID(3674238164).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType2($result);
     });
 }
 
@@ -73,6 +63,5 @@ export function SetEnabled(enabled: boolean): $CancellablePromise<void> {
 
 // Private type creation functions
 const $$createType0 = $models.LogEntry.createFrom;
-const $$createType1 = $Create.Nullable($$createType0);
-const $$createType2 = $Create.Array($$createType0);
-const $$createType3 = $models.DebugStats.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $models.DebugStats.createFrom;

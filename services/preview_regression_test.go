@@ -165,7 +165,7 @@ func TestPreviewRecoveryRemovesAbandonedWork(t *testing.T) {
 func TestPreviewCanStopBackgroundTasksDuringGeneration(t *testing.T) {
 	s, root, source := previewTestService(t)
 	settings := NewRepositorySettingsService()
-	_, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	settings.taskCancels[root] = cancel
 	settings.activeRepo = root

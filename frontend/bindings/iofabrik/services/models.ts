@@ -2998,75 +2998,6 @@ export class GitHubRepo {
 }
 
 /**
- * GitHubRepoCreateOptions contains options for creating a new repository
- */
-export class GitHubRepoCreateOptions {
-    "name": string;
-    "description"?: string;
-    "private": boolean;
-
-    /**
-     * Clone the repo after creation
-     */
-    "clone": boolean;
-
-    /**
-     * Path to clone to (if Clone is true)
-     */
-    "clonePath": string;
-
-    /**
-     * Initialize with README
-     */
-    "addReadme": boolean;
-
-    /**
-     * .gitignore template name
-     */
-    "gitIgnore": string;
-
-    /**
-     * License template name
-     */
-    "license": string;
-
-    /** Creates a new GitHubRepoCreateOptions instance. */
-    constructor($$source: Partial<GitHubRepoCreateOptions> = {}) {
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("private" in $$source)) {
-            this["private"] = false;
-        }
-        if (!("clone" in $$source)) {
-            this["clone"] = false;
-        }
-        if (!("clonePath" in $$source)) {
-            this["clonePath"] = "";
-        }
-        if (!("addReadme" in $$source)) {
-            this["addReadme"] = false;
-        }
-        if (!("gitIgnore" in $$source)) {
-            this["gitIgnore"] = "";
-        }
-        if (!("license" in $$source)) {
-            this["license"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new GitHubRepoCreateOptions instance from a string or object.
-     */
-    static createFrom($$source: any = {}): GitHubRepoCreateOptions {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new GitHubRepoCreateOptions($$parsedSource as Partial<GitHubRepoCreateOptions>);
-    }
-}
-
-/**
  * GitHubRepoCreateResult represents the result of creating a repository
  */
 export class GitHubRepoCreateResult {
@@ -3309,115 +3240,6 @@ export class GraphCommit {
 }
 
 /**
- * ImageDiffResult contains the result of comparing two image versions.
- */
-export class ImageDiffResult {
-    "success": boolean;
-    "error"?: string;
-
-    /**
-     * Base64-encoded images (data only, no data: URL prefix)
-     * Image at old revision
-     */
-    "oldImage"?: string;
-
-    /**
-     * Image at new revision (or working tree)
-     */
-    "newImage"?: string;
-
-    /**
-     * imgdiff output highlighting pixel changes
-     */
-    "diffImage"?: string;
-
-    /**
-     * MIME type for the original images (based on file extension)
-     */
-    "mimeType": string;
-
-    /**
-     * Metadata
-     */
-    "oldWidth": number;
-    "oldHeight": number;
-    "newWidth": number;
-    "newHeight": number;
-
-    /**
-     * Bytes of raw image data
-     */
-    "oldSize": number;
-
-    /**
-     * Bytes of raw image data
-     */
-    "newSize": number;
-
-    /**
-     * Diff statistics from imgdiff
-     */
-    "diffPixelCount": number;
-    "totalPixels": number;
-    "isEqual": boolean;
-
-    /**
-     * Status: "added", "modified", "deleted"
-     */
-    "status": string;
-
-    /** Creates a new ImageDiffResult instance. */
-    constructor($$source: Partial<ImageDiffResult> = {}) {
-        if (!("success" in $$source)) {
-            this["success"] = false;
-        }
-        if (!("mimeType" in $$source)) {
-            this["mimeType"] = "";
-        }
-        if (!("oldWidth" in $$source)) {
-            this["oldWidth"] = 0;
-        }
-        if (!("oldHeight" in $$source)) {
-            this["oldHeight"] = 0;
-        }
-        if (!("newWidth" in $$source)) {
-            this["newWidth"] = 0;
-        }
-        if (!("newHeight" in $$source)) {
-            this["newHeight"] = 0;
-        }
-        if (!("oldSize" in $$source)) {
-            this["oldSize"] = 0;
-        }
-        if (!("newSize" in $$source)) {
-            this["newSize"] = 0;
-        }
-        if (!("diffPixelCount" in $$source)) {
-            this["diffPixelCount"] = 0;
-        }
-        if (!("totalPixels" in $$source)) {
-            this["totalPixels"] = 0;
-        }
-        if (!("isEqual" in $$source)) {
-            this["isEqual"] = false;
-        }
-        if (!("status" in $$source)) {
-            this["status"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ImageDiffResult instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ImageDiffResult {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ImageDiffResult($$parsedSource as Partial<ImageDiffResult>);
-    }
-}
-
-/**
  * IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
  */
 export class IntegrationSessionSnapshot {
@@ -3534,54 +3356,6 @@ export class LDSDKFeatures {
     static createFrom($$source: any = {}): LDSDKFeatures {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new LDSDKFeatures($$parsedSource as Partial<LDSDKFeatures>);
-    }
-}
-
-/**
- * LFSFileStatus represents the LFS status of a file
- */
-export class LFSFileStatus {
-    "path": string;
-
-    /**
-     * "lfs" for LFS-tracked, "git" for regular
-     */
-    "status": string;
-
-    /**
-     * Human-readable size
-     */
-    "size": string;
-
-    /**
-     * True if file is uploaded to remote
-     */
-    "uploaded": boolean;
-
-    /** Creates a new LFSFileStatus instance. */
-    constructor($$source: Partial<LFSFileStatus> = {}) {
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("status" in $$source)) {
-            this["status"] = "";
-        }
-        if (!("size" in $$source)) {
-            this["size"] = "";
-        }
-        if (!("uploaded" in $$source)) {
-            this["uploaded"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LFSFileStatus instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LFSFileStatus {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LFSFileStatus($$parsedSource as Partial<LFSFileStatus>);
     }
 }
 
@@ -4892,46 +4666,6 @@ export class RecoveryDiagnostics {
 }
 
 /**
- * ReflogEntry represents an entry from git reflog
- */
-export class ReflogEntry {
-    "hash": string;
-    "shortHash": string;
-    "action": string;
-    "message": string;
-    "timestamp": string;
-
-    /** Creates a new ReflogEntry instance. */
-    constructor($$source: Partial<ReflogEntry> = {}) {
-        if (!("hash" in $$source)) {
-            this["hash"] = "";
-        }
-        if (!("shortHash" in $$source)) {
-            this["shortHash"] = "";
-        }
-        if (!("action" in $$source)) {
-            this["action"] = "";
-        }
-        if (!("message" in $$source)) {
-            this["message"] = "";
-        }
-        if (!("timestamp" in $$source)) {
-            this["timestamp"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ReflogEntry instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ReflogEntry {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ReflogEntry($$parsedSource as Partial<ReflogEntry>);
-    }
-}
-
-/**
  * RemoteBranch represents a branch advertised by the origin remote.
  * Change Requests use this type exclusively rather than local remote-tracking refs.
  */
@@ -5339,54 +5073,6 @@ export class SessionReviewFile {
     }
 }
 
-/**
- * StashEntry represents a single stash entry
- */
-export class StashEntry {
-    "index": number;
-
-    /**
-     * e.g., "stash@{0}"
-     */
-    "name": string;
-
-    /**
-     * Stash message
-     */
-    "message": string;
-
-    /**
-     * Branch the stash was created on
-     */
-    "branch": string;
-
-    /** Creates a new StashEntry instance. */
-    constructor($$source: Partial<StashEntry> = {}) {
-        if (!("index" in $$source)) {
-            this["index"] = 0;
-        }
-        if (!("name" in $$source)) {
-            this["name"] = "";
-        }
-        if (!("message" in $$source)) {
-            this["message"] = "";
-        }
-        if (!("branch" in $$source)) {
-            this["branch"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new StashEntry instance from a string or object.
-     */
-    static createFrom($$source: any = {}): StashEntry {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new StashEntry($$parsedSource as Partial<StashEntry>);
-    }
-}
-
 export class SyncPreview {
     "branch": string;
     "destination": string;
@@ -5493,49 +5179,6 @@ export class TrackedPattern {
     static createFrom($$source: any = {}): TrackedPattern {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new TrackedPattern($$parsedSource as Partial<TrackedPattern>);
-    }
-}
-
-/**
- * UntrackedLargeFile describes a single untracked file that exceeds a size threshold.
- */
-export class UntrackedLargeFile {
-    /**
-     * Relative to repo root
-     */
-    "path": string;
-
-    /**
-     * Size in bytes
-     */
-    "size": number;
-
-    /**
-     * True if content detected as non-text
-     */
-    "isBinary": boolean;
-
-    /** Creates a new UntrackedLargeFile instance. */
-    constructor($$source: Partial<UntrackedLargeFile> = {}) {
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("size" in $$source)) {
-            this["size"] = 0;
-        }
-        if (!("isBinary" in $$source)) {
-            this["isBinary"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new UntrackedLargeFile instance from a string or object.
-     */
-    static createFrom($$source: any = {}): UntrackedLargeFile {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new UntrackedLargeFile($$parsedSource as Partial<UntrackedLargeFile>);
     }
 }
 
