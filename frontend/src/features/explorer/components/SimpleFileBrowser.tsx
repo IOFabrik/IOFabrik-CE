@@ -1448,7 +1448,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
   const integration = useIntegrationSession();
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady } = useRepo();
+  const { repoInfo, repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady } = useRepo();
   const operationInProgress = integration.isSaveBlocked || busy;
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
@@ -1479,7 +1479,8 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   
   const { openExplorerTab } = useLayout();
 
-  const { files: lfsFiles, locks } = useProjectLfs(repoPath, getRelativePathFromRoot(currentPath, repoPath), repoStatus, lockRefreshKey);
+  // Outside a project, "git lfs locks" would create an "lfs" folder among the user's files.
+  const { files: lfsFiles, locks } = useProjectLfs(repoInfo?.isRepo ? repoPath : null, getRelativePathFromRoot(currentPath, repoPath), repoStatus, lockRefreshKey);
 
   // Reset current path when repo changes
   useEffect(() => {

@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   outOfDateACDs: [] as Array<{ project: string; files: string[] }>,
   rebuildACD: vi.fn(),
   repoPath: '/projects/Line.1',
+  isRepo: true,
   initialProjectData: null as InitialProjectData | null,
   projectWatcherReady: false,
   openExternalUrl: vi.fn(),
@@ -63,7 +64,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 
 vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ isSaveBlocked: mocks.reviewPending }) }));
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ projectDefaultBranch: { effectiveBranch: 'trunk' }, repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs, rebuildACD: mocks.rebuildACD }),
+  useRepo: () => ({ projectDefaultBranch: { effectiveBranch: 'trunk' }, repoPath: mocks.repoPath, repoInfo: { isRepo: mocks.isRepo }, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled, outOfDateACDs: mocks.outOfDateACDs, rebuildACD: mocks.rebuildACD }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -139,6 +140,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout
     mocks.previewNotification = null;
     mocks.ldsdkEnabled = true;
     mocks.repoPath = '/projects/Line.1';
+    mocks.isRepo = true;
     mocks.initialProjectData = null;
     mocks.projectWatcherReady = false;
     mocks.generatePreview.mockResolvedValue(true);
@@ -416,6 +418,13 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout
       expect(mocks.lfsLsFiles).toHaveBeenCalledOnce();
       fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
       await waitFor(() => expect(mocks.lfsLocks).toHaveBeenCalledTimes(2));
+    });
+
+    it('does not ask in a folder without version control', async () => {
+      mocks.isRepo = false;
+      await renderBrowser('list', [fileEntry('Plant.ACD')]);
+      expect(mocks.lfsLocks).not.toHaveBeenCalled();
+      expect(mocks.lfsLsFiles).not.toHaveBeenCalled();
     });
 
     it('keeps the last locks when a read fails, and asks again', async () => {
