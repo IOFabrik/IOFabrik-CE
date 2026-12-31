@@ -280,7 +280,7 @@ func TestCaptureFileComparison_ShallowParentIsUnavailable(t *testing.T) {
 }
 
 func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
-	for _, operation := range []string{"clean guard", "stash", "switch"} {
+	for _, operation := range []string{"clean guard", "switch"} {
 		t.Run(operation, func(t *testing.T) {
 			repo := createTestRepo(t)
 			defer cleanupTestRepo(t, repo)
@@ -304,10 +304,6 @@ func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
 			case "clean guard":
 				if svc.requireCleanWorkingTree(repo) == nil {
 					t.Fatal("mutation guard ignored the index")
-				}
-			case "stash":
-				if result := svc.StashPush(repo, "keep index"); !result.Success {
-					t.Fatal("stash ignored the index")
 				}
 			case "switch":
 				if result := svc.StashAndSwitchBranch(repo, "other", false); result.Success {

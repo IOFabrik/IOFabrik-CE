@@ -51,7 +51,6 @@ func TestRepositorySettingsService_SaveAndGetSettings(t *testing.T) {
 		settingsDir:  tempDir,
 		taskStatuses: make(map[BackgroundTaskType]*BackgroundTaskStatus),
 		taskCancels:  make(map[string]context.CancelFunc),
-		taskContexts: make(map[string]context.Context),
 	}
 
 	repoPath := "/tmp/test-repo"
@@ -92,7 +91,6 @@ func TestRepositorySettingsService_UpdateBackgroundTask(t *testing.T) {
 		settingsDir:  tempDir,
 		taskStatuses: make(map[BackgroundTaskType]*BackgroundTaskStatus),
 		taskCancels:  make(map[string]context.CancelFunc),
-		taskContexts: make(map[string]context.Context),
 	}
 
 	repoPath := "/tmp/test-repo"
@@ -134,7 +132,6 @@ func TestRepositorySettingsService_ResetToDefaults(t *testing.T) {
 		settingsDir:  tempDir,
 		taskStatuses: make(map[BackgroundTaskType]*BackgroundTaskStatus),
 		taskCancels:  make(map[string]context.CancelFunc),
-		taskContexts: make(map[string]context.Context),
 	}
 
 	repoPath := "/tmp/test-repo"
@@ -157,45 +154,6 @@ func TestRepositorySettingsService_ResetToDefaults(t *testing.T) {
 	}
 }
 
-func TestRepositorySettingsService_DeleteSettings(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "repo-settings-test")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	service := &RepositorySettingsService{
-		runner:       NewCommandRunner(),
-		settingsDir:  tempDir,
-		taskStatuses: make(map[BackgroundTaskType]*BackgroundTaskStatus),
-		taskCancels:  make(map[string]context.CancelFunc),
-		taskContexts: make(map[string]context.Context),
-	}
-
-	repoPath := "/tmp/test-repo"
-
-	// Save settings
-	settings := service.GetDefaultSettings(repoPath)
-	service.SaveSettings(settings)
-
-	// Verify file exists
-	settingsPath := service.getSettingsPath(repoPath)
-	if _, err := os.Stat(settingsPath); os.IsNotExist(err) {
-		t.Fatal("settings file should exist")
-	}
-
-	// Delete settings
-	result := service.DeleteSettings(repoPath)
-	if !result.Success {
-		t.Fatalf("failed to delete settings: %s", result.Error)
-	}
-
-	// Verify file is deleted
-	if _, err := os.Stat(settingsPath); !os.IsNotExist(err) {
-		t.Error("settings file should be deleted")
-	}
-}
-
 func TestGenerateRepoID(t *testing.T) {
 	// Same path should always generate same ID
 	path := "/tmp/test-repo"
@@ -215,27 +173,6 @@ func TestGenerateRepoID(t *testing.T) {
 	// ID should be 16 chars (8 bytes hex encoded)
 	if len(id1) != 16 {
 		t.Errorf("expected ID length 16, got %d", len(id1))
-	}
-}
-
-func TestSplitLines(t *testing.T) {
-	input := "line1\nline2\n\nline3\n"
-	result := splitLines(input)
-
-	if len(result) != 3 {
-		t.Errorf("expected 3 lines, got %d", len(result))
-	}
-	if result[0] != "line1" {
-		t.Errorf("expected 'line1', got '%s'", result[0])
-	}
-}
-
-func TestSplitByWhitespace(t *testing.T) {
-	input := "origin\thttps://github.com/user/repo.git\t(fetch)"
-	result := splitByWhitespace(input)
-
-	if len(result) != 3 {
-		t.Errorf("expected 3 parts, got %d", len(result))
 	}
 }
 
@@ -269,16 +206,14 @@ func TestRepositorySettingsService_OnlyLocalMaintenanceCanBeScheduled(t *testing
 	}
 }
 
-func TestFixRemoteURLPreservesSyncHistory(t *testing.T) {
+func TestCorrectedRemoteAddressKeepsSyncHistory(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	settings := NewRepositorySettingsService()
 	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
 	tip := revParse(t, f.local, "refs/remotes/company/release")
 	runGitCmd(t, f.local, "remote", "set-url", "company", filepath.Join(t.TempDir(), "missing"))
-	if result := settings.FixRemoteURL(f.local, "company", f.remote); !result.Success {
-		t.Fatal(result)
-	}
+	runGitCmd(t, f.local, "remote", "set-url", "company", f.remote)
 	preview := service.PrepareSync(f.local)
 	if preview.FirstPublish || preview.Error != "" || preview.Destination != "company/release" ||
 		revParse(t, f.local, "refs/remotes/company/release") != tip {
@@ -286,20 +221,6 @@ func TestFixRemoteURLPreservesSyncHistory(t *testing.T) {
 	}
 	if r := NewProgressService(service).SyncWithProgress(f.local, "repaired", preview.Revision, true); !r.Success {
 		t.Fatal(r)
-	}
-}
-
-func TestRepositorySettingsService_FixRemoteURLDoesNotFetch(t *testing.T) {
-	local := t.TempDir()
-	runGitCmd(t, local, "init")
-	remote := createTestRepo(t)
-	defer cleanupTestRepo(t, remote)
-	commitFileAt(t, remote, "shared.txt", "incoming", "shared")
-	if result := NewRepositorySettingsService().FixRemoteURL(local, "company", remote); !result.Success {
-		t.Fatal(result)
-	}
-	if refs := runGitOutput(t, local, "for-each-ref", "refs/remotes/"); refs != "" {
-		t.Fatalf("changing a connection transferred shared work: %s", refs)
 	}
 }
 
@@ -365,55 +286,6 @@ func TestRepositorySettingsService_DiagnoseRepository_NotARepo(t *testing.T) {
 
 	if len(diag.Issues) == 0 {
 		t.Error("expected issues to be reported")
-	}
-}
-
-func TestRepositorySettingsService_GetReflog(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	// Create a temp git repo
-	tempDir, err := os.MkdirTemp("", "git-test-repo")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Initialize git repo
-	runner := NewCommandRunner()
-	result := runner.RunGit(tempDir, "init")
-	if !result.Success {
-		t.Fatalf("failed to init git repo: %s", result.Stderr)
-	}
-
-	// Configure git user for the commit
-	runner.RunGit(tempDir, "config", "user.email", "test@test.com")
-	runner.RunGit(tempDir, "config", "user.name", "Test User")
-
-	// Create a commit to have something in reflog
-	testFile := tempDir + "/test.txt"
-	if err := os.WriteFile(testFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("failed to create test file: %v", err)
-	}
-	runner.RunGit(tempDir, "add", ".")
-	runner.RunGit(tempDir, "commit", "-m", "Initial commit")
-
-	service := NewRepositorySettingsService()
-
-	// Get reflog
-	entries, err := service.GetReflog(tempDir, 10)
-	if err != nil {
-		t.Fatalf("failed to get reflog: %v", err)
-	}
-
-	if len(entries) == 0 {
-		t.Error("expected at least one reflog entry")
-	}
-
-	// First entry should have a hash
-	if entries[0].Hash == "" {
-		t.Error("expected reflog entry to have a hash")
 	}
 }
 

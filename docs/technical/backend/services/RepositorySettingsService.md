@@ -101,9 +101,6 @@ maintenance during an active review.
 |--------|---------|
 | `DiagnoseRepository(repoPath)` | Inspect repository state and recovery options |
 | `RepairRepository(repoPath)` | Run repository repair checks and maintenance |
-| `ResetHard(repoPath, ref, confirm)` | Reset to a chosen revision after confirmation |
-| `GetReflog(repoPath, limit)` | Read recovery entries |
-| `RecoverToReflogEntry(repoPath, hash, createBranch, branchName)` | Recover a saved revision |
 
 ## Gitignore templates
 

@@ -25,26 +25,6 @@ export function Add(repoPath: string, path: string): $CancellablePromise<$models
 }
 
 /**
- * AddAll stages all changes in the repository.
- * Equivalent to: git add .
- */
-export function AddAll(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1761842090, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * AddFiles stages multiple files for commit.
- * Equivalent to: git add -- <paths...>
- */
-export function AddFiles(repoPath: string, paths: string[]): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2702396646, repoPath, paths).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * Branches reads ref metadata directly. Subjects, terminal colors and linked
  * worktree markers in human-readable branch listings are not branch metadata.
  */
@@ -76,31 +56,11 @@ export function CaptureFileComparison(repoPath: string, request: $models.FileCom
 }
 
 /**
- * Checkout requires saved work before switching to another branch or commit.
- */
-export function Checkout(repoPath: string, ref: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2705527760, repoPath, ref).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * CheckoutBranch switches to an existing branch.
  * Fails if there are uncommitted changes to prevent accidental loss.
  */
 export function CheckoutBranch(repoPath: string, branchName: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(338405504, repoPath, branchName).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * CheckoutNewBranch creates a new branch and switches to it without safety checks.
- * For safer operations with checks, use CreateBranchAndCheckout.
- * Equivalent to: git checkout -b <branch>
- */
-export function CheckoutNewBranch(repoPath: string, branchName: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2691560830, repoPath, branchName).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -113,16 +73,6 @@ export function CheckoutNewBranch(repoPath: string, branchName: string): $Cancel
 export function Clean(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2255109389, repoPath).then(($result: any) => {
         return $$createType0($result);
-    });
-}
-
-/**
- * CleanDryRun shows what files would be removed by Clean without actually removing them.
- * Equivalent to: git clean -fdn
- */
-export function CleanDryRun(repoPath: string): $CancellablePromise<string[]> {
-    return $Call.ByID(2863610719, repoPath).then(($result: any) => {
-        return $$createType4($result);
     });
 }
 
@@ -167,16 +117,6 @@ export function CreateBranchAndCheckout(repoPath: string, branchName: string): $
 }
 
 /**
- * CreateBranchFromDetached creates a new branch from the current detached HEAD position.
- * This saves the user's work by attaching it to a named branch.
- */
-export function CreateBranchFromDetached(repoPath: string, branchName: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1567449254, repoPath, branchName).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * DeleteBranch never removes a shared branch.
  */
 export function DeleteBranch(repoPath: string, branchName: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
@@ -190,7 +130,7 @@ export function DeleteBranch(repoPath: string, branchName: string, confirm: bool
  */
 export function DetectRepo(path: string): $CancellablePromise<$models.RepoInfo> {
     return $Call.ByID(2184584787, path).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType4($result);
     });
 }
 
@@ -199,13 +139,13 @@ export function DetectRepo(path: string): $CancellablePromise<$models.RepoInfo> 
  */
 export function DiffCommitFileRaw(repoPath: string, hash: string, filePath: string): $CancellablePromise<$models.RawDiffResult> {
     return $Call.ByID(3381989266, repoPath, hash, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType5($result);
     });
 }
 
 export function DiffMergeReviewFileRaw(repoPath: string, targetBranch: string, sourceBranch: string, filePath: string): $CancellablePromise<$models.RawDiffResult> {
     return $Call.ByID(3724123451, repoPath, targetBranch, sourceBranch, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType5($result);
     });
 }
 
@@ -215,7 +155,7 @@ export function DiffMergeReviewFileRaw(repoPath: string, targetBranch: string, s
  */
 export function DiffWorkingRaw(repoPath: string, filePath: string): $CancellablePromise<$models.RawDiffResult> {
     return $Call.ByID(2385466092, repoPath, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType5($result);
     });
 }
 
@@ -244,7 +184,7 @@ export function DiscardFile(repoPath: string, filePath: string, confirm: boolean
  */
 export function EnsureChangeRequestFileContent(repoPath: string, oldRef: string, oldPath: string, newRef: string, newPath: string): $CancellablePromise<$models.ChangeRequestFileContentResult> {
     return $Call.ByID(2627836410, repoPath, oldRef, oldPath, newRef, newPath).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType6($result);
     });
 }
 
@@ -265,30 +205,7 @@ export function EnsureChangeRequestFileContent(repoPath: string, oldRef: string,
  */
 export function EnsureChangeRequestSnapshotsLocal(repoPath: string, $number: number, baseRefName: string, expectedHeadOID: string, isCrossRepository: boolean): $CancellablePromise<$models.ChangeRequestSnapshotResult> {
     return $Call.ByID(1121982635, repoPath, $number, baseRefName, expectedHeadOID, isCrossRepository).then(($result: any) => {
-        return $$createType8($result);
-    });
-}
-
-/**
- * EnsureLFSForRefs fetches LFS objects for a specific file at the given branch
- * refs. This is exposed to the frontend so specialized diff viewers (image,
- * PDF, L5X, 3D) can ensure LFS content is available before attempting to load
- * file contents at those revisions.
- */
-export function EnsureLFSForRefs(repoPath: string, filePath: string, ...refs: string[]): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1300066786, repoPath, filePath, refs).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * EnsureOriginLFSForRef fetches LFS objects for one immutable ref from origin.
- * A missing git-lfs installation is explicit but non-fatal because snapshots can
- * still be used for non-LFS files.
- */
-export function EnsureOriginLFSForRef(repoPath: string, ref: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2500297063, repoPath, ref).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType7($result);
     });
 }
 
@@ -308,7 +225,7 @@ export function FindRebuiltACD(repoPath: string, project: string): $CancellableP
  */
 export function GetCommitGraph(repoPath: string, limit: number): $CancellablePromise<$models.CommitGraphResult> {
     return $Call.ByID(2306091647, repoPath, limit).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType8($result);
     });
 }
 
@@ -328,7 +245,7 @@ export function GetCurrentBranch(repoPath: string): $CancellablePromise<string> 
  */
 export function GetFileAtRevisionBase64(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileBase64Result> {
     return $Call.ByID(1055253069, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType9($result);
     });
 }
 
@@ -338,7 +255,7 @@ export function GetFileAtRevisionBase64(repoPath: string, filePath: string, revi
  */
 export function GetGitVersion(): $CancellablePromise<$models.GitVersion | null> {
     return $Call.ByID(2970963900).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType11($result);
     });
 }
 
@@ -348,7 +265,7 @@ export function GetGitVersion(): $CancellablePromise<$models.GitVersion | null> 
  */
 export function GetMergeState(repoPath: string): $CancellablePromise<$models.MergeState> {
     return $Call.ByID(1215814305, repoPath).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType12($result);
     });
 }
 
@@ -361,7 +278,7 @@ export function GetMergeState(repoPath: string): $CancellablePromise<$models.Mer
  */
 export function GetOutOfDateACDs(repoPath: string): $CancellablePromise<$models.OutOfDateACD[]> {
     return $Call.ByID(2177139204, repoPath).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType14($result);
     });
 }
 
@@ -370,7 +287,7 @@ export function GetOutOfDateACDs(repoPath: string): $CancellablePromise<$models.
  */
 export function GetRecentCommits(repoPath: string, limit: number): $CancellablePromise<$models.CommitInfo[]> {
     return $Call.ByID(3126670883, repoPath, limit).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType16($result);
     });
 }
 
@@ -391,13 +308,6 @@ export function HasChanges(repoPath: string): $CancellablePromise<boolean> {
 }
 
 /**
- * HasStagedChanges returns true if there are staged (but uncommitted) changes.
- */
-export function HasStagedChanges(repoPath: string): $CancellablePromise<boolean> {
-    return $Call.ByID(291786143, repoPath);
-}
-
-/**
  * InitRepo initializes a new Git repository at the given path.
  * Creates the directory if it doesn't exist.
  * Returns an error if the path is already a Git repository.
@@ -409,32 +319,12 @@ export function InitRepo(path: string): $CancellablePromise<$models.OperationRes
 }
 
 /**
- * InitRepoWithLFS initializes a new Git repository with LFS enabled.
- * Creates the directory if it doesn't exist, runs git init, then git lfs install.
- */
-export function InitRepoWithLFS(path: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2893424321, path).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * MoveFile renames/moves a file and stages the change.
- * Equivalent to: git mv <source> <destination>
- */
-export function MoveFile(repoPath: string, source: string, destination: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1288214839, repoPath, source, destination).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * OriginRemoteBranches lists branches directly from origin. It intentionally
  * does not use locally cached remote-tracking refs or a preferred-remote fallback.
  */
 export function OriginRemoteBranches(repoPath: string): $CancellablePromise<$models.RemoteBranch[]> {
     return $Call.ByID(565200448, repoPath).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType18($result);
     });
 }
 
@@ -460,7 +350,7 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
  */
 export function PlanSavedRebuild(repoPath: string, project: string): $CancellablePromise<$models.ACDRebuildPlan> {
     return $Call.ByID(3855128085, repoPath, project).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType19($result);
     });
 }
 
@@ -470,7 +360,7 @@ export function PlanSavedRebuild(repoPath: string, project: string): $Cancellabl
  */
 export function PrepareChangeRequestMerge(repoPath: string, snapshot: $models.ChangeRequestSnapshot, files: $models.GitHubChangeRequestFile[]): $CancellablePromise<$models.ChangeRequestMerge> {
     return $Call.ByID(530345752, repoPath, snapshot, files).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType20($result);
     });
 }
 
@@ -505,19 +395,7 @@ export function ReadACDComparisonField(id: string, field: number): $CancellableP
  */
 export function ReadChangeRequestMedia(repoPath: string, ref: string, path: string): $CancellablePromise<$models.FileBase64Result> {
     return $Call.ByID(2531425343, repoPath, ref, path).then(($result: any) => {
-        return $$createType10($result);
-    });
-}
-
-/**
- * ReadFileAtRevision returns the content of a file at a specific git revision.
- * Uses `git show <revision>:<path>` to retrieve the content.
- * The revision can be a commit hash, branch name, tag, HEAD~N, etc.
- * For working tree content, use os.ReadFile directly instead.
- */
-export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
-    return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType9($result);
     });
 }
 
@@ -527,7 +405,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType21($result);
     });
 }
 
@@ -547,16 +425,6 @@ export function RecoverChangeRequestReviews(repoPath: string): $CancellablePromi
  */
 export function ReleaseChangeRequestReview(repoPath: string, handle: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1857430870, repoPath, handle).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * RemoveFile removes a file from the working tree and stages the removal.
- * Equivalent to: git rm <path>
- */
-export function RemoveFile(repoPath: string, path: string, cached: boolean): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2812262242, repoPath, path, cached).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -590,17 +458,6 @@ export function ResetHard(repoPath: string, ref: string): $CancellablePromise<$m
  */
 export function ResetHardHead(repoPath: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3346568944, repoPath, confirm).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * ResetMixed resets HEAD and index to a specific commit, keeping working tree changes.
- * This is the default git reset behavior.
- * Equivalent to: git reset <ref>
- */
-export function ResetMixed(repoPath: string, ref: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2714129170, repoPath, ref).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -661,7 +518,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType22($result);
     });
 }
 
@@ -676,49 +533,11 @@ export function StashAndSwitchBranch(repoPath: string, targetBranch: string, cre
 }
 
 /**
- * StashDrop removes a specific stash entry by index.
- * Requires confirm=true as a safety measure.
- */
-export function StashDrop(repoPath: string, index: number, confirm: boolean): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1553599452, repoPath, index, confirm).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * StashList returns all stash entries.
- */
-export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
-    return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType25($result);
-    });
-}
-
-/**
- * StashPop applies the most recent stash and removes it from the stash list.
- */
-export function StashPop(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2825098816, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * StashPush creates a new stash with an optional message.
- * Stashes all tracked changes (staged and unstaged).
- */
-export function StashPush(repoPath: string, message: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3713734541, repoPath, message).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * Status reports the last locally known branch state without contacting a remote.
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType23($result);
     });
 }
 
@@ -727,26 +546,23 @@ const $$createType0 = $models.OperationResult.createFrom;
 const $$createType1 = $models.BranchList.createFrom;
 const $$createType2 = $models.ACDComparisonCapture.createFrom;
 const $$createType3 = $models.FileComparisonCapture.createFrom;
-const $$createType4 = $Create.Array($Create.Any);
-const $$createType5 = $models.RepoInfo.createFrom;
-const $$createType6 = $models.RawDiffResult.createFrom;
-const $$createType7 = $models.ChangeRequestFileContentResult.createFrom;
-const $$createType8 = $models.ChangeRequestSnapshotResult.createFrom;
-const $$createType9 = $models.CommitGraphResult.createFrom;
-const $$createType10 = $models.FileBase64Result.createFrom;
-const $$createType11 = $models.GitVersion.createFrom;
-const $$createType12 = $Create.Nullable($$createType11);
-const $$createType13 = $models.MergeState.createFrom;
-const $$createType14 = $models.OutOfDateACD.createFrom;
-const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = $models.CommitInfo.createFrom;
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = $models.RemoteBranch.createFrom;
-const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = $models.ACDRebuildPlan.createFrom;
-const $$createType21 = $models.ChangeRequestMerge.createFrom;
-const $$createType22 = $models.FileContentResult.createFrom;
-const $$createType23 = $models.CommitDetail.createFrom;
-const $$createType24 = $models.StashEntry.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $models.RepoStatus.createFrom;
+const $$createType4 = $models.RepoInfo.createFrom;
+const $$createType5 = $models.RawDiffResult.createFrom;
+const $$createType6 = $models.ChangeRequestFileContentResult.createFrom;
+const $$createType7 = $models.ChangeRequestSnapshotResult.createFrom;
+const $$createType8 = $models.CommitGraphResult.createFrom;
+const $$createType9 = $models.FileBase64Result.createFrom;
+const $$createType10 = $models.GitVersion.createFrom;
+const $$createType11 = $Create.Nullable($$createType10);
+const $$createType12 = $models.MergeState.createFrom;
+const $$createType13 = $models.OutOfDateACD.createFrom;
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = $models.CommitInfo.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = $models.RemoteBranch.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $models.ACDRebuildPlan.createFrom;
+const $$createType20 = $models.ChangeRequestMerge.createFrom;
+const $$createType21 = $models.FileContentResult.createFrom;
+const $$createType22 = $models.CommitDetail.createFrom;
+const $$createType23 = $models.RepoStatus.createFrom;

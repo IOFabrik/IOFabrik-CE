@@ -123,14 +123,6 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 		t.Fatalf("publication lost origin %+v", remote)
 	}
 
-	locallyInitialized := service.RepoCreate(GitHubRepoCreateOptions{Name: "new-repo", Clone: true, ClonePath: t.TempDir()})
-	if !locallyInitialized.Success || strings.TrimSpace(runner.RunGit(locallyInitialized.CloneDir, "symbolic-ref", "--short", "HEAD").Stdout) != "fixture-main" {
-		t.Fatalf("new local repository did not keep Git's configured default %+v", locallyInitialized)
-	}
-	clone := service.RepoCreate(GitHubRepoCreateOptions{Name: "fixture/ready", Clone: true, ClonePath: t.TempDir(), AddReadme: true})
-	if !clone.Success || !runner.RunGit(clone.CloneDir, "rev-parse", "HEAD").Success {
-		t.Fatalf("Git clone did not produce a working copy %+v", clone)
-	}
 	managed := service.RepoClone("mona-cat_octo/ready", t.TempDir(), true)
 	if !managed.Success || revParse(t, managed.CloneDir, "HEAD") != revParse(t, source, "HEAD") {
 		t.Fatal("could not clone a repository owned by a managed GitHub user")
@@ -145,13 +137,6 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 		t.Fatalf("bare repository reached GitHub %+v", result)
 	}
 
-	parent := t.TempDir()
-	if result := service.RepoCreate(GitHubRepoCreateOptions{Name: "rejected", Clone: true, ClonePath: parent}); result.Success {
-		t.Fatalf("failed API reported success %+v", result)
-	}
-	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
-		t.Fatal("local setup ran after API failure")
-	}
 	after, _ := os.ReadFile(global)
 	if string(after) != string(configBefore) {
 		t.Fatal("publish changed global Git configuration")

@@ -59,12 +59,12 @@ src/
 │       └── services/             # LFS auto-track, domain services
 │
 ├── features/                     # User-facing feature modules
-│   ├── auth/components/          # LoginView, GitHubDeviceFlowModal
+│   ├── auth/components/          # GitHubDeviceFlowModal
 │   ├── debug/{components,pages}/ # Debug logging UI
 │   ├── explorer/                 # File explorer, commit, sync workflows
 │   │   ├── components/           # ExplorerView, FileBrowser, DiffViewer, etc.
 │   │   ├── hooks/                # useLfsAutoTrackBeforeSave
-│   │   └── pages/                # AllSynced, Commit, MergeRequest, ReadyToPush
+│   │   └── pages/                # ExplorerPage
 │   ├── history/{components,pages,utils}/ # Commit history, git graph
 │   ├── integration/              # One project snapshot for Sync and Restore
 │   ├── merge/components/         # Isolated local Merge review
@@ -78,7 +78,7 @@ src/
 │
 ├── shared/                       # Cross-cutting reusable code
 │   ├── constants/                # VIEWS, ICON_SIZES, FILE_STATUS, file-types
-│   ├── hooks/                    # useWindowSize, useLoginTheme
+│   ├── hooks/                    # useWindowSize
 │   ├── runtime/                  # Wails wrappers (events.ts, browser.ts)
 │   ├── test/                     # Shared test utilities
 │   ├── ui/                       # shadcn-style Radix primitives + common components
@@ -99,7 +99,7 @@ src/
 ├── widgets/
 │   └── layout/                   # VS Code-like layout shell
 │       ├── AppLayout, TopBar, ActivityBar, Sidebar, MainArea, StatusBar
-│       ├── BranchModal, BranchNameModal, RewindConfirmModal, SwitchProjectModal
+│       ├── BranchModal, RewindConfirmModal, SwitchProjectModal
 │       └── view-registry.ts      # VIEW_REGISTRY mapping ViewType → page components
 │
 ├── scripts/                      # Build-time hygiene enforcement

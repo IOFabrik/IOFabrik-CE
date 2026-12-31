@@ -20,7 +20,6 @@ The tables below list the main methods. Read `services/git_service.go` and the g
 |--------|---------|
 | `DetectRepo(path)` | Inspect a folder and return repository information |
 | `InitRepo(path)` | Initialize a repository |
-| `InitRepoWithLFS(path)` | Initialize a repository with LFS |
 | `GetRemoteURL(repoPath)` | Read a remote URL |
 | `OriginRemoteURL(repoPath)` | Read the origin URL |
 | `OriginRemoteBranches(repoPath)` | List branches advertised by origin |
@@ -31,8 +30,6 @@ The tables below list the main methods. Read `services/git_service.go` and the g
 |--------|---------|
 | `Status(repoPath)` | Read the branch, upstream, and changed files from local data |
 | `HasChanges(repoPath)` | Check for local changes |
-| `HasStagedChanges(repoPath)` | Check for staged changes |
-| `AddFiles(repoPath, paths)` | Stage selected files |
 
 `Status` uses local data when opening or refreshing a project. A branch can
 have an upstream without a local tracking ref. Ahead and behind counts describe
@@ -80,15 +77,6 @@ from saved versions. It records whole-file decisions and verifies the result
 before applying it. `GitService.RestoreFileAtCommit` handles a separate
 single-file action that leaves the restored file in the working copy for Save.
 
-### Stash operations
-
-| Method | Purpose |
-|--------|---------|
-| `StashPush(repoPath, message)` | Store working changes in a stash |
-| `StashPop(repoPath)` | Restore the latest stash |
-| `StashList(repoPath)` | List saved stashes |
-| `StashDrop(repoPath, index, confirm)` | Delete a stash after confirmation |
-
 ### Undo and reset
 
 | Method | Purpose |
@@ -104,7 +92,6 @@ single-file action that leaves the restored file in the working copy for Save.
 | `DiffWorkingRaw(repoPath, filePath)` | Read a working-file diff |
 | `DiffCommitFileRaw(repoPath, hash, filePath)` | Read a file diff for a commit |
 | `DiffMergeReviewFileRaw(repoPath, targetBranch, sourceBranch, filePath)` | Read a file diff for merge review |
-| `ReadFileAtRevision(repoPath, filePath, revision)` | Read text at a revision |
 | `GetFileAtRevisionBase64(repoPath, filePath, revision)` | Read binary contents at a revision |
 | `PlanSavedRebuild(repoPath, project)` | Describe the rebuild of an out-of-date ACD without changing files |
 | `SaveRebuiltACD(repoPath, tree, project)` | Save the confirmed ACD and its preview as one new commit |

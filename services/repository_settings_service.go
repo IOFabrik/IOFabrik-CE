@@ -104,7 +104,6 @@ type RepositorySettingsService struct {
 	activeRepo   string // Currently active repository path
 	taskStatuses map[BackgroundTaskType]*BackgroundTaskStatus
 	taskCancels  map[string]context.CancelFunc // repo path -> cancel function
-	taskContexts map[string]context.Context
 }
 
 // NewRepositorySettingsService creates a new RepositorySettingsService
@@ -117,7 +116,6 @@ func NewRepositorySettingsService() *RepositorySettingsService {
 		legacyDir:    locations.LegacyRepoSettingsDir,
 		taskStatuses: make(map[BackgroundTaskType]*BackgroundTaskStatus),
 		taskCancels:  make(map[string]context.CancelFunc),
-		taskContexts: make(map[string]context.Context),
 	}
 }
 
@@ -273,23 +271,6 @@ func (r *RepositorySettingsService) ResetToDefaults(repoPath string) OperationRe
 	return r.SaveSettings(defaults)
 }
 
-// DeleteSettings removes settings for a repository
-func (r *RepositorySettingsService) DeleteSettings(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	settingsPath := r.getSettingsPath(repoPath)
-
-	if err := os.Remove(settingsPath); err != nil && !os.IsNotExist(err) {
-		return failedOp("Failed to delete settings: " + err.Error())
-	}
-
-	return successOp("Settings deleted successfully")
-}
-
 // ============================================================================
 // Background Task Execution
 // ============================================================================
@@ -431,7 +412,6 @@ func (r *RepositorySettingsService) StartBackgroundTasks(repoPath string) Operat
 	// Create new context for this repo's tasks
 	ctx, cancel := context.WithCancel(context.Background())
 	r.taskCancels[repoPath] = cancel
-	r.taskContexts[repoPath] = ctx
 	r.activeRepo = repoPath
 
 	r.taskStatuses[TaskMaintenance] = &BackgroundTaskStatus{TaskType: TaskMaintenance}
@@ -452,7 +432,6 @@ func (r *RepositorySettingsService) StopBackgroundTasks(repoPath string) Operati
 	if cancel, exists := r.taskCancels[repoPath]; exists {
 		cancel()
 		delete(r.taskCancels, repoPath)
-		delete(r.taskContexts, repoPath)
 	}
 
 	if r.activeRepo == repoPath {
@@ -524,14 +503,9 @@ func (r *RepositorySettingsService) GetRemotes(repoPath string) ([]GitRemoteInfo
 	}
 
 	remotes := make(map[string]*GitRemoteInfo)
-	lines := splitLines(result.Stdout)
-
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
+	for _, line := range strings.Split(result.Stdout, "\n") {
 		// Format: origin	https://github.com/user/repo.git (fetch)
-		parts := splitByWhitespace(line)
+		parts := strings.Fields(line)
 		if len(parts) < 3 {
 			continue
 		}
@@ -559,79 +533,6 @@ func (r *RepositorySettingsService) GetRemotes(repoPath string) ([]GitRemoteInfo
 	return result_list, nil
 }
 
-// GetGitConfig returns a git config value for the repository
-func (r *RepositorySettingsService) GetGitConfig(repoPath string, key string) (string, error) {
-	result := r.runner.RunGit(repoPath, "config", "--local", "--get", key)
-	if !result.Success {
-		if result.ExitCode == 1 {
-			// Key not found is not an error
-			return "", nil
-		}
-		return "", fmt.Errorf("failed to get config: %s", result.Stderr)
-	}
-	return trimOutput(result.Stdout), nil
-}
-
-// SetGitConfig sets a git config value for the repository
-func (r *RepositorySettingsService) SetGitConfig(repoPath string, key string, value string) OperationResult {
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	result := r.runner.RunGit(repoPath, "config", "--local", key, value)
-	if !result.Success {
-		return failedOp("Failed to set config: " + result.Stderr)
-	}
-	return successOp("Config set successfully")
-}
-
-// UnsetGitConfig removes a git config value from the repository
-func (r *RepositorySettingsService) UnsetGitConfig(repoPath string, key string) OperationResult {
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	result := r.runner.RunGit(repoPath, "config", "--local", "--unset", key)
-	if !result.Success && result.ExitCode != 5 { // Exit code 5 means key doesn't exist
-		return failedOp("Failed to unset config: " + result.Stderr)
-	}
-	return successOp("Config unset successfully")
-}
-
-// GetAllGitConfigs returns all local git config values for the repository
-func (r *RepositorySettingsService) GetAllGitConfigs(repoPath string) (map[string]string, error) {
-	result := r.runner.RunGit(repoPath, "config", "--local", "--list")
-	if !result.Success {
-		if result.ExitCode == 1 {
-			// No local config is not an error
-			return make(map[string]string), nil
-		}
-		return nil, fmt.Errorf("failed to get configs: %s", result.Stderr)
-	}
-
-	configs := make(map[string]string)
-	lines := splitLines(result.Stdout)
-
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-		// Format: key=value
-		idx := indexOf(line, "=")
-		if idx > 0 {
-			key := line[:idx]
-			value := line[idx+1:]
-			configs[key] = value
-		}
-	}
-
-	return configs, nil
-}
-
 // ============================================================================
 // Recovery Options for Common Git Errors
 // ============================================================================
@@ -654,15 +555,6 @@ type RecoveryDiagnostics struct {
 	HasCorruptedObjects     bool     `json:"hasCorruptedObjects"`
 	Issues                  []string `json:"issues"`
 	Suggestions             []string `json:"suggestions"`
-}
-
-// ReflogEntry represents an entry from git reflog
-type ReflogEntry struct {
-	Hash      string `json:"hash"`
-	ShortHash string `json:"shortHash"`
-	Action    string `json:"action"`
-	Message   string `json:"message"`
-	Timestamp string `json:"timestamp"`
 }
 
 // DiagnoseRepository runs diagnostics on the repository to identify issues
@@ -767,64 +659,6 @@ func (r *RepositorySettingsService) RecoverFromDetachedHead(repoPath string, new
 	return successOp("Created new branch: " + newBranchName)
 }
 
-// GetReflog returns recent reflog entries for recovery purposes
-func (r *RepositorySettingsService) GetReflog(repoPath string, limit int) ([]ReflogEntry, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-
-	result := r.runner.RunGit(repoPath, "reflog", "--format=%H|%h|%gd|%gs|%cr", "-n", strconv.Itoa(limit))
-	if !result.Success {
-		return nil, fmt.Errorf("failed to get reflog: %s", result.Stderr)
-	}
-
-	var entries []ReflogEntry
-	lines := splitLines(result.Stdout)
-
-	for _, line := range lines {
-		parts := strings.SplitN(line, "|", 5)
-		if len(parts) >= 5 {
-			entries = append(entries, ReflogEntry{
-				Hash:      parts[0],
-				ShortHash: parts[1],
-				Action:    parts[2],
-				Message:   parts[3],
-				Timestamp: parts[4],
-			})
-		}
-	}
-
-	return entries, nil
-}
-
-// RecoverToReflogEntry recovers the repository to a specific reflog entry
-func (r *RepositorySettingsService) RecoverToReflogEntry(repoPath string, hash string, createBranch bool, branchName string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	if createBranch {
-		// Create a new branch at that point
-		if branchName == "" {
-			branchName = "recovery-" + hash[:8]
-		}
-		result := r.runner.RunGit(repoPath, "branch", branchName, hash)
-		if !result.Success {
-			return failedOp("Failed to create recovery branch: " + result.Stderr)
-		}
-		return successOp("Created recovery branch: " + branchName)
-	}
-
-	// Reset to that point (dangerous, requires confirmation in frontend)
-	result := r.runner.forGitOperation().RunGit(repoPath, "reset", "--hard", hash)
-	if !result.Success {
-		return failedOp("Failed to reset to reflog entry: " + result.Stderr)
-	}
-	return successOp("Reset to: " + hash)
-}
-
 // RepairRepository attempts to repair common repository issues
 func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationResult {
 	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
@@ -856,155 +690,6 @@ func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationR
 		return failedOp("The repair is not complete: " + strings.Join(problems, "; ") + ".")
 	}
 	return successOp("Repairs completed")
-}
-
-// ResetHard performs a hard reset to a specific ref (use with caution)
-func (r *RepositorySettingsService) ResetHard(repoPath string, ref string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	if !confirm {
-		return failedOp("Hard reset requires confirmation - this will discard all uncommitted changes")
-	}
-
-	if ref == "" {
-		ref = "HEAD"
-	}
-
-	result := runner.RunGit(repoPath, "reset", "--hard", ref)
-	if !result.Success {
-		return failedOp("Failed to reset: " + result.Stderr)
-	}
-
-	// Clean untracked files too
-	cleanResult := runner.RunGit(repoPath, "clean", "-fd")
-	if cleanResult.Success {
-		return successOp("Reset to " + ref + " and cleaned untracked files")
-	}
-
-	return successOp("Reset to " + ref)
-}
-
-// StashAndReset stashes current changes before resetting
-func (r *RepositorySettingsService) StashAndReset(repoPath string, ref string, stashMessage string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	// First stash any changes
-	if stashMessage == "" {
-		stashMessage = "Auto-stash before reset to " + ref
-	}
-
-	stashResult := runner.RunGit(repoPath, "stash", "push", "-m", stashMessage)
-	stashedChanges := stashResult.Success && !strings.Contains(stashResult.Stdout, "No local changes")
-
-	// Now reset
-	if ref == "" {
-		ref = "HEAD"
-	}
-
-	resetResult := runner.RunGit(repoPath, "reset", "--hard", ref)
-	if !resetResult.Success {
-		if stashedChanges {
-			// Try to restore stash
-			runner.RunGit(repoPath, "stash", "pop")
-		}
-		return failedOp("Failed to reset: " + resetResult.Stderr)
-	}
-
-	if stashedChanges {
-		return successOp("Changes stashed and reset to " + ref + ". Use 'git stash pop' to restore changes.")
-	}
-
-	return successOp("Reset to " + ref)
-}
-
-// ClearCredentialCache clears cached credentials
-func (r *RepositorySettingsService) ClearCredentialCache(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	// Try to clear the credential cache
-	result := r.runner.RunGit(repoPath, "credential-cache", "exit")
-
-	// This command may fail if credential-cache is not being used, which is fine
-	if result.Success {
-		return successOp("Credential cache cleared")
-	}
-
-	// Also try to reject stored credentials for the remote
-	remoteResult := r.runner.RunGit(repoPath, "remote", "get-url", "origin")
-	if remoteResult.Success {
-		url := strings.TrimSpace(remoteResult.Stdout)
-		rejectResult := r.runner.RunGit(repoPath, "credential", "reject")
-		// Send the URL to stdin for rejection
-		if rejectResult.Success {
-			return successOp("Credentials cleared for " + url)
-		}
-	}
-
-	return successOp("Credential cache cleared (if applicable)")
-}
-
-// FixRemoteURL connects a missing remote or repairs it in place. Removing
-// the remote would erase branch tracking and Sync's last known shared tips.
-func (r *RepositorySettingsService) FixRemoteURL(repoPath, remoteName, newURL string) OperationResult {
-	if remoteName == "" {
-		remoteName = "origin"
-	}
-	if strings.HasPrefix(remoteName, "-") || !supportedSyncAddress(newURL) {
-		return failedOp("Choose a remote name and a server address or absolute folder path.")
-	}
-	release, err := r.configWrites().mutationLease(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-	defer release()
-	operation := "add"
-	if r.runner.RunGit(repoPath, "remote", "get-url", remoteName).Success {
-		operation = "set-url"
-	}
-	if !r.runner.RunGit(repoPath, "remote", operation, "--", remoteName, newURL).Success {
-		return failedOp("Could not update the connection. Check the remote name and address.")
-	}
-	return successOp("Connection restored. Choose Sync to check for shared changes.")
-}
-
-// SetUpstreamBranch sets the upstream tracking branch
-func (r *RepositorySettingsService) SetUpstreamBranch(repoPath string, remoteBranch string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	if remoteBranch == "" {
-		// Auto-detect from current branch
-		branchResult := r.runner.RunGit(repoPath, "branch", "--show-current")
-		if !branchResult.Success {
-			return failedOp("Failed to detect current branch")
-		}
-		currentBranch := strings.TrimSpace(branchResult.Stdout)
-		remoteBranch = "origin/" + currentBranch
-	}
-
-	result := r.runner.RunGit(repoPath, "branch", "--set-upstream-to="+remoteBranch)
-	if !result.Success {
-		return failedOp("Failed to set upstream: " + result.Stderr)
-	}
-
-	return successOp("Upstream set to: " + remoteBranch)
 }
 
 // ============================================================================
@@ -1347,31 +1032,3 @@ func (r *RepositorySettingsService) EnsureIOFabrikDir(repoPath string) Operation
 		return ensurePersonalConfigIgnored(repo)
 	})
 }
-
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-// splitLines splits a string by newlines and returns non-empty lines
-func splitLines(s string) []string {
-	var lines []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
-
-// splitByWhitespace splits a string by whitespace
-func splitByWhitespace(s string) []string {
-	return strings.Fields(s)
-}
-
-// indexOf returns the index of substr in s, or -1 if not found
-func indexOf(s, substr string) int {
-	return strings.Index(s, substr)
-}
-
-// Note: trimOutput is already defined in git_service.go and is package-level accessible

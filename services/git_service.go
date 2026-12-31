@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -273,29 +272,6 @@ func (g *GitService) InitRepo(path string) (opResult OperationResult) {
 	return
 }
 
-// InitRepoWithLFS initializes a new Git repository with LFS enabled.
-// Creates the directory if it doesn't exist, runs git init, then git lfs install.
-func (g *GitService) InitRepoWithLFS(path string) OperationResult {
-	// First initialize the git repo
-	initResult := g.InitRepo(path)
-	if !initResult.Success {
-		return initResult
-	}
-
-	// Then initialize LFS
-	lfsService := NewLFSService()
-	lfsResult := lfsService.InitializeLFS(path)
-	if !lfsResult.Success {
-		// Git init succeeded but LFS failed - report partial success
-		return OperationResult{
-			Success: true,
-			Message: "Repository initialized, but LFS setup failed: " + lfsResult.Error,
-		}
-	}
-
-	return successOp("Repository initialized with Git LFS enabled")
-}
-
 // trimOutput removes leading/trailing whitespace from command output
 func trimOutput(s string) string {
 	return strings.TrimSpace(s)
@@ -331,25 +307,6 @@ func (g *GitService) getPreferredRemote(repoPath string) (string, bool) {
 		}
 	}
 	return remotes[0], true
-}
-
-// unquoteGitPath removes Git's quoting from paths containing spaces or special characters.
-// Git uses "path with spaces" format in porcelain output. Also handles escaped characters.
-func unquoteGitPath(path string) string {
-	path = strings.TrimSpace(path)
-	// Git wraps paths with spaces/special chars in double quotes
-	if len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"' {
-		// Remove surrounding quotes
-		path = path[1 : len(path)-1]
-		// Handle common escape sequences used by Git
-		// Important: Process \\\\ FIRST before other escapes to avoid double processing
-		path = strings.ReplaceAll(path, "\\\\", "\x00BACKSLASH\x00") // Temporary placeholder
-		path = strings.ReplaceAll(path, "\\\"", "\"")
-		path = strings.ReplaceAll(path, "\\n", "\n")
-		path = strings.ReplaceAll(path, "\\t", "\t")
-		path = strings.ReplaceAll(path, "\x00BACKSLASH\x00", "\\") // Restore backslashes
-	}
-	return path
 }
 
 // FileStatus represents the status of a changed file
@@ -705,30 +662,6 @@ func (g *GitService) Add(repoPath string, path string) OperationResult {
 	return successOp(fmt.Sprintf("Staged '%s'", path))
 }
 
-// AddAll stages all changes in the repository.
-// Equivalent to: git add .
-func (g *GitService) AddAll(repoPath string) OperationResult {
-	result := g.runner.RunGit(repoPath, "add", ".")
-	if !result.Success {
-		return failedOp("Failed to stage changes: " + getErrorMessage(result))
-	}
-	return successOp("All changes staged")
-}
-
-// AddFiles stages multiple files for commit.
-// Equivalent to: git add -- <paths...>
-func (g *GitService) AddFiles(repoPath string, paths []string) OperationResult {
-	if len(paths) == 0 {
-		return failedOp("At least one path is required")
-	}
-	args := append([]string{"add", "--"}, paths...)
-	result := g.runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Failed to stage files: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Staged %d file(s)", len(paths)))
-}
-
 // Clean removes untracked files from the working directory.
 // Does NOT remove ignored files by default.
 // Equivalent to: git clean -fd
@@ -738,30 +671,6 @@ func (g *GitService) Clean(repoPath string) OperationResult {
 		return failedOp("Failed to clean untracked files: " + getErrorMessage(result))
 	}
 	return successOp("Untracked files removed")
-}
-
-// CleanDryRun shows what files would be removed by Clean without actually removing them.
-// Equivalent to: git clean -fdn
-func (g *GitService) CleanDryRun(repoPath string) ([]string, error) {
-	result := g.runner.RunGit(repoPath, "clean", "-fdn")
-	if !result.Success {
-		return nil, fmt.Errorf("failed to list untracked files: %s", getErrorMessage(result))
-	}
-	lines := strings.Split(strings.TrimSpace(result.Stdout), "\n")
-	files := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		// git clean -n output: "Would remove <file>"
-		if strings.HasPrefix(line, "Would remove ") {
-			files = append(files, strings.TrimPrefix(line, "Would remove "))
-		} else {
-			files = append(files, line)
-		}
-	}
-	return files, nil
 }
 
 // Commit creates a commit with staged changes.
@@ -790,33 +699,6 @@ func (g *GitService) Commit(repoPath string, message string) (opResult Operation
 	}
 	opResult = successOp("Changes committed")
 	return
-}
-
-// Checkout requires saved work before switching to another branch or commit.
-func (g *GitService) Checkout(repoPath string, ref string) OperationResult {
-	return g.CheckoutBranch(repoPath, ref)
-}
-
-// CheckoutNewBranch creates a new branch and switches to it without safety checks.
-// For safer operations with checks, use CreateBranchAndCheckout.
-// Equivalent to: git checkout -b <branch>
-func (g *GitService) CheckoutNewBranch(repoPath string, branchName string) OperationResult {
-	g = g.forGitOperation()
-	defer g.publishRepoMutation(repoPath, RepoMutationCheckout)
-	done := LogMethod("GitService.CheckoutNewBranch", map[string]interface{}{"repoPath": repoPath, "branchName": branchName})
-	defer func() { done(nil, nil) }()
-	if branchName == "" {
-		return failedOp("Branch name is required")
-	}
-	result := g.runner.RunGit(repoPath, "checkout", "-b", branchName)
-	if !result.Success {
-		errMsg := getErrorMessage(result)
-		if strings.Contains(errMsg, "already exists") {
-			return failedOp(fmt.Sprintf("Branch '%s' already exists", branchName))
-		}
-		return failedOp("Failed to create branch: " + errMsg)
-	}
-	return successOp(fmt.Sprintf("Created and switched to '%s'", branchName))
 }
 
 // ResetHard resets HEAD, index, and working tree to a specific commit.
@@ -848,21 +730,6 @@ func (g *GitService) ResetSoft(repoPath string, ref string) OperationResult {
 	return successOp(fmt.Sprintf("Soft reset to %s", ref))
 }
 
-// ResetMixed resets HEAD and index to a specific commit, keeping working tree changes.
-// This is the default git reset behavior.
-// Equivalent to: git reset <ref>
-func (g *GitService) ResetMixed(repoPath string, ref string) OperationResult {
-	defer g.publishRepoMutation(repoPath, RepoMutationOther)
-	if ref == "" {
-		ref = "HEAD"
-	}
-	result := g.runner.RunGit(repoPath, "reset", ref)
-	if !result.Success {
-		return failedOp("Failed to reset: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Reset to %s", ref))
-}
-
 // GetCurrentBranch returns the name of the current branch.
 // Returns empty string if in detached HEAD state.
 func (g *GitService) GetCurrentBranch(repoPath string) (string, error) {
@@ -880,56 +747,6 @@ func (g *GitService) HasChanges(repoPath string) (bool, error) {
 		return false, fmt.Errorf("failed to check status: %s", getErrorMessage(result))
 	}
 	return strings.TrimSpace(result.Stdout) != "", nil
-}
-
-// HasStagedChanges returns true if there are staged (but uncommitted) changes.
-func (g *GitService) HasStagedChanges(repoPath string) (bool, error) {
-	result := g.runner.RunGit(repoPath, "diff", "--cached", "--quiet")
-	// Exit code 0 = no staged changes, 1 = has staged changes
-	return result.ExitCode == 1, nil
-}
-
-// RemoveFile removes a file from the working tree and stages the removal.
-// Equivalent to: git rm <path>
-func (g *GitService) RemoveFile(repoPath string, path string, cached bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	if path == "" {
-		return failedOp("Path is required")
-	}
-	args := []string{"rm"}
-	if cached {
-		args = append(args, "--cached") // Remove from index only, keep working tree copy
-	}
-	args = append(args, "--", path)
-	result := g.runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Failed to remove file: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Removed '%s'", path))
-}
-
-// MoveFile renames/moves a file and stages the change.
-// Equivalent to: git mv <source> <destination>
-func (g *GitService) MoveFile(repoPath string, source string, destination string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	if source == "" || destination == "" {
-		return failedOp("Source and destination paths are required")
-	}
-	result := g.runner.RunGit(repoPath, "mv", source, destination)
-	if !result.Success {
-		return failedOp("Failed to move file: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Moved '%s' to '%s'", source, destination))
 }
 
 // ============================================================================
@@ -1544,14 +1361,6 @@ func buildFileContentError(errMsg string, filePath string, revision string) File
 	}
 }
 
-// ReadFileAtRevision returns the content of a file at a specific git revision.
-// Uses `git show <revision>:<path>` to retrieve the content.
-// The revision can be a commit hash, branch name, tag, HEAD~N, etc.
-// For working tree content, use os.ReadFile directly instead.
-func (g *GitService) ReadFileAtRevision(repoPath string, filePath string, revision string) FileContentResult {
-	return g.readFileAtRevisionWithTimeout(repoPath, filePath, revision, 0)
-}
-
 // ReadFileAtRevisionLarge reads viewer text with a 2-minute timeout and the
 // same size limit as working-tree text reads (including resolved LFS content).
 func (g *GitService) ReadFileAtRevisionLarge(repoPath string, filePath string, revision string) FileContentResult {
@@ -1708,115 +1517,6 @@ func (g *GitService) tryFetchLFSForFile(repoPath string, filePath string, refs .
 	// Historical reads can populate the cache. Only working-copy callers
 	// may request a pull, which also writes files into the checkout.
 	return g.runner.RunGit(repoPath, "lfs", "fetch", "--include="+includePath, remote).Success
-}
-
-// EnsureLFSForRefs fetches LFS objects for a specific file at the given branch
-// refs. This is exposed to the frontend so specialized diff viewers (image,
-// PDF, L5X, 3D) can ensure LFS content is available before attempting to load
-// file contents at those revisions.
-func (g *GitService) EnsureLFSForRefs(repoPath string, filePath string, refs ...string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	g = g.forGitOperation()
-	done := LogMethod("GitService.EnsureLFSForRefs", map[string]interface{}{"repoPath": repoPath, "filePath": filePath, "refs": refs})
-	defer func() { done(nil, nil) }()
-
-	if repoPath == "" {
-		return failedOp("Repository path is required")
-	}
-	if filePath == "" {
-		return failedOp("File path is required")
-	}
-
-	lfsCheck := g.runner.RunGit(repoPath, "lfs", "version")
-	if !lfsCheck.Success {
-		return failedOp("Git LFS is not installed")
-	}
-
-	includePath := filepath.ToSlash(strings.TrimPrefix(filePath, "./"))
-	var lastError string
-
-	for _, ref := range refs {
-		ref = strings.TrimSpace(ref)
-		if ref == "" {
-			continue
-		}
-		// Resolve the ref (handles plain branch names → origin/<branch>).
-		resolved, err := g.resolveBranchRef(repoPath, ref, true)
-		if err != nil {
-			resolved = ref // Use as-is if resolution fails
-		}
-		remote, hasRemote := g.getPreferredRemote(repoPath)
-		if !hasRemote {
-			lastError = "No remote configured"
-			continue
-		}
-		args := []string{"lfs", "fetch", "--include=" + includePath, remote, resolved}
-		result := g.runner.RunGit(repoPath, args...)
-		if !result.Success {
-			lastError = getErrorMessage(result)
-		}
-	}
-
-	if lastError != "" {
-		// Return success anyway — best-effort. The viewer will show its own error
-		// if objects are still missing.
-		return successOp("LFS fetch completed with warnings")
-	}
-	return successOp("LFS objects fetched")
-}
-
-// EnsureOriginLFSForRef fetches LFS objects for one immutable ref from origin.
-// A missing git-lfs installation is explicit but non-fatal because snapshots can
-// still be used for non-LFS files.
-func (g *GitService) EnsureOriginLFSForRef(repoPath string, ref string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	g = g.forGitOperation()
-	if repoPath == "" {
-		return failedOp("Repository path is required")
-	}
-	if strings.TrimSpace(ref) == "" {
-		return failedOp("Reference is required")
-	}
-	if _, err := g.OriginRemoteURL(repoPath); err != nil {
-		return failedOp(err.Error())
-	}
-
-	lfsCheck := g.runner.RunGit(repoPath, "lfs", "version")
-	if !lfsCheck.Success {
-		available := false
-		return OperationResult{
-			Success:      true,
-			Message:      "Git LFS is not installed; LFS objects were not hydrated",
-			LFSAvailable: &available,
-		}
-	}
-
-	result := g.runner.RunGit(repoPath, "lfs", "fetch", "origin", ref)
-	if !result.Success {
-		available := true
-		return OperationResult{
-			Success:      false,
-			Error:        "Failed to fetch LFS objects: " + getErrorMessage(result),
-			LFSAvailable: &available,
-		}
-	}
-
-	available := true
-	return OperationResult{
-		Success:      true,
-		Message:      "LFS objects fetched",
-		LFSAvailable: &available,
-	}
 }
 
 // Branches reads ref metadata directly. Subjects, terminal colors and linked
@@ -2169,157 +1869,6 @@ const discardFileError = "The changes to this file could not be discarded. Close
 // v2 Additions - Stash Operations
 // ============================================================================
 
-// StashEntry represents a single stash entry
-type StashEntry struct {
-	Index   int    `json:"index"`
-	Name    string `json:"name"`    // e.g., "stash@{0}"
-	Message string `json:"message"` // Stash message
-	Branch  string `json:"branch"`  // Branch the stash was created on
-}
-
-// StashPush creates a new stash with an optional message.
-// Stashes all tracked changes (staged and unstaged).
-func (g *GitService) StashPush(repoPath string, message string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	done := LogMethod("GitService.StashPush", map[string]interface{}{"repoPath": repoPath, "message": message})
-	defer func() { done(nil, nil) }()
-	hasChanges, err := g.HasChanges(repoPath)
-	if err != nil {
-		return failedOp(localChangesCheckError)
-	}
-	if !hasChanges {
-		return failedOp("No changes to stash")
-	}
-
-	args := []string{"stash", "push"}
-	if message != "" {
-		args = append(args, "-m", message)
-	}
-
-	result := g.runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Failed to stash changes: " + getErrorMessage(result))
-	}
-
-	return successOp("Changes stashed successfully")
-}
-
-// StashPop applies the most recent stash and removes it from the stash list.
-func (g *GitService) StashPop(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	g = g.forGitOperation()
-	defer g.publishRepoMutation(repoPath, RepoMutationStash)
-	done := LogMethod("GitService.StashPop", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(nil, nil) }()
-	result := g.runner.RunGit(repoPath, "stash", "pop")
-	if !result.Success {
-		errMsg := getErrorMessage(result)
-		if strings.Contains(errMsg, "No stash entries") {
-			return failedOp("No stashes to apply")
-		}
-		if strings.Contains(errMsg, "CONFLICT") || strings.Contains(errMsg, "conflict") {
-			return failedOp("Conflict while applying stash. Please resolve conflicts manually.")
-		}
-		return failedOp("Failed to apply stash: " + errMsg)
-	}
-
-	return successOp("Stash applied and removed")
-}
-
-// StashList returns all stash entries.
-func (g *GitService) StashList(repoPath string) ([]StashEntry, error) {
-	result := g.runner.RunGit(repoPath, "stash", "list", "--pretty=format:%gd|%gs")
-	if !result.Success {
-		return nil, fmt.Errorf("failed to list stashes: %s", getErrorMessage(result))
-	}
-
-	output := strings.TrimSpace(result.Stdout)
-	if output == "" {
-		return []StashEntry{}, nil
-	}
-
-	lines := strings.Split(output, "\n")
-	entries := make([]StashEntry, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		parts := strings.SplitN(line, "|", 2)
-		// Parse index from stash ref like "stash@{0}"
-		stashIdx := len(entries) // fallback to order in list
-		if len(parts[0]) > 0 {
-			// Extract number from "stash@{N}"
-			if start := strings.Index(parts[0], "{"); start >= 0 {
-				if end := strings.Index(parts[0], "}"); end > start {
-					if n, err := strconv.Atoi(parts[0][start+1 : end]); err == nil {
-						stashIdx = n
-					}
-				}
-			}
-		}
-
-		entry := StashEntry{
-			Index: stashIdx,
-			Name:  parts[0],
-		}
-		if len(parts) > 1 {
-			entry.Message = parts[1]
-			// Extract branch from message like "WIP on main: abc123 commit msg"
-			if strings.HasPrefix(entry.Message, "WIP on ") || strings.HasPrefix(entry.Message, "On ") {
-				if colonIdx := strings.Index(entry.Message, ":"); colonIdx > 0 {
-					branchPart := entry.Message[:colonIdx]
-					if spaceIdx := strings.LastIndex(branchPart, " "); spaceIdx > 0 {
-						entry.Branch = branchPart[spaceIdx+1:]
-					}
-				}
-			}
-		}
-		entries = append(entries, entry)
-	}
-
-	return entries, nil
-}
-
-// StashDrop removes a specific stash entry by index.
-// Requires confirm=true as a safety measure.
-func (g *GitService) StashDrop(repoPath string, index int, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	done := LogMethod("GitService.StashDrop", map[string]interface{}{"repoPath": repoPath, "index": index, "confirm": confirm})
-	defer func() { done(nil, nil) }()
-	if err := requireConfirmation(confirm); err != nil {
-		return failedOp(err.Error())
-	}
-
-	stashRef := fmt.Sprintf("stash@{%d}", index)
-	result := g.runner.RunGit(repoPath, "stash", "drop", stashRef)
-	if !result.Success {
-		errMsg := getErrorMessage(result)
-		if strings.Contains(errMsg, "does not exist") || strings.Contains(errMsg, "No stash entries") {
-			return failedOp(fmt.Sprintf("Stash entry %s does not exist", stashRef))
-		}
-		return failedOp("Failed to drop stash: " + errMsg)
-	}
-
-	return successOp(fmt.Sprintf("Dropped %s", stashRef))
-}
-
 // Keep the existing binding for Branch and save. Creating a branch preserves
 // the pending files at the same revision. Switching to another requires a save.
 func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, createNew bool) OperationResult {
@@ -2523,50 +2072,4 @@ func safeRepoRelativePath(repoPath string, relativePath string) (string, error) 
 	}
 
 	return fullPath, nil
-}
-
-// CreateBranchFromDetached creates a new branch from the current detached HEAD position.
-// This saves the user's work by attaching it to a named branch.
-func (g *GitService) CreateBranchFromDetached(repoPath string, branchName string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	g = g.forGitOperation()
-	if branchName == "" {
-		return failedOp("Branch name is required")
-	}
-
-	state := g.GetMergeState(repoPath)
-	if !state.IsDetached {
-		return failedOp("Not in detached HEAD state")
-	}
-
-	// Create and checkout the new branch
-	result := g.runner.RunGit(repoPath, "checkout", "-b", branchName)
-	if !result.Success {
-		errMsg := getErrorMessage(result)
-		if strings.Contains(errMsg, "already exists") {
-			return failedOp(fmt.Sprintf("Branch '%s' already exists. Choose a different name.", branchName))
-		}
-		return failedOp("Failed to create branch: " + errMsg)
-	}
-
-	return successOp(fmt.Sprintf("Created branch '%s' and switched to it. Your work is now saved.", branchName))
-}
-
-// ============================================================================
-// JSON Helpers
-// ============================================================================
-
-// parseJSON parses JSON data into a struct
-func parseJSON(data []byte, v interface{}) error {
-	return json.Unmarshal(data, v)
-}
-
-// formatJSON formats a value as indented JSON
-func formatJSON(v interface{}) ([]byte, error) {
-	return json.MarshalIndent(v, "", "  ")
 }

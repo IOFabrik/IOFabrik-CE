@@ -157,15 +157,6 @@ export function RepoClone(repo: string, destPath: string, shallow: boolean): $Ca
 }
 
 /**
- * RepoCreate creates a GitHub repository and optionally prepares a local copy.
- */
-export function RepoCreate(options: $models.GitHubRepoCreateOptions): $CancellablePromise<$models.GitHubRepoCreateResult> {
-    return $Call.ByID(3776930065, options).then(($result: any) => {
-        return $$createType14($result);
-    });
-}
-
-/**
  * RepoCreateFromLocal connects a project to an empty repository. Only Sync publishes saved work.
  */
 export function RepoCreateFromLocal(localPath: string, name: string, description: string, $private: boolean, owner: string): $CancellablePromise<$models.GitHubRepoCreateResult> {
@@ -185,12 +176,6 @@ export function RepoList(limit: number, visibility: string): $CancellablePromise
  */
 export function RepoListAccessible(): $CancellablePromise<$models.GitHubRepoListResult> {
     return $Call.ByID(2966146215).then(($result: any) => {
-        return $$createType15($result);
-    });
-}
-
-export function RepoListForOrg(org: string, limit: number): $CancellablePromise<$models.GitHubRepoListResult> {
-    return $Call.ByID(1168613830, org, limit).then(($result: any) => {
         return $$createType15($result);
     });
 }

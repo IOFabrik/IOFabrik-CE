@@ -245,18 +245,6 @@ type GitHubDeviceFlowResult struct {
 	Error           string `json:"error,omitempty"`
 }
 
-// GitHubRepoCreateOptions contains options for creating a new repository
-type GitHubRepoCreateOptions struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Private     bool   `json:"private"`
-	Clone       bool   `json:"clone"`     // Clone the repo after creation
-	ClonePath   string `json:"clonePath"` // Path to clone to (if Clone is true)
-	AddReadme   bool   `json:"addReadme"` // Initialize with README
-	GitIgnore   string `json:"gitIgnore"` // .gitignore template name
-	License     string `json:"license"`   // License template name
-}
-
 // GitHubRepoCreateResult represents the result of creating a repository
 type GitHubRepoCreateResult struct {
 	Success  bool       `json:"success"`
@@ -536,16 +524,6 @@ func (g *GitHubService) listAuthenticatedGitHubRepos(limit int, options github.R
 	})
 }
 
-func (g *GitHubService) RepoListForOrg(org string, limit int) GitHubRepoListResult {
-	if !isValidGitHubOwner(org) {
-		return GitHubRepoListResult{Error: "Enter a valid GitHub organization name."}
-	}
-	return g.listGitHubRepos(boundedGitHubRepoLimit(limit), func(ctx context.Context, client *github.Client, page github.ListOptions) ([]*github.Repository, *github.Response, error) {
-		opts := &github.RepositoryListByOrgOptions{Sort: "pushed", Direction: "desc", ListOptions: page}
-		return client.Repositories.ListByOrg(ctx, org, opts)
-	})
-}
-
 const maxGitHubRepoPageSize = 100
 
 func boundedGitHubRepoLimit(limit int) int {
@@ -605,44 +583,6 @@ func gitHubRepo(repo *github.Repository) GitHubRepo {
 	if repo.CreatedAt != nil {
 		result.CreatedAt = repo.CreatedAt.Format(time.RFC3339)
 	}
-	return result
-}
-
-// RepoCreate creates a GitHub repository and optionally prepares a local copy.
-func (g *GitHubService) RepoCreate(options GitHubRepoCreateOptions) GitHubRepoCreateResult {
-	name := options.Name
-	owner := ""
-	if prefix, suffix, found := strings.Cut(name, "/"); found {
-		owner, name = prefix, suffix
-	}
-	initialized := options.AddReadme || options.GitIgnore != "" || options.License != ""
-	repo, message := g.createGitHubRepo(owner, github.CreateRepositoryRequest{
-		Name: name, Private: github.Ptr(options.Private), Description: github.Ptr(options.Description),
-		AutoInit: github.Ptr(options.AddReadme), GitignoreTemplate: optionalGitHubString(options.GitIgnore),
-		LicenseTemplate: optionalGitHubString(options.License),
-	})
-	if message != "" {
-		return GitHubRepoCreateResult{Repo: repo, Error: message}
-	}
-	result := GitHubRepoCreateResult{Success: true, Repo: repo}
-	if !options.Clone {
-		return result
-	}
-	dir := filepath.Join(options.ClonePath, repo.Name)
-	if initialized {
-		clone := g.cloneGitHubRepo(repo.CloneURL, options.ClonePath, false, 4)
-		if clone.Success {
-			result.CloneDir = clone.CloneDir
-			return result
-		}
-	} else if init := g.runner.RunGit(options.ClonePath, "init", "--", repo.Name); init.Success {
-		if remote := g.runner.RunGit(dir, "remote", "add", "origin", repo.CloneURL); remote.Success {
-			result.CloneDir = dir
-			return result
-		}
-	}
-	result.Success = false
-	result.Error = "The repository was created on GitHub. Clone it into an available folder from Open Project."
 	return result
 }
 

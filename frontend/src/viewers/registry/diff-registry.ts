@@ -107,16 +107,3 @@ export function registerDiffViewer(config: DiffViewerConfig): void {
 export function resolveDiffViewer(request: DiffRenderRequest): DiffViewerConfig | undefined {
   return diffViewers.find((viewer) => viewer.canHandle(request));
 }
-
-export function getDiffViewerById(id: string): DiffViewerConfig | undefined {
-  return diffViewers.find((viewer) => viewer.id === id);
-}
-
-export function getAllDiffViewers(): readonly DiffViewerConfig[] {
-  return [...diffViewers];
-}
-
-export function clearDiffViewers(): void {
-  diffViewers = [];
-  registrationCounter = 0;
-}

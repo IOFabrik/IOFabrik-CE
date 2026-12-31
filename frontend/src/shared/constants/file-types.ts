@@ -76,7 +76,3 @@ export function fileKindFromPath(filePath: string): FileKind {
 
   return 'unknown';
 }
-
-export function isFileKind(filePath: string, kind: Exclude<FileKind, 'unknown'>): boolean {
-  return fileKindFromPath(filePath) === kind;
-}

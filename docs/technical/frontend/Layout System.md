@@ -128,7 +128,6 @@ When no project is open, `ExplorerPage` selects a welcome page from
 | Modal | Location | Trigger |
 |-------|----------|---------|
 | `BranchModal` | `widgets/layout/BranchModal.tsx` | Create branch action |
-| `BranchNameModal` | `widgets/layout/BranchNameModal.tsx` | New branch name |
 | `RewindConfirmModal` | `widgets/layout/RewindConfirmModal.tsx` | Rewind action |
 | `SwitchProjectModal` | `widgets/layout/SwitchProjectModal.tsx` | Project switcher |
 | `NonGitFolderPromptModal` | `widgets/layout/NonGitFolderPromptModal.tsx` | Open a folder without Git tracking |

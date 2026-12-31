@@ -41,28 +41,12 @@ export function GetTrackedPatterns(repoPath: string): $CancellablePromise<$model
 }
 
 /**
- * GetUntrackedLargeFiles returns new (not yet committed) files whose size exceeds thresholdMB.
- * 
- * It shells out to `git status --porcelain --untracked-files=all`, filters for:
- *   - ?? entries (untracked)
- *   - A* entries (newly added/staged)
- * 
- * Then it stats each file and returns those above the threshold.
- * Paths in the result are relative to the repository root.
- */
-export function GetUntrackedLargeFiles(repoPath: string, thresholdMB: number): $CancellablePromise<$models.UntrackedLargeFile[]> {
-    return $Call.ByID(3229705954, repoPath, thresholdMB).then(($result: any) => {
-        return $$createType5($result);
-    });
-}
-
-/**
  * InitializeLFS initializes Git LFS for a repository
  * This runs `git lfs install` in the repo context
  */
 export function InitializeLFS(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(4068628660, repoPath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType4($result);
     });
 }
 
@@ -71,7 +55,7 @@ export function InitializeLFS(repoPath: string): $CancellablePromise<$models.Ope
  */
 export function IsLFSEnabled(repoPath: string): $CancellablePromise<$models.LFSInfo> {
     return $Call.ByID(777634155, repoPath).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType5($result);
     });
 }
 
@@ -85,29 +69,11 @@ export function IsLFSInstalled(): $CancellablePromise<boolean> {
 }
 
 /**
- * LFSEnv returns LFS environment and configuration information.
- * Equivalent to: git lfs env
- */
-export function LFSEnv(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1295838005, repoPath);
-}
-
-/**
- * LFSFetch downloads LFS objects for the current ref or specified refs.
- * Equivalent to: git lfs fetch [remote] [refs...]
- */
-export function LFSFetch(repoPath: string, remote: string, ...refs: string[]): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3211102006, repoPath, remote, refs).then(($result: any) => {
-        return $$createType6($result);
-    });
-}
-
-/**
  * LFSLock locks a file to prevent others from modifying it
  */
 export function LFSLock(repoPath: string, filePath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1039388573, repoPath, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType4($result);
     });
 }
 
@@ -116,7 +82,7 @@ export function LFSLock(repoPath: string, filePath: string): $CancellablePromise
  */
 export function LFSLocks(repoPath: string): $CancellablePromise<$models.LFSLock[]> {
     return $Call.ByID(1959809962, repoPath).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType7($result);
     });
 }
 
@@ -126,16 +92,8 @@ export function LFSLocks(repoPath: string): $CancellablePromise<$models.LFSLock[
  */
 export function LFSLsFiles(repoPath: string): $CancellablePromise<string[]> {
     return $Call.ByID(2518439810, repoPath).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType8($result);
     });
-}
-
-/**
- * LFSMigrateInfo shows migration info without making changes.
- * Equivalent to: git lfs migrate info
- */
-export function LFSMigrateInfo(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(516588855, repoPath);
 }
 
 /**
@@ -147,38 +105,11 @@ export function LFSPointer(repoPath: string, filePath: string): $CancellableProm
 }
 
 /**
- * LFSPrune removes old LFS files from the local cache.
- * Equivalent to: git lfs prune
- */
-export function LFSPrune(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3200210414, repoPath).then(($result: any) => {
-        return $$createType6($result);
-    });
-}
-
-/**
- * LFSPruneDryRun shows what would be removed by prune without actually removing.
- * Equivalent to: git lfs prune --dry-run
- */
-export function LFSPruneDryRun(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1158654752, repoPath);
-}
-
-/**
- * LFSStatus returns the status of LFS-tracked files in the working directory
- */
-export function LFSStatus(repoPath: string): $CancellablePromise<$models.LFSFileStatus[]> {
-    return $Call.ByID(1450658780, repoPath).then(($result: any) => {
-        return $$createType12($result);
-    });
-}
-
-/**
  * LFSUnlock unlocks a file. If force is true, can unlock files locked by others.
  */
 export function LFSUnlock(repoPath: string, filePath: string, force: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1090434526, repoPath, filePath, force).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType4($result);
     });
 }
 
@@ -188,7 +119,7 @@ export function LFSUnlock(repoPath: string, filePath: string, force: boolean): $
  */
 export function TrackPattern(repoPath: string, ...patterns: string[]): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2804154948, repoPath, patterns).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType4($result);
     });
 }
 
@@ -198,7 +129,7 @@ export function TrackPattern(repoPath: string, ...patterns: string[]): $Cancella
  */
 export function UntrackPattern(repoPath: string, pattern: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2148729903, repoPath, pattern).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType4($result);
     });
 }
 
@@ -207,12 +138,8 @@ const $$createType0 = $models.PresetPattern.createFrom;
 const $$createType1 = $Create.Array($$createType0);
 const $$createType2 = $models.TrackedPattern.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $models.UntrackedLargeFile.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $models.OperationResult.createFrom;
-const $$createType7 = $models.LFSInfo.createFrom;
-const $$createType8 = $models.LFSLock.createFrom;
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $Create.Array($Create.Any);
-const $$createType11 = $models.LFSFileStatus.createFrom;
-const $$createType12 = $Create.Array($$createType11);
+const $$createType4 = $models.OperationResult.createFrom;
+const $$createType5 = $models.LFSInfo.createFrom;
+const $$createType6 = $models.LFSLock.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = $Create.Array($Create.Any);

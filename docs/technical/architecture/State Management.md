@@ -69,9 +69,9 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 
 ### AuthContext, Supabase session
 
-`frontend/src/domain/auth/context/AuthContext.tsx` restores the Supabase session from the OS keychain and exposes `loginWithPassword`, `logout`, and `refreshSession`.
+`frontend/src/domain/auth/context/AuthContext.tsx` restores a Supabase session that an earlier version stored in the OS keychain, and exposes `logout`. The app has no screen for a new account sign-in.
 
-At startup, the context calls `AuthService.LoadSession()` and validates the stored session. It persists a valid refreshed session through `SaveSession()`. It clears a rejected session through `ClearSession()`. A keychain or storage failure preserves the stored credential for retry and lets the app continue in guest mode.
+At startup, the context calls `AuthService.LoadSession()` and validates the stored session. It persists a valid refreshed session through `SaveSession()`. It clears a rejected session through `ClearSession()`. A keychain or storage failure preserves the stored credential for retry and lets the app continue signed out.
 
 ### Sync and Restore
 

@@ -1,19 +1,6 @@
 # Other services
 
-These services handle image comparison, native dialogs, session storage, debug logging, portable tools, and ACD previews.
-
-## ImageDiffService
-
-`services/image_diff_service.go` compares images pixel by pixel between Git revisions. The [ImageDiffViewer](../../frontend/Viewer%20System.md) uses it to display image changes.
-
-| Method | Purpose |
-|--------|---------|
-| `ImageDiff(repoPath, filePath, oldRevision, newRevision)` | Compare two revisions |
-| `ImageDiffWorking(repoPath, filePath)` | Compare the working image against HEAD |
-| `ImageDiffCommit(repoPath, filePath, commitHash)` | Compare an image commit against its parent |
-| `IsImageFile(filePath)` | Check whether the extension supports image diffing |
-
-The service uses the `imgdiff` Go library and returns a base64-encoded PNG with the changed pixels highlighted.
+These services handle native dialogs, session storage, debug logging, portable tools, and ACD previews.
 
 ## FileDialogService
 

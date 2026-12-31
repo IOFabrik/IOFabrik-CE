@@ -293,30 +293,6 @@ func TestDebugLogger_Stats(t *testing.T) {
 // GetEntryByID
 // ---------------------------------------------------------------------------
 
-func TestDebugLogger_GetEntryByID(t *testing.T) {
-	dl := freshLogger(10)
-	dl.forceLog(LogLevelInfo, LogCategoryCommand, "a", "first", LogDetails{}, -1)
-	dl.forceLog(LogLevelInfo, LogCategoryCommand, "b", "second", LogDetails{}, -1)
-
-	entries := dl.GetEntries(LogFilter{})
-	if len(entries) < 2 {
-		t.Fatal("expected at least 2 entries")
-	}
-
-	found := dl.GetEntryByID(entries[1].ID)
-	if found == nil {
-		t.Fatal("expected to find entry by ID")
-	}
-	if found.Message != "second" {
-		t.Errorf("expected 'second', got %q", found.Message)
-	}
-
-	notFound := dl.GetEntryByID(99999)
-	if notFound != nil {
-		t.Error("expected nil for non-existent ID")
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Sanitisation
 // ---------------------------------------------------------------------------

@@ -29,28 +29,10 @@ export function ApplyGitignoreTemplate(repoPath: string, templateID: string): $C
 }
 
 /**
- * ClearCredentialCache clears cached credentials
- */
-export function ClearCredentialCache(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(367077021, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * ClearProjectDefaultFallback removes the preference without requiring a replacement.
  */
 export function ClearProjectDefaultFallback(repoPath: string, expectedOrigin: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3872408576, repoPath, expectedOrigin).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * DeleteSettings removes settings for a repository
- */
-export function DeleteSettings(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1031712797, repoPath).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -75,38 +57,12 @@ export function EnsureIOFabrikDir(repoPath: string): $CancellablePromise<$models
 }
 
 /**
- * FixRemoteURL connects a missing remote or repairs it in place. Removing
- * the remote would erase branch tracking and Sync's last known shared tips.
- */
-export function FixRemoteURL(repoPath: string, remoteName: string, newURL: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1262483621, repoPath, remoteName, newURL).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * GetAllGitConfigs returns all local git config values for the repository
- */
-export function GetAllGitConfigs(repoPath: string): $CancellablePromise<{ [_ in string]?: string }> {
-    return $Call.ByID(4259755347, repoPath).then(($result: any) => {
-        return $$createType2($result);
-    });
-}
-
-/**
  * GetDefaultSettings returns the default settings for a new repository
  */
 export function GetDefaultSettings(repoPath: string): $CancellablePromise<$models.RepositorySettings> {
     return $Call.ByID(645351299, repoPath).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType2($result);
     });
-}
-
-/**
- * GetGitConfig returns a git config value for the repository
- */
-export function GetGitConfig(repoPath: string, key: string): $CancellablePromise<string> {
-    return $Call.ByID(3247104257, repoPath, key);
 }
 
 /**
@@ -115,7 +71,7 @@ export function GetGitConfig(repoPath: string, key: string): $CancellablePromise
  */
 export function GetGitignoreTemplates(): $CancellablePromise<$models.GitignoreTemplateOption[]> {
     return $Call.ByID(2670976308).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType4($result);
     });
 }
 
@@ -125,16 +81,7 @@ export function GetGitignoreTemplates(): $CancellablePromise<$models.GitignoreTe
  */
 export function GetProjectDefaultBranch(repoPath: string): $CancellablePromise<$models.ProjectDefaultBranchResult> {
     return $Call.ByID(1015358339, repoPath).then(($result: any) => {
-        return $$createType6($result);
-    });
-}
-
-/**
- * GetReflog returns recent reflog entries for recovery purposes
- */
-export function GetReflog(repoPath: string, limit: number): $CancellablePromise<$models.ReflogEntry[]> {
-    return $Call.ByID(1134520352, repoPath, limit).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType5($result);
     });
 }
 
@@ -143,7 +90,7 @@ export function GetReflog(repoPath: string, limit: number): $CancellablePromise<
  */
 export function GetRemotes(repoPath: string): $CancellablePromise<$models.GitRemoteInfo[]> {
     return $Call.ByID(3656968264, repoPath).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType7($result);
     });
 }
 
@@ -152,7 +99,7 @@ export function GetRemotes(repoPath: string): $CancellablePromise<$models.GitRem
  */
 export function GetSettings(repoPath: string): $CancellablePromise<$models.RepositorySettings> {
     return $Call.ByID(674322656, repoPath).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType2($result);
     });
 }
 
@@ -161,7 +108,7 @@ export function GetSettings(repoPath: string): $CancellablePromise<$models.Repos
  */
 export function GetTaskStatuses(): $CancellablePromise<{ [_ in string]?: $models.BackgroundTaskStatus | null }> {
     return $Call.ByID(3070104342).then(($result: any) => {
-        return $$createType13($result);
+        return $$createType10($result);
     });
 }
 
@@ -172,7 +119,7 @@ export function GetTaskStatuses(): $CancellablePromise<{ [_ in string]?: $models
  */
 export function ReadRepoLocalConfig(repoPath: string): $CancellablePromise<$models.RepoLocalConfig> {
     return $Call.ByID(325679112, repoPath).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType11($result);
     });
 }
 
@@ -183,7 +130,7 @@ export function ReadRepoLocalConfig(repoPath: string): $CancellablePromise<$mode
  */
 export function ReadRepoPersonalConfig(repoPath: string): $CancellablePromise<$models.RepoPersonalConfig> {
     return $Call.ByID(2896515293, repoPath).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType12($result);
     });
 }
 
@@ -197,21 +144,12 @@ export function RecoverFromDetachedHead(repoPath: string, newBranchName: string,
 }
 
 /**
- * RecoverToReflogEntry recovers the repository to a specific reflog entry
- */
-export function RecoverToReflogEntry(repoPath: string, hash: string, createBranch: boolean, branchName: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3716644711, repoPath, hash, createBranch, branchName).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * RefreshProjectDefaultBranch explicitly discovers origin's GitHub default and
  * retains successful identity for offline use. Fallbacks remain subordinate.
  */
 export function RefreshProjectDefaultBranch(repoPath: string): $CancellablePromise<$models.ProjectDefaultBranchResult> {
     return $Call.ByID(1621847776, repoPath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType5($result);
     });
 }
 
@@ -220,15 +158,6 @@ export function RefreshProjectDefaultBranch(repoPath: string): $CancellablePromi
  */
 export function RepairRepository(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(499381074, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * ResetHard performs a hard reset to a specific ref (use with caution)
- */
-export function ResetHard(repoPath: string, ref: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2040807579, repoPath, ref, confirm).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -277,29 +206,11 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
 }
 
 /**
- * SetGitConfig sets a git config value for the repository
- */
-export function SetGitConfig(repoPath: string, key: string, value: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(103690093, repoPath, key, value).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * SetProjectDefaultBranch stores an exact fallback after one UI confirmation.
  * A known GitHub default cannot be overridden. No checkout or remote is changed.
  */
 export function SetProjectDefaultBranch(repoPath: string, branch: string, expectedOrigin: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(4059472151, repoPath, branch, expectedOrigin).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * SetUpstreamBranch sets the upstream tracking branch
- */
-export function SetUpstreamBranch(repoPath: string, remoteBranch: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2964227604, repoPath, remoteBranch).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -314,28 +225,10 @@ export function StartBackgroundTasks(repoPath: string): $CancellablePromise<$mod
 }
 
 /**
- * StashAndReset stashes current changes before resetting
- */
-export function StashAndReset(repoPath: string, ref: string, stashMessage: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2738364712, repoPath, ref, stashMessage).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * StopBackgroundTasks stops all background tasks for a repository
  */
 export function StopBackgroundTasks(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3301198759, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UnsetGitConfig removes a git config value from the repository
- */
-export function UnsetGitConfig(repoPath: string, key: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2350127138, repoPath, key).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -383,17 +276,14 @@ export function WriteRepoPersonalConfig(repoPath: string, config: $models.RepoPe
 // Private type creation functions
 const $$createType0 = $models.OperationResult.createFrom;
 const $$createType1 = $models.RecoveryDiagnostics.createFrom;
-const $$createType2 = $Create.Map($Create.Any, $Create.Any);
-const $$createType3 = $models.RepositorySettings.createFrom;
-const $$createType4 = $models.GitignoreTemplateOption.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $models.ProjectDefaultBranchResult.createFrom;
-const $$createType7 = $models.ReflogEntry.createFrom;
-const $$createType8 = $Create.Array($$createType7);
-const $$createType9 = $models.GitRemoteInfo.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $models.BackgroundTaskStatus.createFrom;
-const $$createType12 = $Create.Nullable($$createType11);
-const $$createType13 = $Create.Map($Create.Any, $$createType12);
-const $$createType14 = $models.RepoLocalConfig.createFrom;
-const $$createType15 = $models.RepoPersonalConfig.createFrom;
+const $$createType2 = $models.RepositorySettings.createFrom;
+const $$createType3 = $models.GitignoreTemplateOption.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = $models.ProjectDefaultBranchResult.createFrom;
+const $$createType6 = $models.GitRemoteInfo.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = $models.BackgroundTaskStatus.createFrom;
+const $$createType9 = $Create.Nullable($$createType8);
+const $$createType10 = $Create.Map($Create.Any, $$createType9);
+const $$createType11 = $models.RepoLocalConfig.createFrom;
+const $$createType12 = $models.RepoPersonalConfig.createFrom;

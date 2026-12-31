@@ -295,21 +295,6 @@ func (dl *DebugLogger) GetEntries(filter LogFilter) []LogEntry {
 	return filtered[start:end]
 }
 
-// GetEntryByID returns a single entry by its ID, or nil if not found.
-func (dl *DebugLogger) GetEntryByID(id int64) *LogEntry {
-	dl.mu.RLock()
-	defer dl.mu.RUnlock()
-
-	for i := 0; i < dl.count; i++ {
-		idx := (dl.head - dl.count + i + dl.maxSize) % dl.maxSize
-		if dl.entries[idx].ID == id {
-			entry := dl.entries[idx]
-			return &entry
-		}
-	}
-	return nil
-}
-
 // chronologicalEntries returns all entries from oldest to newest.
 // Caller must hold at least an RLock.
 func (dl *DebugLogger) chronologicalEntries() []LogEntry {

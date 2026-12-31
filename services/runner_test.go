@@ -213,29 +213,6 @@ func TestRunGit_Version(t *testing.T) {
 	}
 }
 
-func TestMustRunGit_Success(t *testing.T) {
-	runner := NewCommandRunner()
-
-	output, err := runner.MustRunGit(".", "--version")
-
-	if err != nil {
-		t.Skipf("Git not available: %v", err)
-	}
-	if output == "" {
-		t.Error("Expected non-empty output")
-	}
-}
-
-func TestMustRunGit_Failure(t *testing.T) {
-	runner := NewCommandRunner()
-
-	_, err := runner.MustRunGit(".", "invalid-subcommand")
-
-	if err == nil {
-		t.Error("Expected error for invalid git command")
-	}
-}
-
 func TestRun_WorkingDirectory(t *testing.T) {
 	runner := NewCommandRunner()
 

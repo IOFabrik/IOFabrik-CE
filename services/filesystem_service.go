@@ -306,14 +306,6 @@ func (f *FileSystemService) OpenFile(path string) OpenFileResult {
 	return OpenFileResult{Success: true}
 }
 
-// GetParentDirectory returns the parent directory of the given path
-func (f *FileSystemService) GetParentDirectory(path string) string {
-	if path == "" {
-		return ""
-	}
-	return filepath.Dir(path)
-}
-
 // OpenInTerminal opens a terminal at the specified path
 func (f *FileSystemService) OpenInTerminal(path string) OpenFileResult {
 	done := LogMethod("FileSystemService.OpenInTerminal", map[string]interface{}{"path": path})

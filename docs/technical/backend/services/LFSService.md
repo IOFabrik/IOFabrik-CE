@@ -47,15 +47,11 @@ func NewLFSService() *LFSService {
 
 | Method | Git Command | Purpose |
 |--------|------------|---------|
-| `LFSFetch(repoPath, remote, refs...)` | `git lfs fetch <remote> [refs...]` | Download selected LFS objects |
-| `LFSPrune(repoPath)` | `git lfs prune` | Remove old local LFS objects |
 
 ### Large file detection
 
 | Method | Purpose |
 |--------|---------|
-| `GetUntrackedLargeFiles(repoPath, thresholdMB)` | Find new untracked or staged files above the size threshold in megabytes |
-| `LFSStatus(repoPath)` | Read LFS tracking status |
 
 ## Auto-track flow
 
@@ -72,7 +68,7 @@ User selects Save Changes
   → Run the pending Save action
 ```
 
-Cancelling the dialog cancels the pending Save. The hook rejects late work after the project changes. `GetUntrackedLargeFiles()` is a separate API for size-based detection.
+Cancelling the dialog cancels the pending Save. The hook rejects late work after the project changes.
 
 See [Explorer feature](../../frontend/features/Explorer%20Feature.md) for the frontend integration.
 

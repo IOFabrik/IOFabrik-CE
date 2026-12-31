@@ -341,9 +341,7 @@ func TestPersonalConfigAtomicWriteDoesNotStagePersonalFiles(t *testing.T) {
 				if _, err := dir.Stat(source); err != nil {
 					t.Fatalf("temporary file unavailable during Save: %v", err)
 				}
-				if staged := NewGitService().AddAll(repo); !staged.Success {
-					t.Fatal(staged.Error)
-				}
+				runGitCmd(t, repo, "add", ".")
 				for _, path := range strings.Split(runGitOutput(t, repo, "diff", "--cached", "--name-only", "-z"), "\x00") {
 					if strings.HasPrefix(path, ".iofabrik/") {
 						t.Errorf("Save staged personal settings: %q", path)

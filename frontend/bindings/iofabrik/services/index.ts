@@ -9,7 +9,6 @@ import * as FileSystemService from "./filesystemservice.js";
 import * as FileWatcherService from "./filewatcherservice.js";
 import * as GitHubService from "./githubservice.js";
 import * as GitService from "./gitservice.js";
-import * as ImageDiffService from "./imagediffservice.js";
 import * as IntegrationSessionService from "./integrationsessionservice.js";
 import * as LFSService from "./lfsservice.js";
 import * as LocalBinService from "./localbinservice.js";
@@ -26,7 +25,6 @@ export {
     FileWatcherService,
     GitHubService,
     GitService,
-    ImageDiffService,
     IntegrationSessionService,
     LFSService,
     LocalBinService,
@@ -106,17 +104,14 @@ export {
     GitHubOrganization,
     GitHubOrganizationsResult,
     GitHubRepo,
-    GitHubRepoCreateOptions,
     GitHubRepoCreateResult,
     GitHubRepoListResult,
     GitRemoteInfo,
     GitVersion,
     GitignoreTemplateOption,
     GraphCommit,
-    ImageDiffResult,
     IntegrationSessionSnapshot,
     LDSDKFeatures,
-    LFSFileStatus,
     LFSInfo,
     LFSLock,
     LocalBinProgress,
@@ -148,7 +143,6 @@ export {
     ReadFileBase64Result,
     ReadTextFileResult,
     RecoveryDiagnostics,
-    ReflogEntry,
     RemoteBranch,
     RepoEventBus,
     RepoInfo,
@@ -159,10 +153,8 @@ export {
     RepositorySettings,
     SessionReview,
     SessionReviewFile,
-    StashEntry,
     SyncPreview,
     SyncResult,
     TrackedPattern,
-    UntrackedLargeFile,
     UserProfile
 } from "./models.js";

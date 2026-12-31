@@ -568,6 +568,13 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 	return result
 }
 
+// binaryImageExtensions are the images that a comparison delivers as bytes.
+// SVG is text and stays in the text comparison.
+var binaryImageExtensions = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
+	".webp": true, ".bmp": true, ".tiff": true, ".tif": true,
+}
+
 func (g *GitService) captureFileComparison(ctx context.Context, repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
 	ctx, cancel := context.WithTimeout(ctx, comparisonTimeout)
 	defer cancel()
@@ -714,7 +721,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	}
 	// Preserve binary bytes across JSON using the same verified local read.
 	// A later revision read could fetch LFS content or run project filters.
-	if ext := strings.ToLower(filepath.Ext(currentName)); request.Kind == "local-merge" && (imageDiffExtensions[ext] || ext == ".pdf") {
+	if ext := strings.ToLower(filepath.Ext(currentName)); request.Kind == "local-merge" && (binaryImageExtensions[ext] || ext == ".pdf") {
 		for _, side := range []*ComparisonRevision{&result.OldRevision, &result.NewRevision} {
 			if side.State == "present" {
 				side.Binary = &FileBase64Result{
