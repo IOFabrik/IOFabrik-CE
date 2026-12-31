@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -172,19 +173,19 @@ func (l *LFSService) GetTrackedPatterns(repoPath string) ([]TrackedPattern, erro
 	return patterns, nil
 }
 
-// TrackPattern adds a file pattern to be tracked by Git LFS
-// Runs: git lfs track "<pattern>"
-func (l *LFSService) TrackPattern(repoPath string, pattern string) OperationResult {
+// TrackPattern adds file patterns to be tracked by Git LFS
+// Runs: git lfs track "<pattern>"... once, because each start of Git LFS is slow on Windows
+func (l *LFSService) TrackPattern(repoPath string, patterns ...string) OperationResult {
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
 	defer previewRelease()
 
-	done := LogMethod("LFSService.TrackPattern", map[string]interface{}{"repoPath": repoPath, "pattern": pattern})
+	done := LogMethod("LFSService.TrackPattern", map[string]interface{}{"repoPath": repoPath, "patterns": patterns})
 	defer func() { done(nil, nil) }()
 
-	if pattern == "" {
+	if len(patterns) == 0 || slices.Contains(patterns, "") {
 		return failedOp("Pattern is required")
 	}
 
@@ -192,12 +193,12 @@ func (l *LFSService) TrackPattern(repoPath string, pattern string) OperationResu
 		return failedOp("Git LFS is not installed")
 	}
 
-	result := l.runner.RunGit(repoPath, "lfs", "track", pattern)
+	result := l.runner.RunGit(repoPath, append([]string{"lfs", "track"}, patterns...)...)
 	if !result.Success {
 		return failedOp("Failed to track pattern: " + getErrorMessage(result))
 	}
 
-	return successOp(fmt.Sprintf("Now tracking '%s' with Git LFS", pattern))
+	return successOp(fmt.Sprintf("Now tracking '%s' with Git LFS", strings.Join(patterns, "', '")))
 }
 
 // UntrackPattern removes a file pattern from Git LFS tracking

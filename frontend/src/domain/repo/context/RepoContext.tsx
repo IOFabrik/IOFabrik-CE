@@ -1759,10 +1759,8 @@ const generateOperationId = useCallback((): string => {
         if (needsFirstSnapshot) {
           const lfsResult = await InitializeLFS(path);
           if (!lfsResult.success) return { success: false, error: 'Could not prepare large-file support. Check supporting tools and try again.' };
-          for (const preset of await GetPresetPatterns()) {
-            const tracked = await TrackPattern(path, preset.pattern);
-            if (!tracked.success) return { success: false, error: 'Could not prepare large-file tracking. Check folder permissions and try again.' };
-          }
+          const tracked = await TrackPattern(path, ...(await GetPresetPatterns()).map(({ pattern }) => pattern));
+          if (!tracked.success) return { success: false, error: 'Could not prepare large-file tracking. Check folder permissions and try again.' };
           // A retry after a verified save must preserve committed project metadata.
           try {
             const configResult = await WriteRepoLocalConfig(path, {
