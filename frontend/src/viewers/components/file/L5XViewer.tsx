@@ -21,10 +21,10 @@ import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystems
 import { ICON_SIZES } from '../../../shared/constants';
 import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
-import { onEvent } from '../../../shared/runtime/events';
 import type { L5XRoutineSelection } from '../../registry/diff-registry';
 import type { ViewerProps } from '../../registry/viewer-registry';
-import { canCacheViewerText, invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
+import { cachedParse } from '../../registry/viewer-cache';
+import { useFileContent } from './useFileContent';
 import { getPathFileName } from '../shared/path-utils';
 import L5XEntityNavigator from '../shared/L5XEntityNavigator';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
@@ -98,74 +98,21 @@ interface L5XViewActions {
   onShowPretty?: () => void;
 }
 
-/**
- * L5XViewer - Displays Rockwell Automation L5X ladder logic files.
- * Part of the multi-viewer architecture.
- * Uses cached parsed data to persist across tab switches.
- */
+async function loadL5X(filePath: string): Promise<L5XDocumentResult> {
+  const result = await ReadTextFile(filePath);
+  if (!result.success) {
+    throw new Error(result.tooLarge
+      ? 'This file exceeds the viewer size limit. Open it in the default app to inspect it.'
+      : result.unsupportedEncoding && result.error
+      ? result.error
+      : 'Cannot read this file. Check that it is available, then reopen it.');
+  }
+  return cachedParse(filePath, result.content || '', parseL5XDocument);
+}
+
+/** Displays Rockwell Automation L5X files. Part of the multi-viewer architecture. */
 function L5XViewer({ filePath, ...actions }: ViewerProps & L5XViewActions): JSX.Element {
-  const [refreshCounter, setRefreshCounter] = useState(0);
-
-  const normalizedFilePath = useMemo(() => filePath.replace(/\\/g, '/'), [filePath]);
-
-  useEffect(() => {
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path?.replace(/\\/g, '/');
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
-
-      if (!changedPath || isDir) return;
-      if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
-
-      const samePath =
-        changedPath === normalizedFilePath ||
-        changedPath.toLowerCase() === normalizedFilePath.toLowerCase();
-
-      if (!samePath) return;
-
-      invalidateCachedContent(filePath);
-      invalidateCachedContent(`l5x:${filePath}`);
-      setRefreshCounter((current) => current + 1);
-    };
-
-    const unsubscribe = onEvent('files-changed', handleFilesChanged);
-
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [filePath, normalizedFilePath]);
-
-  // Loader function for cached content - parses L5X file
-  const loadAndParseFile = useCallback(async (skipCache: () => void): Promise<L5XDocumentResult> => {
-    const result = await ReadTextFile(filePath);
-    
-    if (!result.success) {
-      throw new Error(result.tooLarge
-        ? 'This file exceeds the viewer size limit. Open it in the default app to inspect it.'
-        : result.unsupportedEncoding && result.error
-        ? result.error
-        : 'Cannot read this file. Check that it is available, then reopen it.');
-    }
-
-    const source = result.content || '';
-    if (!canCacheViewerText(source)) skipCache();
-    return parseL5XDocument(source);
-  }, [filePath]);
-
-  // Use cached content - persists across tab/view switches
-  const { data: documentResult, error, isLoading } = useCachedContent<L5XDocumentResult>(
-    `l5x:${filePath}`,
-    loadAndParseFile,
-    [refreshCounter]
-  );
+  const { data: documentResult, error, isLoading } = useFileContent(filePath, loadL5X);
   return <L5XDocumentViewer filePath={filePath} documentResult={documentResult}
     isLoading={isLoading} error={error} {...actions} />;
 }

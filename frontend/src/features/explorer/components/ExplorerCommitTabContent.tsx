@@ -1,10 +1,9 @@
 import { memo, useCallback, useEffect, useState } from 'react';
-import { DiffCommitFileRaw, ShowCommit } from '../../../../bindings/iofabrik/services/gitservice';
-import { useRepo, type CommitDetail, type FileDiff } from '../../../context';
+import { ShowCommit } from '../../../../bindings/iofabrik/services/gitservice';
+import { useRepo, type CommitDetail } from '../../../context';
 import { useIntegrationSession } from '../../integration';
 import LoadingState from '../../../shared/ui/LoadingState';
 import CommitOverviewPanel from '../../history/components/CommitOverviewPanel';
-import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
 
 interface ExplorerCommitTabContentProps {
   commitHash: string;
@@ -25,9 +24,7 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
   const { startRestore, isSaveBlocked } = useIntegrationSession();
   const [commit, setCommit] = useState<CommitDetail | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
-  const [currentDiff, setCurrentDiff] = useState<FileDiff | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isDiffLoading, setIsDiffLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -44,7 +41,6 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
       setIsLoading(true);
       setLoadError(null);
       setSelectedFilePath(null);
-      setCurrentDiff(null);
 
       try {
         const detail = await ShowCommit(repoPath, commitHash);
@@ -81,33 +77,8 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
     };
   }, [repoPath, commitHash]);
 
-  const handleSelectFile = useCallback(async (filePath: string): Promise<void> => {
-    if (!repoPath || !commit) {
-      return;
-    }
-
-    setSelectedFilePath(filePath);
-    if (acdComparisonPath(filePath)) {
-      setCurrentDiff(null);
-      setIsDiffLoading(false);
-      return;
-    }
-    setIsDiffLoading(true);
-
-    try {
-      const diff = await DiffCommitFileRaw(repoPath, commit.hash, filePath);
-      setCurrentDiff(diff as FileDiff);
-    } catch (err) {
-      const error = err as Error;
-      setCurrentDiff({ hasError: true, error: error.message || 'Failed to load diff' } as FileDiff);
-    } finally {
-      setIsDiffLoading(false);
-    }
-  }, [repoPath, commit]);
-
   const handleBackToCommit = useCallback((): void => {
     setSelectedFilePath(null);
-    setCurrentDiff(null);
   }, []);
 
   if (isLoading) {
@@ -136,9 +107,7 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
       repoStatus={repoStatus}
       repoInfo={repoInfo}
       selectedFilePath={selectedFilePath}
-      currentDiff={currentDiff}
-      isDiffLoading={isDiffLoading}
-      onSelectFile={handleSelectFile}
+      onSelectFile={setSelectedFilePath}
       onBackToCommit={handleBackToCommit}
       onRestoreCommit={startRestore}
       onRestoreFile={restoreFileAtCommit}

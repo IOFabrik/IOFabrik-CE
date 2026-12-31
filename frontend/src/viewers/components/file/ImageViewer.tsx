@@ -18,7 +18,7 @@
  * - Caches loaded data URLs to avoid redundant backend calls
  * - Auto-refreshes when files change on disk (via files-changed event)
  */
-import { memo, useState, useMemo, useEffect, useRef } from 'react';
+import { memo, useState, useMemo, useEffect } from 'react';
 import { PhotoProvider, PhotoView } from 'react-photo-view';
 import {
   AlertCircle,
@@ -28,132 +28,42 @@ import {
   RotateCw,
   Minimize,
 } from 'lucide-react';
-import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { MediaViewerProps } from '../../registry/viewer-registry';
-import { canCacheViewerMedia } from '../../registry/viewer-cache';
+import { useFileChange } from '../../../shared/runtime/file-changes';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from './image-utils';
 import { getPathFileName } from '../shared/path-utils';
-
-// ---------------------------------------------------------------------------
-// Cache – avoids re-fetching base64 when switching tabs
-// ---------------------------------------------------------------------------
-
-interface CachedImage {
-  dataUrl: string;
-  width: number;
-  height: number;
-  fileSize: number;
-}
-
-const imageCache = new Map<string, CachedImage>();
-
-/**
- * Invalidate a specific file's image cache entry.
- * @param filePath - Absolute file path
- */
-export function invalidateImageCacheForFile(filePath: string): void {
-  imageCache.delete(filePath);
-}
-
-/**
- * Clear all image cache entries.
- */
-export function clearImageCache(): void {
-  imageCache.clear();
-}
 
 // ---------------------------------------------------------------------------
 // ImageViewer Component
 // ---------------------------------------------------------------------------
 
 function ImageViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
-  const cached = captured ? undefined : imageCache.get(filePath);
-
-  const [dataUrl, setDataUrl] = useState<string | null>(cached?.dataUrl ?? null);
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(
-    cached ? { width: cached.width, height: cached.height } : null,
-  );
-  const [fileSize, setFileSize] = useState<number | null>(cached?.fileSize ?? null);
-  const [isLoading, setIsLoading] = useState(!cached);
+  const [dataUrl, setDataUrl] = useState<string | null>(null);
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
+  const [fileSize, setFileSize] = useState<number | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Counter to force re-fetch when files change on disk
   const [refreshCounter, setRefreshCounter] = useState(0);
-  const mountedRef = useRef(true);
+  useFileChange(captured ? undefined : filePath, () => setRefreshCounter((c) => c + 1));
 
   const fileName = useMemo(() => getPathFileName(filePath), [filePath]);
-  const normalizedFilePath = useMemo(() => {
-    const normalized = filePath.replace(/\\/g, '/');
-    return normalized;
-  }, [filePath]);
-
-  // -----------------------------------------------------------------------
-  // File change subscription – refresh when file changes on disk
-  // -----------------------------------------------------------------------
-
-  useEffect(() => {
-    if (captured) return;
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path?.replace(/\\/g, '/');
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
-
-      if (!changedPath || isDir) return;
-      if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
-
-      // On Windows paths are case-insensitive; compare in lowercase.
-      const samePath =
-        changedPath === normalizedFilePath ||
-        changedPath.toLowerCase() === normalizedFilePath.toLowerCase();
-
-      if (!samePath) return;
-
-      // Invalidate this file's cache entry and bump counter to trigger re-fetch
-      imageCache.delete(filePath);
-      setRefreshCounter((c) => c + 1);
-    };
-
-    const unsubscribe = onEvent('files-changed', handleFilesChanged);
-
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [captured, filePath, normalizedFilePath]);
 
   // -----------------------------------------------------------------------
   // Load image from backend
   // -----------------------------------------------------------------------
 
   useEffect(() => {
-    mountedRef.current = true;
-
-    // Already cached – skip backend call
-    if (!captured && imageCache.has(filePath)) {
-      const c = imageCache.get(filePath)!;
-      setDataUrl(c.dataUrl);
-      setDimensions({ width: c.width, height: c.height });
-      setFileSize(c.fileSize);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
-
+    let current = true;
     setIsLoading(true);
     setError(null);
 
     const read = captured ? Promise.resolve(captured) : ReadFileBase64(filePath);
     read
       .then((result) => {
-        if (!mountedRef.current) return;
+        if (!current) return;
 
         if (!result.success) {
           setError(result.error || 'Failed to load image');
@@ -168,34 +78,25 @@ function ImageViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
         // Decode to get natural dimensions
         const img = new Image();
         img.onload = () => {
-          if (!mountedRef.current) return;
-          const dims = { width: img.naturalWidth, height: img.naturalHeight };
-          setDimensions(dims);
+          if (!current) return;
+          setDimensions({ width: img.naturalWidth, height: img.naturalHeight });
           setIsLoading(false);
-
-          // Cache for tab-switch performance
-          if (!captured && canCacheViewerMedia(result)) imageCache.set(filePath, {
-            dataUrl: url,
-            width: dims.width,
-            height: dims.height,
-            fileSize: result.size ?? 0,
-          });
         };
         img.onerror = () => {
-          if (!mountedRef.current) return;
+          if (!current) return;
           setError('Image data is corrupted or unsupported.');
           setIsLoading(false);
         };
         img.src = url;
       })
       .catch((err) => {
-        if (!mountedRef.current) return;
+        if (!current) return;
         setError(`Failed to read file: ${err?.message || err}`);
         setIsLoading(false);
       });
 
     return () => {
-      mountedRef.current = false;
+      current = false;
     };
   }, [captured, filePath, refreshCounter]);
 
