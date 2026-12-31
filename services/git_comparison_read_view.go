@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"iofabrik/internal/gitread"
 )
 
 type comparisonReadMetadata struct {
@@ -34,6 +36,34 @@ type comparisonReadView struct {
 	replacements comparisonReplacementState
 }
 
+// comparisonGitPaths returns the Git folder, the shared Git folder, the objects, the
+// index, the local attributes, ignore rules and shallow boundaries, and the project
+// folder. A bare repository has no project folder.
+func (g *GitService) comparisonGitPaths(ctx context.Context, repo string, config map[string]string) ([]string, error) {
+	if _, moved := config["core.worktree"]; !moved {
+		paths, err := readDirectly(repo, func(saved *gitread.Repo) ([]string, error) {
+			shared, information := saved.CommonDir, filepath.Join(saved.CommonDir, "info")
+			return []string{saved.GitDir, shared, filepath.Join(shared, "objects"), filepath.Join(saved.GitDir, "index"),
+				filepath.Join(information, "attributes"), filepath.Join(information, "exclude"), filepath.Join(shared, "shallow"), saved.WorkTree}, nil
+		})
+		if err == nil {
+			return paths, nil
+		}
+	}
+	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow", "--show-toplevel")
+	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
+	// Git prints the other paths before it reports that a bare repository has no top level.
+	if len(paths) != 8 && (resolved.Success || len(paths) != 7) {
+		return nil, fmt.Errorf("project folders are unavailable")
+	}
+	for _, name := range paths {
+		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\r\n\x00") {
+			return nil, fmt.Errorf("project folders are unavailable")
+		}
+	}
+	return paths, nil
+}
+
 func (g *GitService) newComparisonReadView(ctx context.Context, repo string, values map[string]string) (*comparisonReadView, error) {
 	unavailable := func() (*comparisonReadView, error) { return nil, fmt.Errorf("comparison read context is unavailable") }
 	if ctx.Err() != nil {
@@ -47,18 +77,11 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow", "--show-toplevel")
-	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
-	// Git prints the other paths before it reports that a bare repository has no top level.
-	if len(paths) != 8 && (resolved.Success || len(paths) != 7) {
+	paths, err := g.comparisonGitPaths(ctx, repo, values)
+	if err != nil {
 		return unavailable()
 	}
-	for _, name := range paths {
-		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\r\n\x00") {
-			return unavailable()
-		}
-	}
-	if resolved.Success {
+	if len(paths) == 8 {
 		selected, e1 := os.Stat(absolute)
 		working, e2 := os.Stat(paths[7])
 		if e1 != nil || e2 != nil || !selected.IsDir() || !os.SameFile(selected, working) {
@@ -70,9 +93,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 			return unavailable()
 		}
 	}
-	head := g.comparisonGit(ctx, repo, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
-	headText := strings.TrimSpace(head.Stdout) + "\n"
-	if !head.Success {
+	head, err := g.comparisonCommit(ctx, repo, "HEAD")
+	headText := head + "\n"
+	if err != nil {
 		symbolic := g.comparisonGit(ctx, repo, "symbolic-ref", "-q", "HEAD")
 		branch := strings.TrimSuffix(symbolic.Stdout, "\n")
 		if !symbolic.Success || !strings.HasPrefix(branch, "refs/heads/") || strings.ContainsAny(branch, "\r\n\x00") {

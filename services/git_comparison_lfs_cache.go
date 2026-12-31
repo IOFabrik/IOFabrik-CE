@@ -18,6 +18,22 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 	return g.readLocalLFSObject(ctx, repo, pointer, true)
 }
 
+func lfsObjectsPath(commonDir, storage string) (string, error) {
+	if !filepath.IsAbs(commonDir) || strings.ContainsAny(commonDir+storage, "\r\n\x00") {
+		return "", fmt.Errorf("LFS storage is unavailable")
+	}
+	if storage == "" {
+		storage = "lfs"
+	}
+	if !filepath.IsAbs(storage) {
+		if filepath.VolumeName(storage) != "" {
+			return "", fmt.Errorf("LFS storage is unavailable")
+		}
+		storage = filepath.Join(commonDir, storage)
+	}
+	return filepath.Join(storage, "objects"), nil
+}
+
 // Availability checks verify the same object without allocating a second viewer payload.
 func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointer acdpair.Digest, capture bool) ([]byte, error) {
 	return g.readLocalLFSPayload(ctx, repo, pointer, capture, nil)
@@ -33,29 +49,19 @@ func (g *GitService) readLocalLFSPayload(ctx context.Context, repo string, point
 	if capture && pointer.SizeBytes > maxViewerBytes {
 		return nil, errViewerTooLarge
 	}
-	common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	directory := strings.TrimSuffix(common.Stdout, "\n")
-	if !common.Success || !filepath.IsAbs(directory) || strings.ContainsAny(directory, "\r\n\x00") {
-		return unavailable()
-	}
-	configured := g.comparisonGit(ctx, repo, "config", "--get", "lfs.storage")
-	if !configured.Success && configured.ExitCode != 1 {
-		return unavailable()
-	}
-	storage := strings.TrimSuffix(configured.Stdout, "\n")
-	if strings.ContainsAny(storage, "\r\n\x00") {
-		return unavailable()
-	}
-	if storage == "" {
-		storage = "lfs"
-	}
-	if !filepath.IsAbs(storage) {
-		if filepath.VolumeName(storage) != "" {
+	objects := g.localLFSObjects
+	if objects == "" {
+		common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+		configured := g.comparisonGit(ctx, repo, "config", "--get", "lfs.storage")
+		if !common.Success || !configured.Success && configured.ExitCode != 1 {
 			return unavailable()
 		}
-		storage = filepath.Join(directory, storage)
+		var err error
+		objects, err = lfsObjectsPath(strings.TrimSuffix(common.Stdout, "\n"), strings.TrimSuffix(configured.Stdout, "\n"))
+		if err != nil {
+			return unavailable()
+		}
 	}
-	objects := filepath.Join(storage, "objects")
 	// Cache availability is an input to this captured original. Arm the exact
 	// content-addressed path before opening it, including missing ancestors.
 	// The callback belongs only to this eager capture, never to a shared cache.

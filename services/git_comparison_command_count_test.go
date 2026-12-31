@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,35 +44,50 @@ func comparisonLoads() []comparisonLoad {
 	}
 	working := FileComparisonRequest{Kind: "working", Path: "Plant.L5X", Status: "modified"}
 	return []comparisonLoad{
-		{"L5X unsaved change", false, working, func(t *testing.T) string { return edited(t, "") }, 41},
+		{"L5X unsaved change", false, working, func(t *testing.T) string { return edited(t, "") }, 8},
+		// The same limit: other files of the project must not matter.
+		{"L5X unsaved change among other changes", false, working, func(t *testing.T) string {
+			repo := edited(t, "")
+			for i := range 6 {
+				writeComparisonFile(t, repo, fmt.Sprintf("Before%d.L5X", i), strings.Repeat(fmt.Sprintln("station", i), 400))
+			}
+			runGitCmd(t, repo, "add", "Before*")
+			runGitCmd(t, repo, "commit", "-m", "Other files")
+			for i := range 6 {
+				if err := os.Rename(filepath.Join(repo, fmt.Sprintf("Before%d.L5X", i)), filepath.Join(repo, fmt.Sprintf("After%d.L5X", i))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return repo
+		}, 8},
 		{"L5X unsaved change in LFS", false, working, func(t *testing.T) string {
 			return edited(t, "*.L5X filter=lfs diff=lfs merge=lfs -text\n")
-		}, 45},
+		}, 8},
 		{"L5X new file", false, FileComparisonRequest{Kind: "working", Path: "New.L5X", Status: "added"}, func(t *testing.T) string {
 			repo := saved(t, "")
 			writeComparisonFile(t, repo, "New.L5X", strings.Repeat("current\n", 400))
 			return repo
-		}, 35},
+		}, 23},
 		{"L5X saved version", false, FileComparisonRequest{Kind: "commit", Path: "Plant.L5X", Status: "modified", NewRef: "HEAD"}, func(t *testing.T) string {
 			repo := edited(t, "")
 			runGitCmd(t, repo, "commit", "-am", "Second version")
 			return repo
-		}, 42},
+		}, 8},
 		{"ACD unsaved change", true, FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"}, func(t *testing.T) string {
 			repo, _ := modifiedACDSnapshotFixture(t)
 			return repo
-		}, 39},
+		}, 27},
 		// The same limit: the number of changed preview files must not matter.
 		{"ACD unsaved change with added, removed and renamed files", true, FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"}, func(t *testing.T) string {
 			repo, _ := changedPreviewFilesFixture(t, 6)
 			return repo
-		}, 39},
+		}, 27},
 		{"ACD saved version", true, FileComparisonRequest{Kind: "commit", Path: browseACD, Status: "modified", NewRef: "HEAD"}, func(t *testing.T) string {
 			repo, _ := modifiedACDSnapshotFixture(t)
 			runGitCmd(t, repo, "add", ".")
 			runGitCmd(t, repo, "commit", "-m", "Second version")
 			return repo
-		}, 46},
+		}, 26},
 	}
 }
 
