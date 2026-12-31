@@ -10,3 +10,7 @@ import "syscall"
 func hideWindowAttr() *syscall.SysProcAttr {
 	return nil
 }
+
+func gitWindowAttr() *syscall.SysProcAttr {
+	return nil
+}

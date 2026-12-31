@@ -15,6 +15,7 @@ import { ICON_SIZES, VIEWS } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
 import { Button } from '../../../shared/ui';
 import { Popover, PopoverTrigger, PopoverContent } from '../../../shared/ui/popover';
+import { gitUrlToWebUrl } from '../../../shared/utils/gitRemoteUrl';
 import { cn } from '../../../shared/utils/misc';
 import { getFolderNameFromPath } from '../../../shared/utils/path';
 import { RevealInFinder } from '../../../../bindings/iofabrik/services/filesystemservice';
@@ -35,25 +36,6 @@ const FILE_MANAGER_NAME = IS_MAC_OS ? 'Finder' : 'Explorer';
 // ============================================================================
 // Helpers
 // ============================================================================
-
-/**
- * Convert git remote URL to a browser URL.
- */
-function gitUrlToWebUrl(gitUrl: string): string {
-  if (!gitUrl) return '';
-
-  let webUrl = gitUrl.trim();
-
-  if (webUrl.startsWith('git@')) {
-    webUrl = webUrl.replace(/^git@/, 'https://').replace(/:([^/])/, '/$1');
-  }
-
-  if (webUrl.endsWith('.git')) {
-    webUrl = webUrl.slice(0, -4);
-  }
-
-  return webUrl;
-}
 
 // ============================================================================
 // Main Component

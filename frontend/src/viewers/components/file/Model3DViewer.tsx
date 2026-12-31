@@ -16,52 +16,23 @@
  */
 import { memo, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { AlertCircle, Loader2, Box } from 'lucide-react';
-import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { MediaViewerProps } from '../../registry/viewer-registry';
-import { canCacheViewerMedia } from '../../registry/viewer-cache';
+import { useFileChange } from '../../../shared/runtime/file-changes';
 import { base64ToFile } from './model3d-utils';
 import { getPathFileName } from '../shared/path-utils';
-
-// ---------------------------------------------------------------------------
-// Cache – avoids re-fetching base64 when switching tabs
-// ---------------------------------------------------------------------------
-
-interface CachedModel {
-  /** Raw base64 data from backend */
-  base64: string;
-  /** File size in bytes */
-  fileSize: number;
-}
-
-const modelCache = new Map<string, CachedModel>();
-
-/**
- * Invalidate a specific file's model cache entry.
- */
-export function invalidateModelCacheForFile(filePath: string): void {
-  modelCache.delete(filePath);
-}
-
-/**
- * Clear all model cache entries.
- */
-export function clearModelCache(): void {
-  modelCache.clear();
-}
 
 // ---------------------------------------------------------------------------
 // Model3DViewer Component
 // ---------------------------------------------------------------------------
 
 function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
-  const cached = captured ? undefined : modelCache.get(filePath);
-
-  const [isLoading, setIsLoading] = useState(!cached);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [fileSize, setFileSize] = useState<number | null>(cached?.fileSize ?? null);
+  const [fileSize, setFileSize] = useState<number | null>(null);
   const [refreshCounter, setRefreshCounter] = useState(0);
+  useFileChange(captured ? undefined : filePath, () => setRefreshCounter((c) => c + 1));
 
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<any>(null);
@@ -70,7 +41,6 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
   const ovModuleRef = useRef<any>(null);
 
   const fileName = useMemo(() => getPathFileName(filePath), [filePath]);
-  const normalizedFilePath = useMemo(() => filePath.replace(/\\/g, '/'), [filePath]);
 
   // -----------------------------------------------------------------------
   // Format file size for display
@@ -83,45 +53,6 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
   }, [fileSize]);
 
   // -----------------------------------------------------------------------
-  // File change subscription – refresh when file changes on disk
-  // -----------------------------------------------------------------------
-  useEffect(() => {
-    if (captured) return;
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path?.replace(/\\/g, '/');
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
-
-      if (!changedPath || isDir) return;
-      if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
-
-      // On Windows paths are case-insensitive; compare in lowercase.
-      const samePath =
-        changedPath === normalizedFilePath ||
-        changedPath.toLowerCase() === normalizedFilePath.toLowerCase();
-
-      if (!samePath) return;
-
-      modelCache.delete(filePath);
-      setRefreshCounter((c) => c + 1);
-    };
-
-    const unsubscribe = onEvent('files-changed', handleFilesChanged);
-
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [captured, filePath, normalizedFilePath]);
-
-  // -----------------------------------------------------------------------
   // Destroy viewer on unmount or file change
   // -----------------------------------------------------------------------
   const destroyViewer = useCallback(() => {
@@ -132,6 +63,8 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
         // Viewer may already be destroyed or DOM detached — safe to ignore
       }
       viewerRef.current = null;
+      // The library leaves its canvas in the page, where it would cover the next view.
+      containerRef.current?.replaceChildren();
     }
   }, []);
 
@@ -149,50 +82,33 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
     async function loadAndRender() {
       try {
         // -----------------------------------------------------------------
-        // 1. Get base64 data (from cache or backend)
+        // 1. Get base64 data
         // -----------------------------------------------------------------
-        let base64Data: string;
-        let size: number;
+        setIsLoading(true);
+        setError(null);
 
-        const cachedEntry = captured ? undefined : modelCache.get(filePath);
-        if (cachedEntry) {
-          base64Data = cachedEntry.base64;
-          size = cachedEntry.fileSize;
-        } else {
-          setIsLoading(true);
-          setError(null);
-
-          const result = captured ?? await ReadFileBase64(filePath);
-
-          if (cancelled || !mountedRef.current) return;
-
-          if (!result.success) {
-            setError(result.error || 'Failed to read 3D model file');
-            setIsLoading(false);
-            return;
-          }
-
-          if (!result.data) {
-            setError('File is empty');
-            setIsLoading(false);
-            return;
-          }
-
-          base64Data = result.data;
-          size = result.size ?? 0;
-
-          // Cache for tab-switch performance
-          if (!captured && canCacheViewerMedia(result)) modelCache.set(filePath, { base64: base64Data, fileSize: size });
-        }
+        const result = captured ?? await ReadFileBase64(filePath);
 
         if (cancelled || !mountedRef.current) return;
 
-        setFileSize(size);
+        if (!result.success) {
+          setError(result.error || 'Failed to read 3D model file');
+          setIsLoading(false);
+          return;
+        }
+
+        if (!result.data) {
+          setError('File is empty');
+          setIsLoading(false);
+          return;
+        }
+
+        setFileSize(result.size ?? 0);
 
         // -----------------------------------------------------------------
         // 2. Convert to browser File
         // -----------------------------------------------------------------
-        const file = base64ToFile(base64Data, fileName);
+        const file = base64ToFile(result.data, fileName);
 
         // -----------------------------------------------------------------
         // 3. Dynamically import OV (large dependency, only when needed)

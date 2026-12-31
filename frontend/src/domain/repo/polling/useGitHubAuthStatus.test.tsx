@@ -43,17 +43,30 @@ describe('shared GitHub authentication status', () => {
     vi.restoreAllMocks();
   });
 
-  it('checks on startup and every 10 seconds, detecting external logout and login', async () => {
+  it('checks on startup and every minute, detecting external logout and login', async () => {
     const { result } = await mountStatus();
     expect(result.current.ghAuthStatus).toMatchObject(signedIn);
     authStatus.mockResolvedValue(signedOut);
-    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_999); });
     expect(authStatus).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(result.current.ghAuthStatus?.loggedIn).toBe(false);
     authStatus.mockResolvedValue(signedIn);
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(result.current.ghAuthStatus?.loggedIn).toBe(true);
+  });
+
+  it('keeps the same status and shows no activity when a background check finds the same login', async () => {
+    authStatus.mockImplementation(async () => ({ ...signedIn }));
+    const { result } = await mountStatus();
+    const status = result.current.ghAuthStatus;
+    const pending = deferred<GitHubAuthStatus>();
+    authStatus.mockReturnValueOnce(pending.promise);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(authStatus).toHaveBeenCalledTimes(2);
+    expect(result.current.isCheckingGhAuth).toBe(false);
+    await act(async () => { pending.resolve({ ...signedIn } as GitHubAuthStatus); });
+    expect(result.current.ghAuthStatus).toBe(status);
   });
 
   it('refreshes when the app regains focus or becomes visible', async () => {
@@ -130,7 +143,7 @@ describe('shared GitHub authentication status', () => {
     const { result } = await mountStatus();
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(authStatus).toHaveBeenCalledTimes(1);
     await act(async () => { pending.resolve(signedIn); });
@@ -162,7 +175,7 @@ describe('shared GitHub authentication status', () => {
       window.dispatchEvent(new Event('focus'));
       window.dispatchEvent(new Event('online'));
       document.dispatchEvent(new Event('visibilitychange'));
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(120_000);
     });
     expect(authStatus).toHaveBeenCalledTimes(1);
   });

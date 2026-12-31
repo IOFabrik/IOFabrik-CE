@@ -13,7 +13,6 @@ import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import DiffViewer from './DiffViewer';
-import { canCacheViewerText, getCachedContent, invalidateCachedContent, setCachedContent } from '../../registry/viewer-cache';
 
 import {
   DiffCommitFileRaw,
@@ -22,7 +21,6 @@ import {
 } from '../../../../bindings/iofabrik/services/gitservice';
 import type { RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import type { DiffSide, TextDiffSource } from '../../registry/diff-registry';
-import { serializeDiffSide } from './diff-side-loaders';
 
 // ============================================================================
 // Types
@@ -32,8 +30,6 @@ export type TextDiffStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 
 export interface TextDiffViewerProps {
   textDiffSource?: TextDiffSource;
-  cacheContents?: boolean;
-  reloadToken?: number;
   /** Absolute path to the git repository root. */
   repoPath: string;
   /** Repository-relative file path (preferred). */
@@ -54,14 +50,6 @@ export interface TextDiffViewerProps {
 
   /** Whether to show the diff header (default: true). */
   showHeader?: boolean;
-}
-
-// ============================================================================
-// Cache
-// ============================================================================
-
-function cacheKey(repoPath: string, filePath: string, oldSide?: DiffSide, newSide?: DiffSide): string {
-  return `textdiff::${repoPath}::${filePath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
 }
 
 function normalizeStatus(status?: string): TextDiffStatus {
@@ -150,8 +138,6 @@ function TextDiffViewer({
   fileDiff,
   showHeader = true,
   textDiffSource,
-  cacheContents = true,
-  reloadToken = 0,
   onRetry,
 }: TextDiffViewerProps): JSX.Element {
   const repoRelativePath = useMemo((): string => {
@@ -224,17 +210,6 @@ function TextDiffViewer({
     }
 
     let cancelled = false;
-    const key = `${cacheKey(repoPath, repoRelativePath, oldSide, newSide)}::${JSON.stringify(textDiffSource)}`;
-    const cached = cacheContents ? getCachedContent<RawDiffResult>(key) : undefined;
-
-    if (cached) {
-      setDiff(applyOverrides(cached));
-      setIsLoading(false);
-      setError(cached.hasError ? (cached.error || 'Failed to load diff') : null);
-      // Still allow explicit reload to re-fetch.
-      if (reloadNonce === 0 && reloadToken === 0) return;
-    }
-
     setIsLoading(true);
     setError(null);
 
@@ -245,10 +220,6 @@ function TextDiffViewer({
         if (cancelled) return;
 
         const normalized = applyOverrides(result as unknown as RawDiffResult);
-        if (cacheContents) {
-          if (normalized.hasError || !canCacheViewerText(normalized.rawDiff)) invalidateCachedContent(key);
-          else setCachedContent(key, normalized);
-        }
         setDiff(normalized);
         setError(normalized.hasError ? (normalized.error || 'Failed to load diff') : null);
       } catch (err) {
@@ -274,17 +245,11 @@ function TextDiffViewer({
   }, [
     repoPath,
     repoRelativePath,
-    oldSide,
-    newSide,
     fileStatus,
-    oldPath,
     fileDiff,
-    cacheContents,
     applyOverrides,
     fetcher,
     reloadNonce,
-    reloadToken,
-    textDiffSource,
   ]);
 
   // Loading state (only when we don't already have something to show)

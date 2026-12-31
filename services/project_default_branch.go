@@ -227,12 +227,15 @@ func (r *RepositorySettingsService) projectDefaultBranch(repoPath string, refres
 		result.LookupMessage = "Personal settings could not be read. Check the project folder and try again."
 		return result
 	}
+	updated := reconcileProjectDefault(config, origin, repository)
+	if updated == config && !refresh {
+		return result // A read must not make another operation wait.
+	}
 	// Discovery and migration can persist settings in the worktree.
 	// Keep using the validated local identity until the review ends.
 	if r.configWrites().check(repoPath) != nil {
 		return result
 	}
-	updated := reconcileProjectDefault(config, origin, repository)
 	if updated != config {
 		if saved := r.writeRepoPersonalConfig(repoPath, updated); !saved.Success {
 			result.LookupStatus, result.LookupMessage = "settings-error", saved.Error

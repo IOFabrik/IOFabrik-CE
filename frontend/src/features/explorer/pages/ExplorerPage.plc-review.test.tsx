@@ -28,7 +28,7 @@ vi.mock('../../../domain/repo/context/RepoContext', () => ({
 }));
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
   GetAppSettings: vi.fn(async () => ({ onboardingStatus: 'paused' })),
-  SaveAppSettings: vi.fn(),
+  UpdateAppSettings: vi.fn(),
 }));
 vi.mock('../../../shared/hooks/useWindowSize', () => ({
   useWindowSize: () => ({ shouldCollapseSidebar: () => false }),

@@ -34,7 +34,6 @@ function ExplorerPage(): JSX.Element {
     repoPath,
     operationInProgress,
     repoInfo,
-    repoStatus,
     openFolder,
     startTracking,
     installRequiredPackages,
@@ -79,12 +78,7 @@ function ExplorerPage(): JSX.Element {
   // Derive project state for the setup banner (Phase 12.1, Phase 14 nested-repo check)
   const projectState = useMemo((): ProjectState | null => {
     if (!repoPath) return null;
-    if (!repoInfo?.isRepo) {
-      const fileCount = repoStatus?.changedFiles?.length || 0;
-      return fileCount > 0
-        ? PROJECT_STATES.HAS_FILES_UNTRACKED
-        : PROJECT_STATES.EMPTY_UNTRACKED;
-    }
+    if (!repoInfo?.isRepo) return PROJECT_STATES.UNTRACKED;
     // Nested repo check: if the detected repo root differs from the opened path,
     // this folder is inside another repository — suppress setup CTA (Phase 14)
     if (repoInfo.path && repoInfo.path !== repoPath) {
@@ -92,7 +86,7 @@ function ExplorerPage(): JSX.Element {
     }
     if (!hasRemote) return PROJECT_STATES.TRACKED_NO_REMOTE;
     return PROJECT_STATES.TRACKED_WITH_REMOTE;
-  }, [repoPath, repoInfo?.isRepo, repoInfo?.path, hasRemote, repoStatus?.changedFiles?.length]);
+  }, [repoPath, repoInfo?.isRepo, repoInfo?.path, hasRemote]);
 
   // Handle publish to GitHub with form data from the banner
   const handlePublishFromBanner = useCallback(async (
@@ -252,7 +246,6 @@ function ExplorerPage(): JSX.Element {
             projectState={projectState}
             folderName={folderName}
             repoPath={repoPath}
-            fileCount={repoStatus?.changedFiles?.length}
             onEnableVersionControl={startTracking}
             onInstallRequiredPackages={installRequiredPackages}
             onPublishToGitHub={handlePublishFromBanner}

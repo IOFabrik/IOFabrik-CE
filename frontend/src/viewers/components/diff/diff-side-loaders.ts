@@ -24,6 +24,11 @@ function formatSideLabel(side: DiffSide): string {
   }
 }
 
+/** The file on disk that a comparison shows, if there is one. */
+export function workingPath(oldSide: DiffSide, newSide: DiffSide): string | undefined {
+  return [newSide, oldSide].find(side => side.kind === 'working')?.absolutePath;
+}
+
 export function serializeDiffSide(side?: DiffSide): string {
   if (!side) {
     return 'none';

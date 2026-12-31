@@ -97,6 +97,7 @@ type RepositorySettingsService struct {
 	settingsDir string
 	legacyDir   string
 	app         *application.App
+	settingsMu  sync.Mutex // Held from reading the settings of a project to writing them.
 
 	// Background task management
 	mu           sync.RWMutex
@@ -203,7 +204,7 @@ func (r *RepositorySettingsService) SaveSettings(settings RepositorySettings) Op
 		return failedOp("Failed to serialize settings: " + err.Error())
 	}
 
-	if err := os.WriteFile(settingsPath, data, 0644); err != nil {
+	if err := writeFileAtomic(settingsPath, data, 0644); err != nil {
 		return failedOp("Failed to write settings: " + err.Error())
 	}
 
@@ -212,23 +213,10 @@ func (r *RepositorySettingsService) SaveSettings(settings RepositorySettings) Op
 
 // UpdateBackgroundTask updates the configuration for a specific background task
 func (r *RepositorySettingsService) UpdateBackgroundTask(repoPath string, taskType BackgroundTaskType, config BackgroundTaskConfig) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	settings, err := r.GetSettings(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-
 	if taskType != TaskMaintenance {
 		return failedOp("Only local maintenance can run in the background.")
 	}
-	settings.MaintenanceTask = config
-
-	result := r.SaveSettings(settings)
+	result := r.updateSettings(repoPath, func(settings *RepositorySettings) { settings.MaintenanceTask = config })
 	r.mu.RLock()
 	active := r.activeRepo == repoPath
 	r.mu.RUnlock()
@@ -241,18 +229,24 @@ func (r *RepositorySettingsService) UpdateBackgroundTask(repoPath string, taskTy
 
 // UpdateMaintenanceSettings updates maintenance-related settings
 func (r *RepositorySettingsService) UpdateMaintenanceSettings(repoPath string, maintenanceSettings MaintenanceSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	return r.updateSettings(repoPath, func(settings *RepositorySettings) { settings.MaintenanceSettings = maintenanceSettings })
+}
+
+// updateSettings keeps two changes at the same time from undoing each other.
+func (r *RepositorySettingsService) updateSettings(repoPath string, change func(*RepositorySettings)) OperationResult {
+	release, err := previewMutationLease(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
 	}
-	defer previewRelease()
+	defer release()
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
 
 	settings, err := r.GetSettings(repoPath)
 	if err != nil {
 		return failedOp(err.Error())
 	}
-
-	settings.MaintenanceSettings = maintenanceSettings
+	change(&settings)
 	return r.SaveSettings(settings)
 }
 
@@ -263,6 +257,8 @@ func (r *RepositorySettingsService) ResetToDefaults(repoPath string) OperationRe
 		return failedOp(previewErr.Error())
 	}
 	defer previewRelease()
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
 
 	defaults := r.GetDefaultSettings(repoPath)
 
@@ -671,51 +667,29 @@ func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationR
 	}
 	defer previewRelease()
 
-	var repairs []string
-	var errors []string
-
-	// 1. Run fsck to check for issues
-	fsckResult := r.runner.RunGit(repoPath, "fsck", "--full")
-	if !fsckResult.Success {
-		errors = append(errors, "Repository check found issues")
+	// Saved work that no branch contains, for example after a branch was deleted,
+	// stays for two weeks, as in Git's own cleanup. The check comes last, so that it
+	// reports only what the other steps could not repair.
+	var problems []string
+	for _, step := range []struct {
+		args    []string
+		problem string
+	}{
+		// In the background, the cleanup would still hold the lock files that the next steps need.
+		{[]string{"-c", "gc.autoDetach=false", "gc", "--auto"}, "the cleanup failed"},
+		{[]string{"repack", "-A", "-d"}, "saved versions could not be repacked"},
+		{[]string{"prune", "--expire=2.weeks.ago"}, "old unused data could not be removed"},
+		{[]string{"commit-graph", "write", "--reachable"}, "the history index could not be updated"},
+		{[]string{"fsck", "--full"}, "the project check still finds damaged or missing data"},
+	} {
+		if !r.runner.RunGit(repoPath, step.args...).Success {
+			problems = append(problems, step.problem)
+		}
 	}
-
-	// 2. Run garbage collection to clean up
-	gcResult := r.runner.RunGit(repoPath, "gc", "--auto")
-	if gcResult.Success {
-		repairs = append(repairs, "Garbage collection completed")
-	} else {
-		errors = append(errors, "Garbage collection failed: "+gcResult.Stderr)
+	if len(problems) > 0 {
+		return failedOp("The repair is not complete: " + strings.Join(problems, "; ") + ".")
 	}
-
-	// 3. Prune unreachable objects
-	pruneResult := r.runner.RunGit(repoPath, "prune")
-	if pruneResult.Success {
-		repairs = append(repairs, "Pruned unreachable objects")
-	}
-
-	// 4. Update commit graph
-	graphResult := r.runner.RunGit(repoPath, "commit-graph", "write", "--reachable")
-	if graphResult.Success {
-		repairs = append(repairs, "Updated commit graph")
-	}
-
-	// 5. Repack objects
-	repackResult := r.runner.RunGit(repoPath, "repack", "-a", "-d")
-	if repackResult.Success {
-		repairs = append(repairs, "Repacked objects")
-	}
-
-	if len(errors) > 0 && len(repairs) == 0 {
-		return failedOp("Repair failed: " + strings.Join(errors, "; "))
-	}
-
-	message := "Repairs completed: " + strings.Join(repairs, ", ")
-	if len(errors) > 0 {
-		message += ". Warnings: " + strings.Join(errors, "; ")
-	}
-
-	return successOp(message)
+	return successOp("Repairs completed")
 }
 
 // ============================================================================
@@ -982,17 +956,7 @@ func (r *RepositorySettingsService) WriteRepoLocalConfig(repoPath string, config
 		if err != nil {
 			return err
 		}
-		file, err := openSettingsFile(dir, sharedConfigFile, os.O_WRONLY|os.O_CREATE)
-		if err != nil {
-			return err
-		}
-		if err = file.Truncate(0); err == nil {
-			_, err = file.Write(data)
-		}
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-		return err
+		return writeSettingsFileAtomic(dir, sharedConfigFile, 0644, data, dir.Rename)
 	})
 }
 
@@ -1051,7 +1015,7 @@ func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, con
 		if err := ensurePersonalConfigIgnored(repo); err != nil {
 			return err
 		}
-		return writePersonalConfigAtomic(dir, data, dir.Rename)
+		return writeSettingsFileAtomic(dir, personalConfigFile, 0600, data, dir.Rename)
 	})
 }
 

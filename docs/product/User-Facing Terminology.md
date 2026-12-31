@@ -16,7 +16,7 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | **Close without ACD** | Close a saved Sync whose new ACD could not be written. | `IntegrationSessionService.CancelSession(id, "without-acd")` | Offered only after a failed attempt. Requires confirmation. The merge stays saved, but the new ACD is not. |
 | **Rewind** | Reset to `HEAD` and clean untracked files | `GitService.ResetHardHead()` | Discard uncommitted work and return to the last saved snapshot. Requires confirmation. |
 | **Undo last save** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Remove the latest save and keep its changes staged for editing. Requires confirmation. |
-| **Discard All** | Unstage, restore tracked files, and clean untracked files | `GitService.DiscardAll()` | Permanently remove local changes |
+| **Discard changes** | Restore one file from `HEAD`, or delete a new file | `GitService.DiscardFile()` | Permanently remove the unsaved changes to one file. Requires confirmation. |
 | **Merge** | Save the whole reviewed branch as one squash commit | `IntegrationSessionService.ApplyLocalMergeReview()` | Saves on the selected local target and keeps the source checked out |
 | **Rebuild ACD** | Build a new ACD from merged project files | `PreviewGenerationService.BuildACD()` | The engineer opens a copy in Studio 5000, runs Verify, and selects **Yes, I verified it** before IOFabrik saves the ACD. |
 | **Merge without ACD** | Save a merge and keep the existing ACD | `IntegrationSessionService.ApplyLocalMergeReview()`, `IntegrationSessionService.FinishSession()` | The ACD is then marked **Out of date: rebuild needed**. |

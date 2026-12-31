@@ -39,7 +39,7 @@ describe('TextViewer loading and refresh', () => {
     expect(container.querySelector('.cm-editor')).toBeNull();
   });
 
-  it('reopens cached empty files and recreates a disposed editor', async () => {
+  it('reads a reopened file again and recreates a disposed editor', async () => {
     read.mockResolvedValue({ success: true, content: '' });
     const first = render(<TextViewer filePath="/empty.txt" />);
     const before = await screen.findByRole('textbox', { name: 'File content' });
@@ -48,7 +48,7 @@ describe('TextViewer loading and refresh', () => {
     render(<TextViewer filePath="/empty.txt" />);
     const after = await screen.findByRole('textbox', { name: 'File content' });
     expect(before).not.toBe(after);
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it.each(['This file is too large to view as text.', 'File not found.'])('preserves the backend error state: %s', async error => {

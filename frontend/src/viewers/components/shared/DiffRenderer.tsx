@@ -1,4 +1,4 @@
-import { memo, Suspense, useMemo } from 'react';
+import { memo, Suspense, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
@@ -6,6 +6,7 @@ import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 import { resolveDiffViewer, type DiffRenderRequest } from '../../registry/diff-registry';
 import { ensureBuiltInDiffViewersRegistered } from '../../registry/diff-builtins';
+import { serializeDiffSide } from '../diff/diff-side-loaders';
 
 interface DiffRendererProps extends DiffRenderRequest {
   loadingLabel?: string;
@@ -37,10 +38,24 @@ function MissingViewerFallback(): JSX.Element {
   );
 }
 
-function DiffRendererInner(props: DiffRendererProps): JSX.Element {
+/** Returns the first object with this content, so that a viewer does not load the same comparison again. */
+function useSameContent<T>(value: T, content: string): T {
+  const known = useRef({ content, value });
+  if (known.current.content !== content) known.current = { content, value };
+  return known.current.value;
+}
+
+function DiffRendererInner(request: DiffRendererProps): JSX.Element {
   ensureBuiltInDiffViewersRegistered();
 
-  const viewer = useMemo(() => resolveDiffViewer(props), [props]);
+  const props = {
+    ...request,
+    oldSide: useSameContent(request.oldSide, serializeDiffSide(request.oldSide)),
+    newSide: useSameContent(request.newSide, serializeDiffSide(request.newSide)),
+    textDiffSource: useSameContent(request.textDiffSource, JSON.stringify(request.textDiffSource) ?? ''),
+  };
+
+  const viewer = resolveDiffViewer(props);
 
   if (!viewer) {
     return <MissingViewerFallback />;

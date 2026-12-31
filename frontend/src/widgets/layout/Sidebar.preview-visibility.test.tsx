@@ -44,8 +44,8 @@ vi.mock('../../../bindings/iofabrik/services/gitservice', () => ({
 }));
 vi.mock('../../../bindings/iofabrik/services/settingsservice', () => ({
   GetAppSettings: async () => ({ ...settings }),
-  SaveAppSettings: async (next: typeof settings) => Object.assign(settings, next),
-  SetShowChangeRequestPreviewFiles: changePreviewPreference,
+  UpdateAppSettings: async (change: Partial<typeof settings>) => ('showChangeRequestPreviewFiles' in change
+    ? changePreviewPreference(change.showChangeRequestPreviewFiles) : Object.assign(settings, change)),
   GetUserProfile: async () => ({ name: 'Engineer', email: 'engineer@example.com' }),
   GetFeatures: async () => ({ ldsdk: { enabled: false } }),
 }));

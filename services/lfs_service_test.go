@@ -1,9 +1,15 @@
 package services
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -351,24 +357,89 @@ func TestLFSLocks_NoRemote(t *testing.T) {
 	}
 }
 
-func TestCheckLocksBeforeBranchSwitch_NoLFS(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewLFSService()
-
-	if !svc.IsLFSInstalled() {
+func TestLFSLocksComeFromTheServer(t *testing.T) {
+	if !NewLFSService().IsLFSInstalled() {
 		t.Skip("Git LFS is not installed")
 	}
+	const mine = `{"id":"1","path":"a.acd","owner":{"name":"engineer-7"}}`
+	const other = `{"id":"22","path":"Line [1]/Pl\u00e4nt & Tank.ACD","owner":{"name":"Barbara Long"}}`
+	all := []LFSLock{{Path: "a.acd", Owner: "engineer-7", Own: true}, {Path: "Line [1]/Pl\u00e4nt & Tank.ACD", Owner: "Barbara Long"}}
+	foreign := slices.Clone(all)
+	foreign[0].Own = false
+	for name, test := range map[string]struct {
+		list, verify string
+		status       int
+		want         []LFSLock
+		requests     int32
+	}{
+		"own and foreign": {`{"locks":[` + mine + `,` + other + `]}`, `{"ours":[` + mine + `],"theirs":[` + other + `]}`, 200, all, 2},
+		"no write access": {`{"locks":[` + mine + `,` + other + `]}`, `{"message":"You must have push access to verify locks"}`, 403, foreign, 2},
+		"none":            {`{"locks":[]}`, `{}`, 200, []LFSLock{}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", "application/vnd.git-lfs+json")
+				if r.Method == http.MethodPost {
+					w.WriteHeader(test.status)
+					_, _ = io.WriteString(w, test.verify)
+					return
+				}
+				_, _ = io.WriteString(w, test.list)
+			}))
+			defer server.Close()
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			if result := NewCommandRunner().RunGit(repo, "remote", "add", "origin", server.URL+"/project.git"); !result.Success {
+				t.Fatal(result.Error)
+			}
+			locks, err := NewLFSService().LFSLocks(repo)
+			if err != nil || !reflect.DeepEqual(locks, test.want) {
+				t.Errorf("locks are %+v (%v), want %+v", locks, err, test.want)
+			}
+			if requests.Load() != test.requests {
+				t.Errorf("%d requests, want %d", requests.Load(), test.requests)
+			}
+		})
+	}
+}
 
-	locks, err := svc.CheckLocksBeforeBranchSwitch(repoPath)
-
-	// For repo without remote/LFS server:
-	// - Error is acceptable (no remote configured)
-	// - Empty locks is acceptable (locking not enabled)
-	// - Non-empty locks would be wrong
-	if err == nil && len(locks) > 0 {
-		t.Error("Expected empty locks for repo without LFS server, got locks")
+// The badge follows the attribute. "git lfs ls-files" misses a file that was saved before its pattern existed.
+func TestLFSLsFilesListsFilesWithTheLFSAttribute(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	for name, content := range map[string]string{
+		".gitattributes":       "*.acd filter=lfs diff=lfs merge=lfs -text\nLine[[:space:]]1/** filter=lfs\nLine[[:space:]]1/*.txt -filter\n",
+		"plant.acd":            "a",
+		"Line 1/T\u00e4nk.pdf": "b",
+		"Line 1/notes.txt":     "c",
+		"notes.txt":            "d",
+	} {
+		path := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result := NewCommandRunner().RunGit(repo, "add", "-A"); !result.Success {
+		t.Fatal(result.Stderr)
+	}
+	files, err := NewLFSService().LFSLsFiles(repo)
+	slices.Sort(files)
+	if want := []string{"Line 1/T\u00e4nk.pdf", "plant.acd"}; err != nil || !slices.Equal(files, want) {
+		t.Fatalf("files are %q (%v), want %q", files, err, want)
+	}
+	if err := os.Remove(filepath.Join(repo, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	if result := NewCommandRunner().RunGit(repo, "add", "-A"); !result.Success {
+		t.Fatal(result.Stderr)
+	}
+	if files, err := NewLFSService().LFSLsFiles(repo); err != nil || files == nil || len(files) != 0 {
+		t.Fatalf("files are %#v (%v), want an empty list", files, err)
 	}
 }
 

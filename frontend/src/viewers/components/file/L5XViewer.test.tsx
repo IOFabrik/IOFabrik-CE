@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearAllTabStates, getCachedTabState } from './l5x/useTabs';
-import { clearViewerCache, getCachedContent } from '../../registry/viewer-cache';
+import { clearViewerCache } from '../../registry/viewer-cache';
 import L5XViewer from './L5XViewer';
 import L5XFileViewer from './L5XFileViewer';
 
@@ -378,7 +378,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it.each(['Local tags', 'Parameters'])('retains %s ownership and cached tabs across rename, reorder and removal', async label => {
-    queueSuccessfulRead(['v1', 'v2', 'v3']);
+    queueSuccessfulRead(['v1', 'v2', 'v2', 'v3']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = declarationController(version);
       if (version !== 'v1') {
@@ -406,7 +406,8 @@ describe('L5XViewer refresh behavior', () => {
     mounted.unmount();
     render(<L5XViewer filePath={path} />);
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
-    expect(readTextFileMock).toHaveBeenCalledTimes(2);
+    expect(readTextFileMock).toHaveBeenCalledTimes(3);
+    expect(controllerResultMock).toHaveBeenCalledTimes(2); // The same text is not parsed again.
     const count = mainTabs().getAllByRole('tab').length;
     clickEntry('Renamed');
     fireEvent.click(metadataView('Renamed').getByRole('button', { name: `Open ${label}: 1` }));
@@ -618,7 +619,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it.each([false, true])('retains an observed unique rename before a later UID collision, cached remount: %s', async remount => {
-    queueSuccessfulRead(['v1', 'v2', 'v3']);
+    queueSuccessfulRead(['v1', 'v2', ...(remount ? ['v2'] : []), 'v3']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = metadataController(version);
       const original = { ...data.programs[0], name: version === 'v1' ? 'Original' : 'Renamed', uid: '10',
@@ -691,7 +692,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it('deduplicates surviving duplicate-UID views after refresh and a cached viewer remount', async () => {
-    queueSuccessfulRead(['v1', 'v2']);
+    queueSuccessfulRead(['v1', 'v2', 'v2']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = metadataController(version);
       data.programs = ['DuplicateB', ...(version === 'v1' ? ['DuplicateA'] : [])]
@@ -768,7 +769,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(organizer().getByRole('button', { name: 'MainProgram' })).toBeVisible();
   });
 
-  it('switches to raw text without mixing parsed caches and preserves structured selection', async () => {
+  it('switches to raw text and preserves structured selection', async () => {
     readTextFileMock.mockResolvedValue({ success: true, content: '<Controller />' });
     const view = render(<L5XFileViewer filePath="/repo/Programs/Main.L5X" />);
     await screen.findByRole('button', { name: 'MainProgram' });
@@ -779,8 +780,6 @@ describe('L5XViewer refresh behavior', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await screen.findByText('<Controller />')).toBeVisible();
     expect(screen.getByText('RLL:RoutineA@<Controller />')).not.toBeVisible();
-    expect(getCachedContent('/repo/Programs/Main.L5X')).toBe('<Controller />');
-    expect(getCachedContent('l5x:/repo/Programs/Main.L5X')).toMatchObject({ controller: { name: 'Controller <Controller />' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(screen.getByText('RLL:RoutineA@<Controller />')).toBeVisible();
@@ -810,9 +809,6 @@ describe('L5XViewer refresh behavior', () => {
     expect(readTextFileMock).toHaveBeenCalledTimes(1);
     expect(readTextFileMock).toHaveBeenCalledWith('/repo/Programs/Main.L5X');
     expect(controllerResultMock).toHaveBeenCalledTimes(1);
-    expect(getCachedContent('l5x:/repo/Programs/Main.L5X')).toMatchObject({
-      controller: { name: 'Controller v1' },
-    });
   });
 
   it('keeps partial content usable and shows source locations with a working Raw action', async () => {
@@ -829,7 +825,6 @@ describe('L5XViewer refresh behavior', () => {
     expect(screen.getByText('Line 12, column 4, /Controller[1]/Tags[1]')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect(await screen.findByText('partial source')).toBeVisible();
-    expect(getCachedContent('l5x:/repo/Programs/Main.L5X')).toMatchObject({ status: 'partial', warnings: [{ location: { line: 12 } }] });
   });
 
   it.each(['success', 'error'])('ignores a stale %s from an earlier reload of the same file', async outcome => {
@@ -849,7 +844,6 @@ describe('L5XViewer refresh behavior', () => {
       else rejectRead(new Error('stale read failure'));
     });
     expect(screen.getByText('RLL:RoutineA@v3')).toBeVisible();
-    expect(getCachedContent('l5x:/repo/Programs/Main.L5X')).toMatchObject({ controller: { name: 'Controller v3' } });
     expect(screen.queryByText('stale read failure')).not.toBeInTheDocument();
   });
 
@@ -865,7 +859,7 @@ describe('L5XViewer refresh behavior', () => {
     });
   });
 
-  it('reloads after a matching write event and replaces the cached controller', async () => {
+  it('reloads after a matching write event and shows the new controller', async () => {
     queueSuccessfulRead(['v1', 'v2']);
 
     await renderLoadedViewer();
@@ -874,13 +868,11 @@ describe('L5XViewer refresh behavior', () => {
     await waitFor(() => {
       expect(readTextFileMock).toHaveBeenCalledTimes(2);
       expect(controllerResultMock).toHaveBeenCalledTimes(2);
-      expect(getCachedContent('l5x:/repo/Programs/Main.L5X')).toMatchObject({
-        controller: { name: 'Controller v2' },
-      });
     });
+    expect(await organizer().findByRole('button', { name: 'Controller Controller v2' })).toBeVisible();
   });
 
-  it.each(['rename', 'remove'])('reloads after a matching %s event', async (eventType) => {
+  it.each(['create', 'rename', 'remove'])('reloads after a matching %s event', async (eventType) => {
     queueSuccessfulRead(['v1', 'v2']);
 
     await renderLoadedViewer();
@@ -948,7 +940,7 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it('retains datatype view selection through navigation, refresh and cached remount, then resets after closing', async () => {
-    queueSuccessfulRead(['v1', 'v2']);
+    queueSuccessfulRead(['v1', 'v2', 'v2']);
     controllerResultMock.mockImplementation((version: string) => {
       const data = metadataController(version);
       data.dataTypeCatalog[0].description = `Description ${version}`;
@@ -1205,9 +1197,6 @@ describe('L5XViewer refresh behavior', () => {
 
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
     expect(await screen.findByText('FBD:v2:sheet-1')).toBeInTheDocument();
-    expect(getCachedContent('l5x:/repo/Programs/Main.L5X')).toMatchObject({
-      controller: { name: 'Controller v2' },
-    });
   });
 
   it('keeps FBD sheets per tab when an owner UID becomes ambiguous and its view is reopened', async () => {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -86,6 +87,7 @@ func resolveCLIPaths() {
 			if resolvedLfs == "" {
 				tryResolveMany(&resolvedLfs, commonWindowsLfsPaths()...)
 			}
+			resolvedGit = behindGitLauncher(resolvedGit)
 		}
 
 		log.Printf("[cli_resolver] git → %s", cliLabel(resolvedGit, "git"))
@@ -125,6 +127,29 @@ func RefreshCLIPaths() {
 }
 
 // ---------- helpers ----------
+
+// gitSystemDirs are the folders of Git for Windows that can hold the real Git.
+var gitSystemDirs = []string{"mingw64", "clangarm64"}
+
+func isGitSystemDir(path string) bool {
+	return slices.ContainsFunc(gitSystemDirs, func(name string) bool { return strings.EqualFold(name, filepath.Base(path)) })
+}
+
+// behindGitLauncher returns the Git that the launcher of Git for Windows starts.
+// cmd\git.exe and bin\git.exe only extend PATH and then start it as a second
+// process. buildCommandEnv extends PATH too, so each command can skip that step.
+func behindGitLauncher(launcher string) string {
+	dir := filepath.Dir(launcher)
+	if name := filepath.Base(dir); !strings.EqualFold(name, "cmd") && !strings.EqualFold(name, "bin") {
+		return launcher
+	}
+	for _, system := range gitSystemDirs {
+		if git := filepath.Join(filepath.Dir(dir), system, "bin", "git.exe"); fileExists(git) {
+			return git
+		}
+	}
+	return launcher
+}
 
 func tryResolve(target *string, candidate string) {
 	if *target != "" || strings.TrimSpace(candidate) == "" {

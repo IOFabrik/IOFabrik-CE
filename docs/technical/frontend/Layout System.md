@@ -82,12 +82,14 @@ the workspace.
 ```tsx
 export const VIEW_REGISTRY: Partial<Record<ViewType, ComponentType>> = {
     [VIEWS.EXPLORER]: ExplorerPage,
-    [VIEWS.GETTING_STARTED]: GettingStartedPage,
-    [VIEWS.REVIEWS]: ReviewsPage,
-    [VIEWS.REPO_SETTINGS]: RepoSettingsPage,
-    [VIEWS.DEBUG]: DebugPage,
+    [VIEWS.REVIEWS]: lazy(() => import('../../features/reviews/pages/ReviewsPage')),
+    // and so on for the other pages
 };
 ```
+
+The app starts with `ExplorerPage`. Load every other page with `lazy()`, and do not
+import it from code that runs at startup. `ReviewsPage` alone brings in the whole
+`ladder-visualizer` library.
 
 Pages with a sidebar also need an entry in `Sidebar.tsx`'s `VIEW_CONFIG`.
 Getting started has no sidebar.

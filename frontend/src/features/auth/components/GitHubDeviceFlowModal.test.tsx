@@ -73,4 +73,10 @@ describe('GitHub App sign-in', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onComplete).not.toHaveBeenCalled();
   });
+
+  it('names the window and keeps its text blocks valid', () => {
+    renderFlow();
+    expect(screen.getByRole('alertdialog', { name: 'Connect to GitHub', description: 'Copy this code and enter it on GitHub:' })).toBeInTheDocument();
+    expect(document.querySelector('p div, p p')).toBeNull();
+  });
 });

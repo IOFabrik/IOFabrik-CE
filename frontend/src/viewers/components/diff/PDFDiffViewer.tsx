@@ -39,16 +39,12 @@ import {
   Equal,
   AlertTriangle,
 } from 'lucide-react';
-import { onEvent } from '../../../shared/runtime/events';
+import { useFileChange } from '../../../shared/runtime/file-changes';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import type { DiffSide } from '../../registry/diff-registry';
-import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
-import {
-  loadBinarySide,
-  serializeDiffSide,
-} from './diff-side-loaders';
+import { loadBinarySide, workingPath } from './diff-side-loaders';
 import {
   loadPdfFromBase64,
   renderPageToImageData,
@@ -66,7 +62,6 @@ import {
 type DiffMode = 'side-by-side' | 'diff' | 'overlay';
 
 export interface PDFDiffViewerProps {
-  cacheContents?: boolean;
   /** Absolute path to the git repository root. */
   repoPath: string;
   /** Path to the PDF file (repo-relative or absolute). */
@@ -82,29 +77,6 @@ interface PdfPair {
   oldPageCount: number;
   newPageCount: number;
   status: 'added' | 'modified' | 'deleted';
-}
-
-// ============================================================================
-// Cache — avoid re-fetching when switching tabs or modes
-// ============================================================================
-
-const pdfDiffCache = new Map<string, PdfPair>();
-
-function cacheKey(
-  repoPath: string,
-  oldSide: DiffSide,
-  newSide: DiffSide,
-): string {
-  return `pdf::${repoPath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
-}
-
-/** Invalidate all working-tree PDF diff caches. */
-export function invalidateWorkingTreePdfDiffCache(): void {
-  for (const key of pdfDiffCache.keys()) {
-    if (key.includes('::working:')) {
-      pdfDiffCache.delete(key);
-    }
-  }
 }
 
 // ============================================================================
@@ -429,7 +401,6 @@ function PDFDiffViewer({
   filePath,
   oldSide,
   newSide,
-  cacheContents = true,
 }: PDFDiffViewerProps): JSX.Element {
   // ── State ──────────────────────────────────────────────────────────────
   const [loading, setLoading] = useState(true);
@@ -455,31 +426,14 @@ function PDFDiffViewer({
 
   // ── Total pages ────────────────────────────────────────────────────────
   const totalPages = pdfPair ? Math.max(pdfPair.oldPageCount, pdfPair.newPageCount) : 0;
-  const usesWorkingTree = useMemo(
-    () => oldSide.kind === 'working' || newSide.kind === 'working',
-    [oldSide, newSide],
-  );
-  const activeCacheKey = useMemo(
-    () => cacheKey(repoPath, oldSide, newSide),
-    [repoPath, oldSide, newSide],
-  );
-  const cache = cacheContents ? pdfDiffCache : undefined;
-  const normalizedTargetPath = useMemo(() => {
-    const workingSide = newSide.kind === 'working'
-      ? newSide
-      : oldSide.kind === 'working'
-        ? oldSide
-        : null;
-    return workingSide?.absolutePath.replace(/\\/g, '/').toLowerCase() ?? null;
-  }, [newSide, oldSide]);
 
   const handleReload = useCallback(() => {
-    cache?.delete(activeCacheKey);
     pageCacheRef.current.clear();
     setPageResult(null);
     setSummary(null);
     setReloadNonce((n) => n + 1);
-  }, [activeCacheKey, cache]);
+  }, []);
+  useFileChange(workingPath(oldSide, newSide), handleReload);
 
   // ── Load PDF pair on mount or when props change ────────────────────────
   useEffect(() => {
@@ -502,18 +456,6 @@ function PDFDiffViewer({
       setShowChangesOnly(false);
       setSummary(null);
       pageCacheRef.current.clear();
-
-      const key = cacheKey(repoPath, oldSide, newSide);
-
-      // Check cache first
-      const cached = cache?.get(key);
-      if (cached) {
-        if (!cancelled && mountedRef.current) {
-          setPdfPair(cached);
-          setLoading(false);
-        }
-        return;
-      }
 
       try {
         let oldError: string | null = null;
@@ -581,12 +523,6 @@ function PDFDiffViewer({
           status,
         };
 
-        if (cache && [oldResult.value, newResult.value].every(side =>
-          !side || canCacheViewerMedia({ size: side.size, data: side.base64Data }))) {
-          cache.set(key, pair);
-          // The cache now owns these documents. Other pairs belong to this mount.
-          oldDoc = newDoc = null;
-        }
         setPdfPair(pair);
       } catch (err: any) {
         if (!cancelled && mountedRef.current) {
@@ -606,38 +542,7 @@ function PDFDiffViewer({
       cancelled = true;
       releaseDocuments();
     };
-  }, [cache, filePath, newSide, oldSide, reloadNonce, repoPath]);
-
-  useEffect(() => {
-    if (!usesWorkingTree || !normalizedTargetPath) return;
-
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path?.replace(/\\/g, '/').toLowerCase();
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
-
-      if (!changedPath || isDir) return;
-      if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
-      if (changedPath !== normalizedTargetPath) return;
-
-      cache?.delete(activeCacheKey);
-      pageCacheRef.current.clear();
-      setReloadNonce((nonce) => nonce + 1);
-    };
-
-    const unsubscribe = onEvent('files-changed', handleFilesChanged);
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [activeCacheKey, cache, normalizedTargetPath, usesWorkingTree]);
+  }, [filePath, newSide, oldSide, reloadNonce, repoPath]);
 
   // ── Compare current page whenever it changes ──────────────────────────
   useEffect(() => {

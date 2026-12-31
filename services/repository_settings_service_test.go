@@ -350,31 +350,40 @@ func TestRepositorySettingsService_RecoverFromDetachedHead(t *testing.T) {
 	_ = commitHash // Used for reference
 }
 
-func TestRepositorySettingsService_RepairRepository(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
+func TestRepairKeepsRecentWorkThatNoBranchContains(t *testing.T) {
+	repo := createTestRepo(t)
+	t.Cleanup(func() { cleanupTestRepo(t, repo) })
+	commitFileAt(t, repo, "logic.txt", "first\n", "first")
+	commitFileAt(t, repo, "logic.txt", "second\n", "second")
+	runGitCmd(t, repo, "gc", "--quiet")
+	rewound := revParse(t, repo, "HEAD")
+	runGitCmd(t, repo, "reset", "--hard", "HEAD^")
+	runGitCmd(t, repo, "reflog", "expire", "--expire=now", "--all")
 
-	// Create a temp git repo
-	tempDir, err := os.MkdirTemp("", "git-test-repo")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Initialize git repo
-	runner := NewCommandRunner()
-	result := runner.RunGit(tempDir, "init")
+	result := NewRepositorySettingsService().RepairRepository(repo)
 	if !result.Success {
-		t.Fatalf("failed to init git repo: %s", result.Stderr)
+		t.Fatal(result)
 	}
+	runGitCmd(t, repo, "cat-file", "-e", rewound+"^{tree}")
+}
 
-	service := NewRepositorySettingsService()
-
-	// Run repair on a healthy repo
-	repairResult := service.RepairRepository(tempDir)
-	if !repairResult.Success {
-		t.Logf("Repair result: %s", repairResult.Message)
+func TestRepairReportsEveryFailedStep(t *testing.T) {
+	repo := createTestRepo(t)
+	t.Cleanup(func() { cleanupTestRepo(t, repo) })
+	commitFileAt(t, repo, "logic.txt", "first\n", "first")
+	tree := revParse(t, repo, "HEAD^{tree}")
+	object := filepath.Join(repo, ".git", "objects", tree[:2], tree[2:])
+	if err := os.Chmod(object, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(object); err != nil {
+		t.Fatal(err)
+	}
+	result := NewRepositorySettingsService().RepairRepository(repo)
+	for _, problem := range []string{"could not be repacked", "damaged or missing data"} {
+		if result.Success || !strings.Contains(result.Error, problem) {
+			t.Errorf("%q is missing in %+v", problem, result)
+		}
 	}
 }
 

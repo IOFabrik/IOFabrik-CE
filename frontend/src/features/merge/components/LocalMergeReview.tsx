@@ -15,6 +15,9 @@ import LoadingState from '../../../shared/ui/LoadingState';
 import { ReviewWorkspace } from '../../reviews/prototype/ReviewWorkspace';
 import type { ReviewEvidence, ReviewSession, ReviewSubject } from '../../reviews/prototype/review-state';
 
+// Each check runs about eleven Git commands, and the merge repeats the check itself.
+const READINESS_CHECK_MS = 10_000;
+
 type RenderShell = (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode }) => ReactNode;
 
 const readBranches = async (project: string): Promise<LocalMergeBranches> => {
@@ -137,7 +140,11 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     if (!repoPath || !revision) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let checking = false;
     const check = async (): Promise<void> => {
+      if (checking) return;
+      checking = true;
+      clearTimeout(timer);
       try {
         const status = await GetLocalMergeReviewStatus(repoPath, revision);
         // A lost reply can arrive as a completed status on the next visit.
@@ -151,10 +158,13 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
       } catch {
         if (active) refreshStatus(revision, { state: 'error', message: 'Could not check whether the merge is ready. Checking again.' });
       }
-      if (active) timer = setTimeout(() => void check(), 2500);
+      checking = false;
+      if (active) timer = setTimeout(() => void check(), READINESS_CHECK_MS);
     };
+    const recheck = () => void check();
+    window.addEventListener('focus', recheck);
     void check();
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; clearTimeout(timer); window.removeEventListener('focus', recheck); };
   }, [repoPath, revision, refreshStatus, reportResult, repoStatus?.branch, repoStatus?.hasChanges, operationInProgress, isSyncing]);
 
   const planRebuild = useCallback((session: ReviewSession): Promise<ACDRebuildPlan> =>

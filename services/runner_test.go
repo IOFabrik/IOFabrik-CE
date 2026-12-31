@@ -21,7 +21,7 @@ func TestNewCommandRunner(t *testing.T) {
 }
 
 // Stopping Git while it works on the project files leaves them partly changed.
-func TestGitCommandsThatWriteTheIndexGetMoreTime(t *testing.T) {
+func TestLongGitCommandsGetMoreTime(t *testing.T) {
 	for _, test := range []struct {
 		limit time.Duration
 		name  string
@@ -30,6 +30,9 @@ func TestGitCommandsThatWriteTheIndexGetMoreTime(t *testing.T) {
 	}{
 		{defaultCommandTimeout, GitPath(), []string{"checkout", "main"}, integrationGitTimeout},
 		{defaultCommandTimeout, GitPath(), []string{"-c", "core.longpaths=true", "restore", "."}, integrationGitTimeout},
+		{defaultCommandTimeout, GitPath(), []string{"lfs", "fetch", "--include=Plant.ACD", "origin"}, integrationGitTimeout},
+		{defaultCommandTimeout, GitPath(), []string{"fsck", "--full"}, integrationGitTimeout},
+		{defaultCommandTimeout, GitPath(), []string{"lfs", "locks", "--json"}, defaultCommandTimeout},
 		{defaultCommandTimeout, GitPath(), []string{"status", "--porcelain"}, defaultCommandTimeout},
 		{defaultCommandTimeout, GitPath(), []string{"fetch", "origin", "checkout"}, defaultCommandTimeout},
 		{defaultCommandTimeout, "other-tool", []string{"checkout"}, defaultCommandTimeout},

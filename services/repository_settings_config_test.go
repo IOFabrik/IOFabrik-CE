@@ -2,9 +2,11 @@ package services
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -164,5 +166,72 @@ func TestRepositorySettingsServiceProjectDirectoryFailure(t *testing.T) {
 				t.Fatalf("blocking file changed: %q, %v", data, err)
 			}
 		})
+	}
+}
+
+// A crash or a full disk during a save must not leave half a file.
+func TestSettingsFilesAreReplacedInOneStep(t *testing.T) {
+	repo := t.TempDir()
+	service := &RepositorySettingsService{settingsDir: t.TempDir()}
+	if result := service.WriteRepoLocalConfig(repo, RepoLocalConfig{CreatedBy: "first"}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if result := service.SaveSettings(RepositorySettings{RepoPath: repo}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	shared := filepath.Join(iofabrikDirPath(repo), sharedConfigFile)
+	for path, save := range map[string]func() OperationResult{
+		shared: func() OperationResult {
+			return service.WriteRepoLocalConfig(repo, RepoLocalConfig{CreatedBy: "second"})
+		},
+		service.getSettingsPath(repo): func() OperationResult {
+			return service.UpdateMaintenanceSettings(repo, MaintenanceSettings{})
+		},
+	} {
+		// Someone who reads the old file keeps the complete old content.
+		reader, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := save(); !result.Success {
+			t.Fatal(result.Error)
+		}
+		during, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil || string(during) != string(before) {
+			t.Errorf("%s changed while it was read: %q, %v", filepath.Base(path), during, err)
+		}
+		if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 1 {
+			t.Errorf("temporary files remain beside %s: %v, %v", filepath.Base(path), entries, err)
+		}
+	}
+	if got := service.ReadRepoLocalConfig(repo); got.CreatedBy != "second" {
+		t.Errorf("shared configuration = %+v", got)
+	}
+}
+
+func TestRepositorySettingsKeepBothOfTwoChanges(t *testing.T) {
+	repo := t.TempDir()
+	service := &RepositorySettingsService{settingsDir: t.TempDir()}
+	for range 20 {
+		if result := service.SaveSettings(RepositorySettings{RepoPath: repo}); !result.Success {
+			t.Fatal(result.Error)
+		}
+		var changes sync.WaitGroup
+		changes.Go(func() {
+			service.UpdateBackgroundTask(repo, TaskMaintenance, BackgroundTaskConfig{Enabled: true})
+		})
+		changes.Go(func() {
+			service.UpdateMaintenanceSettings(repo, MaintenanceSettings{PackRefs: true})
+		})
+		changes.Wait()
+		settings, err := service.GetSettings(repo)
+		if err != nil || !settings.MaintenanceTask.Enabled || !settings.MaintenanceSettings.PackRefs {
+			t.Fatalf("one change was lost: %+v, %v", settings, err)
+		}
 	}
 }

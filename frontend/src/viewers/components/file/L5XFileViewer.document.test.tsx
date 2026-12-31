@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { parseDocumentString } from 'ladder-visualizer';
-import { clearViewerCache, getCachedContent, maxCachedViewerBytes } from '../../registry/viewer-cache';
+import { clearViewerCache, maxCachedViewerBytes } from '../../registry/viewer-cache';
 import { clearAllTabStates } from './l5x/useTabs';
 import L5XFileViewer from './L5XFileViewer';
 import { openExternalUrl } from '../../../shared/runtime/browser';
@@ -38,19 +38,18 @@ describe('L5X file document results', () => {
     ['document-envelope-v35', 'partial'],
     ['document-encoded-v35', 'partial'],
     ['malformed-truncated-v35', 'failed'],
-  ])('loads and caches the complete %s result once', async (name, status) => {
+  ])('parses the complete %s result once for the same source', async (name, status) => {
     vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content: fixture(name) });
     const view = render(<L5XFileViewer filePath={filePath} />);
     expect(screen.getByText(/This viewer is intended for reference only/)).toBeVisible();
-    await waitFor(() => expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status', status));
+    await waitFor(() => expect(vi.mocked(parseDocumentString).mock.results[0]?.value).toHaveProperty('status', status));
     expect(screen.queryByText(/Some content needs source inspection|vendor-specific content/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'report observed bugs here' })).toHaveLength(1);
     expect(parseDocumentString).toHaveBeenCalledTimes(1);
-    expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status');
     view.unmount();
     render(<L5XFileViewer filePath={filePath} />);
-    await waitFor(() => expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status', status));
-    expect(ReadTextFile).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument());
+    expect(ReadTextFile).toHaveBeenCalledTimes(2);
     expect(parseDocumentString).toHaveBeenCalledTimes(1);
   });
 
@@ -60,7 +59,9 @@ describe('L5X file document results', () => {
     const view = render(<L5XFileViewer filePath={filePath} />);
     await screen.findByText('FixtureController navigation');
     view.unmount();
-    expect(getCachedContent(`l5x:${filePath}`)).toBeUndefined();
+    render(<L5XFileViewer filePath={filePath} />);
+    await screen.findByText('FixtureController navigation');
+    expect(parseDocumentString).toHaveBeenCalledTimes(2);
   });
 
   it('keeps encoded source reachable without presenting an empty project as the export target', async () => {

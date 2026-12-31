@@ -6,8 +6,7 @@ import { LayoutProvider, useLayout } from './LayoutContext';
 
 const settingsServiceMock = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
-  SetShowChangeRequestPreviewFiles: vi.fn(),
+  UpdateAppSettings: vi.fn(),
 }));
 
 vi.mock('../../bindings/iofabrik/services/settingsservice', () => settingsServiceMock);
@@ -62,9 +61,7 @@ describe('LayoutContext Developer Mode', () => {
   it('updates and restores the persisted ACD preview preference', async () => {
     let settings = { onboardingStatus: 'paused', showChangeRequestPreviewFiles: false };
     settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
-    settingsServiceMock.SetShowChangeRequestPreviewFiles.mockImplementation(async (show: boolean) => {
-      settings = { ...settings, showChangeRequestPreviewFiles: show };
-    });
+    settingsServiceMock.UpdateAppSettings.mockImplementation(async change => { settings = { ...settings, ...change }; });
 
     const mounted = render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     await waitFor(() => expect(layout?.layoutReady).toBe(true));
@@ -72,7 +69,7 @@ describe('LayoutContext Developer Mode', () => {
     await act(async () => {
       await layout!.setShowChangeRequestPreviewFiles(true);
     });
-    expect(settingsServiceMock.SetShowChangeRequestPreviewFiles).toHaveBeenCalledWith(true);
+    expect(settingsServiceMock.UpdateAppSettings).toHaveBeenCalledWith({ showChangeRequestPreviewFiles: true });
     expect(layout?.showChangeRequestPreviewFiles).toBe(true);
 
     mounted.unmount();
@@ -124,7 +121,7 @@ describe('LayoutContext Developer Mode', () => {
   it('saves Developer Mode alongside other settings and leaves the active project view alone', async () => {
     let settings = { developerModeEnabled: false, timelineHeight: 160, onboardingStatus: 'paused' };
     settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
-    settingsServiceMock.SaveAppSettings.mockImplementation(async next => { settings = next; });
+    settingsServiceMock.UpdateAppSettings.mockImplementation(async change => { settings = { ...settings, ...change }; });
     render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     await waitFor(() => expect(layout?.layoutReady).toBe(true));
     act(() => { layout!.setActiveView(VIEWS.REVIEWS); });
@@ -141,13 +138,13 @@ describe('LayoutContext Developer Mode', () => {
   it('persists the latest Timeline resize and restores it after restarting the layout', async () => {
     let settings = { theme: 'light', lastRepoPath: 'C:/plant', recentFolders: ['C:/plant'], developerModeEnabled: false, timelineHeight: 224 };
     settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
-    settingsServiceMock.SaveAppSettings.mockImplementation(async (next) => { settings = next; });
+    settingsServiceMock.UpdateAppSettings.mockImplementation(async change => { settings = { ...settings, ...change }; });
     const mounted = render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     await waitFor(() => expect(layout?.timelineHeight).toBe(224));
     act(() => {
       layout?.setTimelineHeight(240, false);
     });
-    expect(settingsServiceMock.SaveAppSettings).not.toHaveBeenCalled();
+    expect(settingsServiceMock.UpdateAppSettings).not.toHaveBeenCalled();
     act(() => {
       layout?.setTimelineHeight(240);
       layout?.setTimelineHeight(256);
@@ -161,7 +158,7 @@ describe('LayoutContext Developer Mode', () => {
   it('offers first launch guidance and restores paused progress without replaying it', async () => {
     let settings = { onboardingStatus: '', onboardingTipsSeen: [] as string[], timelineHeight: 160 };
     settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
-    settingsServiceMock.SaveAppSettings.mockImplementation(async next => { settings = next; });
+    settingsServiceMock.UpdateAppSettings.mockImplementation(async change => { settings = { ...settings, ...change }; });
     const first = render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     await waitFor(() => expect(layout?.activeView).toBe(VIEWS.GETTING_STARTED));
     await act(async () => {
