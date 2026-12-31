@@ -9,7 +9,6 @@ export {
   StashAndSwitchBranch,
   ResetSoftHead,
   ResetHardHead,
-  DiscardAll,
   DiscardFile,
   InitRepo,
   EnsureChangeRequestSnapshotsLocal,
@@ -46,7 +45,7 @@ export {
 
 export {
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,

@@ -14,6 +14,7 @@ const {
   CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
+  ListChangeRequests,
   EnsureChangeRequestSnapshotsLocal,
   IsLFSInstalled,
   GetGitVersion,
@@ -24,7 +25,7 @@ const {
   SyncWithProgress,
   EnsurePortableToolchainIfNeeded,
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -51,6 +52,7 @@ const {
   CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
+  ListChangeRequests: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
   IsLFSInstalled: vi.fn(),
   GetGitVersion: vi.fn(),
@@ -61,7 +63,7 @@ const {
   SyncWithProgress: vi.fn(),
   EnsurePortableToolchainIfNeeded: vi.fn(),
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
+  UpdateAppSettings: vi.fn(),
   EnsureIdentity: vi.fn(),
   GetUserProfile: vi.fn(),
   SetUserProfile: vi.fn(),
@@ -106,7 +108,6 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   StashAndSwitchBranch: vi.fn(),
   ResetSoftHead: vi.fn(),
   ResetHardHead: vi.fn(),
-  DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo: vi.fn(),
   GetMergeState,
@@ -129,6 +130,8 @@ vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
   ListUserOrganizations: vi.fn(),
   CreateChangeRequest,
   GetChangeRequest,
+  ListChangeRequests,
+  GetAuthenticatedUser: vi.fn().mockResolvedValue({ success: true, user: { login: 'engineer' } }),
   ListChangeRequestFiles,
 }));
 
@@ -155,7 +158,7 @@ vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () =
 
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -217,10 +220,11 @@ vi.mock('sonner', () => ({
 
 import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
+import { AuthLoginCancel, AuthLoginComplete, AuthLogout } from '../../../../bindings/iofabrik/services/githubservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
 import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
+import { CheckoutBranch, DiscardFile, ResetHardHead } from '../../../../bindings/iofabrik/services/gitservice';
 import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
@@ -286,7 +290,7 @@ describe('RepoContext project operations', () => {
     EnsurePortableToolchainIfNeeded.mockResolvedValue({ success: true });
 
     GetAppSettings.mockResolvedValue({ lastRepoPath: '' });
-    SaveAppSettings.mockResolvedValue({ success: true });
+    UpdateAppSettings.mockResolvedValue(undefined);
     EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: '', email: '' });
     GetUserProfile.mockResolvedValue({ name: 'Test User', email: 'test@iofabrik.com' });
     SetUserProfile.mockResolvedValue({ success: true, message: 'saved' });
@@ -495,6 +499,60 @@ describe('RepoContext project operations', () => {
     expect(CommitAll).toHaveBeenCalledOnce();
   });
 
+  it('reads each kind of project information once on open and once after a save', async () => {
+    let api: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    const calls = () => ({
+      status: Status.mock.calls.length, merge: GetMergeState.mock.calls.length, history: GetCommitGraph.mock.calls.length,
+      branches: Branches.mock.calls.length, defaultBranch: GetProjectDefaultBranch.mock.calls.length, requests: ListChangeRequests.mock.calls.length,
+    });
+    await act(async () => { await api.openRepo('/tmp/project'); });
+    expect(calls()).toEqual({ status: 1, merge: 1, history: 1, branches: 1, defaultBranch: 1, requests: 0 });
+    await act(async () => { expect(await api.commitChanges('Save')).toBe(true); });
+    expect(calls()).toEqual({ status: 2, merge: 2, history: 2, branches: 1, defaultBranch: 2, requests: 0 });
+  });
+
+  it('checks a file that changed during a save after the save ends', async () => {
+    vi.useFakeTimers();
+    try {
+      let api: ReturnType<typeof useRepo>;
+      renderHarness(value => { api = value; });
+      await act(async () => { await api.openRepo('/tmp/project'); });
+      let finishSave!: (result: object) => void;
+      CommitAll.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve; }));
+      let save!: Promise<boolean>;
+      await act(async () => { save = api.commitChanges('Save'); await vi.advanceTimersByTimeAsync(0); });
+      expect(api!.isCommitting).toBe(true);
+      Status.mockClear();
+
+      const report = On.mock.calls.filter(([name]) => name === 'files-changed').slice(-1)[0][1];
+      await act(async () => {
+        report({ data: { path: '/tmp/project/Line.L5X', eventType: 'write' } });
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(Status).not.toHaveBeenCalled();
+      await act(async () => { finishSave({ success: true }); await save; });
+      expect(Status).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(Status).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the newest history when an older reply arrives last', async () => {
+    let api: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/project'); });
+    let finishOlder!: (result: object) => void;
+    GetCommitGraph.mockReturnValueOnce(new Promise(resolve => { finishOlder = resolve; }));
+    const older = api!.refreshCommits();
+    GetCommitGraph.mockResolvedValue({ hasError: false, commits: [{ hash: 'newest' }] });
+    await act(async () => { await api.refreshCommits(); });
+    await act(async () => { finishOlder({ hasError: false, commits: [{ hash: 'older' }] }); await older; });
+    expect(api!.graphCommits.map(commit => commit.hash)).toEqual(['newest']);
+  });
+
   it('reports unreadable local data as an error and retries the same project', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     Status.mockRejectedValueOnce(new Error('fatal: private diagnostic'));
@@ -673,8 +731,7 @@ describe('RepoContext project operations', () => {
     let api: ReturnType<typeof useRepo> | null = null;
     let finishSettings!: (value: object) => void;
     let finishHistory!: (value: object) => void;
-    GetAppSettings.mockResolvedValueOnce({ lastRepoPath: '' });
-    GetAppSettings.mockReturnValueOnce(new Promise(resolve => { finishSettings = resolve; }));
+    UpdateAppSettings.mockReturnValueOnce(new Promise(resolve => { finishSettings = resolve; }));
     GetCommitGraph.mockReturnValueOnce(new Promise(resolve => { finishHistory = resolve; }));
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/current'); });
@@ -687,7 +744,7 @@ describe('RepoContext project operations', () => {
     act(() => { opening = api!.openFolder('/tmp/untracked'); });
     const finishInitialization = async () => {
       await act(async () => {
-        finishSettings({ lastRepoPath: '' });
+        finishSettings({ success: true, message: '' });
         finishHistory({ hasError: false, commits: [{ hash: 'current-history', message: 'Saved work' }] });
       });
     };
@@ -751,6 +808,27 @@ describe('RepoContext project operations', () => {
       expect(await syncing).toBe(false);
     });
     expect(SyncWithProgress).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a discarded file', { relativePath: 'Panel.png' }, () => { vi.mocked(DiscardFile).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.discardFileChanges('Panel.png')],
+    ['a rewind', {}, () => { vi.mocked(ResetHardHead).mockResolvedValueOnce({ success: true, message: '', error: '' }); }, (api: ReturnType<typeof useRepo>) => api.rewindToLastSnapshot()],
+    ['a Sync with shared changes', {}, () => { SyncWithProgress.mockResolvedValueOnce({ success: true, outcome: 'synced', updated: true }); }, (api: ReturnType<typeof useRepo>) => api.syncRepo()],
+    ['a Sync that only shared saves', null, () => { SyncWithProgress.mockResolvedValueOnce({ success: true, outcome: 'synced', updated: false }); }, (api: ReturnType<typeof useRepo>) => api.syncRepo()],
+  ])('closes only the previews that are out of date after %s', async (_name, detail, prepare, run) => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const invalidated = vi.fn();
+    window.addEventListener('iofabrik:explorer-previews-invalidated', invalidated);
+    renderHarness(value => { api = value; });
+    try {
+      await act(async () => { await api!.openRepo('/tmp/project'); });
+      prepare();
+      await act(async () => { expect(await run(api!)).toBe(true); });
+      expect(invalidated.mock.calls.map(([event]) => (event as CustomEvent).detail))
+        .toEqual(detail ? [{ repoPath: '/tmp/project', ...detail }] : []);
+    } finally {
+      window.removeEventListener('iofabrik:explorer-previews-invalidated', invalidated);
+    }
   });
 
   it('invalidates loaded previews on branch changes without sending project teardown', async () => {
@@ -1185,4 +1263,22 @@ describe('RepoContext project operations', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+
+  it('explains failed GitHub calls without technical details and keeps the account', async () => {
+    AuthStatus.mockResolvedValue({ loggedIn: true, username: 'engineer' });
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness((value) => { api = value; });
+    await waitFor(() => expect(api!.ghAuthStatus?.loggedIn).toBe(true));
+    const bridge = new Error('Cannot read properties of undefined (reading GitHubService)');
+    vi.mocked(AuthLoginComplete).mockRejectedValueOnce(bridge);
+    vi.mocked(AuthLoginCancel).mockRejectedValueOnce(bridge);
+    vi.mocked(AuthLogout).mockRejectedValueOnce(bridge);
+    await act(async () => {
+      expect((await api!.completeGitHubLogin()).error).toBe('Could not check your GitHub sign-in. Close this window and try connecting again.');
+      expect((await api!.cancelGitHubLogin()).error).toBe('Could not cancel the GitHub sign-in.');
+      expect((await api!.logoutGitHub()).error).toBe('Could not disconnect GitHub. Try again.');
+    });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(api!.ghAuthStatus?.username).toBe('engineer');
+  });
 });

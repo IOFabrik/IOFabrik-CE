@@ -53,9 +53,3 @@ func (d *DebugService) ExportLogs() string {
 func (d *DebugService) GetStats() DebugStats {
 	return d.logger.GetStats()
 }
-
-// GetLogByID retrieves a single log entry by its unique ID.
-// Returns nil if not found.
-func (d *DebugService) GetLogByID(id int64) *LogEntry {
-	return d.logger.GetEntryByID(id)
-}

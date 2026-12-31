@@ -3,6 +3,7 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -244,27 +245,6 @@ func TestMoveToTrash_NonExistentPath(t *testing.T) {
 	}
 }
 
-func TestGetParentDirectory(t *testing.T) {
-	svc := NewFileSystemService()
-
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"/home/user/file.txt", "/home/user"},
-		{"/home/user/", "/home/user"},
-		{"/", "/"},
-		{"", ""},
-	}
-
-	for _, tt := range tests {
-		result := svc.GetParentDirectory(tt.input)
-		if result != tt.expected {
-			t.Errorf("GetParentDirectory(%q) = %q, expected %q", tt.input, result, tt.expected)
-		}
-	}
-}
-
 func TestListDirectory_FileSize(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "test-size-*")
 	if err != nil {
@@ -286,5 +266,39 @@ func TestListDirectory_FileSize(t *testing.T) {
 	}
 	if result.Entries[0].Size != 11 {
 		t.Errorf("Expected size 11, got %d", result.Entries[0].Size)
+	}
+}
+
+func TestReadFileBase64AcceptsDotsInAName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Rev 1..2.pdf")
+	if err := os.WriteFile(path, []byte("pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	service := NewFileSystemService()
+	if result := service.ReadFileBase64(path); !result.Success {
+		t.Errorf("the file did not open: %s", result.Error)
+	}
+	if result := service.ReadFileBase64("../" + filepath.Base(path)); result.Success || result.Error != "Invalid path" {
+		t.Errorf("a path outside the current folder gave %+v", result)
+	}
+}
+
+func TestTerminalNeverRunsAFolderName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "R&D")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, system := range []string{"windows", "darwin", "linux"} {
+		cmd, problem := terminalCommand(system, dir)
+		if problem != "" {
+			t.Logf("%s: %s", system, problem)
+			continue
+		}
+		if cmd.Dir != dir {
+			t.Errorf("%s starts in %q", system, cmd.Dir)
+		}
+		if system == "windows" && strings.Contains(strings.Join(cmd.Args, " "), "R&D") {
+			t.Errorf("the command text contains the folder: %q", cmd.Args)
+		}
 	}
 }

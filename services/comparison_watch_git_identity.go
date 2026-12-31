@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"iofabrik/internal/gitread"
 )
 
 // comparisonWatchGitIdentity reads ref/configuration identities and control bytes,
@@ -25,25 +27,32 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 	}
 	// Metadata commands retain the actual repository/configuration. The local
 	// runner policy prevents missing promised objects from starting a transfer.
-	read := *g
-	runner := *g.runner
-	runner.localRead = true
-	read.runner = &runner
-	resolved := read.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
-	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
-	if !resolved.Success || len(paths) != 3 {
+	read := g.localReads()
+	var config string
+	var values map[string]string
+	var origins []string
+	err := inParallel(func() (err error) {
+		config, values, err = read.comparisonConfig(ctx, repo)
+		return err
+	}, func() (err error) {
+		// Names and origins reveal include-file ownership without reading or logging
+		// arbitrary configuration values (which may contain credentials).
+		origins, err = read.comparisonWatchConfigOrigins(ctx, repo)
+		return err
+	})
+	if err != nil {
 		return unavailable()
 	}
-	for _, name := range paths {
-		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\r\n\x00") {
-			return unavailable()
-		}
+	paths, err := read.comparisonGitPaths(ctx, repo, values)
+	if err != nil || len(paths) != 8 {
+		return unavailable()
 	}
+	gitDir, commonDir, project := paths[0], paths[1], paths[7]
 	selected, err := os.Stat(repo)
 	if err != nil || !selected.IsDir() {
 		return unavailable()
 	}
-	top, err := os.Stat(paths[0])
+	top, err := os.Stat(project)
 	if err != nil || !top.IsDir() || !os.SameFile(selected, top) {
 		return unavailable()
 	}
@@ -51,11 +60,7 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 	if err != nil {
 		return unavailable()
 	}
-	symbolic := read.comparisonGit(ctx, repo, "symbolic-ref", "-q", "HEAD")
-	if !symbolic.Success && symbolic.ExitCode != 1 {
-		return unavailable()
-	}
-	config, values, err := read.comparisonConfig(ctx, repo)
+	branch, err := read.comparisonBranch(ctx, repo)
 	if err != nil {
 		return unavailable()
 	}
@@ -63,19 +68,13 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 	if err != nil {
 		return unavailable()
 	}
-	inputs := map[string]bool{paths[1]: true, paths[2]: true, filepath.Join(paths[0], ".git"): true}
-	// Names and origins reveal include-file ownership without reading or logging
-	// arbitrary configuration values (which may contain credentials).
-	origins, err := read.comparisonWatchConfigOrigins(ctx, repo)
-	if err != nil {
-		return unavailable()
-	}
+	inputs := map[string]bool{gitDir: true, commonDir: true, filepath.Join(project, ".git"): true}
 	for _, name := range origins {
 		inputs[name] = true
 	}
 	for _, key := range []string{"core.attributesfile", "core.excludesfile"} {
 		value, present := values[key]
-		name, err := comparisonMetadataPath(paths[0], key, value, present)
+		name, err := comparisonMetadataPath(project, key, value, present)
 		if err != nil {
 			return unavailable()
 		}
@@ -121,7 +120,7 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 	}
 	sort.Strings(ordered)
 	hash := sha256.New()
-	fmt.Fprintf(hash, "pair:%q:%q:%q\nhead:%t:%q\nconfig:%q\nroot:%q:%s\n", request.Kind, old, current, symbolic.Success, symbolic.Stdout, config, paths[0], previewSnapshotIdentity(top))
+	fmt.Fprintf(hash, "pair:%q:%q:%q\nhead:%q\nconfig:%q\nroot:%q:%s\n", request.Kind, old, current, branch, config, project, previewSnapshotIdentity(top))
 	for _, control := range replacement.controls {
 		fmt.Fprintf(hash, "replacement-control:%q:%t:%q\n", control.name, control.present, control.value)
 	}
@@ -167,6 +166,19 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 	}
 	return hex.EncodeToString(hash.Sum(nil)), ordered, nil
 }
+
+// comparisonBranch returns the ref of the current branch, or "" for a detached HEAD.
+func (g *GitService) comparisonBranch(ctx context.Context, repo string) (string, error) {
+	if branch, err := readDirectly(repo, (*gitread.Repo).Branch); err == nil {
+		return branch, nil
+	}
+	symbolic := g.comparisonGit(ctx, repo, "symbolic-ref", "-q", "HEAD")
+	if !symbolic.Success && symbolic.ExitCode != 1 {
+		return "", fmt.Errorf("current branch is unavailable")
+	}
+	return strings.TrimSuffix(symbolic.Stdout, "\n"), nil
+}
+
 func comparisonWatchSameReplacements(left, right comparisonReplacementState) bool {
 	if left.refs != right.refs || len(left.controls) != len(right.controls) {
 		return false

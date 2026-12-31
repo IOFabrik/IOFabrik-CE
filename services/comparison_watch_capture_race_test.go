@@ -134,10 +134,9 @@ func TestComparisonCaptureRejectsUncapturedFinalBytes(t *testing.T) {
 
 	gateDir := t.TempDir()
 	entered, resume := filepath.Join(gateDir, "entered"), filepath.Join(gateDir, "resume")
-	armed := filepath.Join(gateDir, "armed")
 	wrapper := filepath.Join(gateDir, "git")
 	realGit := GitPath()
-	body := "#!/bin/sh\ncase \"$*\" in\n*'diff --no-index'*) : > '" + armed + "' ;;\n*'check-attr'*)\nif test -e '" + armed + "'; then\n: > '" + entered + "'\nwhile test ! -e '" + resume + "'; do sleep 0.01; done\nfi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
+	body := "#!/bin/sh\ncase \"$*\" in\n*'diff --no-index'*) : > '" + entered + "'; while test ! -e '" + resume + "'; do sleep 0.01; done ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +152,7 @@ func TestComparisonCaptureRejectsUncapturedFinalBytes(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the last Git command was not gated")
+			t.Fatal("the patch of the captured bytes was not gated")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -206,10 +205,9 @@ func TestComparisonCaptureRejectsRestoredBytesAroundDifferentOriginal(t *testing
 	directory := t.TempDir()
 	first, resumeFirst := filepath.Join(directory, "first"), filepath.Join(directory, "resume-first")
 	final, resumeFinal := filepath.Join(directory, "final"), filepath.Join(directory, "resume-final")
-	armed := filepath.Join(directory, "armed")
 	wrapper := filepath.Join(directory, "git")
 	realGit := GitPath()
-	script := "#!/bin/sh\ncase \"$*\" in\n*'cat-file --filters'*) if test ! -e '" + first + "'; then : > '" + first + "'; while test ! -e '" + resumeFirst + "'; do sleep 0.01; done; fi ;;\n*'diff --no-index'*) : > '" + armed + "' ;;\n*'check-attr'*) if test -e '" + armed + "'; then : > '" + final + "'; while test ! -e '" + resumeFinal + "'; do sleep 0.01; done; fi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
+	script := "#!/bin/sh\ncase \"$*\" in\n*'check-attr'*) if test ! -e '" + first + "'; then : > '" + first + "'; while test ! -e '" + resumeFirst + "'; do sleep 0.01; done; fi ;;\n*'diff --no-index'*) : > '" + final + "'; while test ! -e '" + resumeFinal + "'; do sleep 0.01; done ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -291,12 +289,18 @@ func TestComparisonRejectsGitChangesAfterTheLastCommand(t *testing.T) {
 		} {
 			t.Run(load.name+"/"+name, func(t *testing.T) {
 				repo := load.prepare(t)
-				git, watcher := comparisonWatchACDServices(t)
-				request := comparisonWatchAcquireACD(t, watcher, repo, load.request)
-				stopNativeComparisonEvents(t, watcher, request.WatchLeaseID)
-				applied := changeAfterLastComparisonCommand(t, repo, "diff --no-index", change)
-				identity, baseline, failed := load.capture(t, git, repo, request, nil)
-				applied()
+				var identity string
+				var baseline *ComparisonWatchBaseline
+				var failed bool
+				changeAfterLastComparisonCommand(t, repo, change, func() func() {
+					if failed {
+						t.Fatal("the comparison fails without a change")
+					}
+					git, watcher := comparisonWatchACDServices(t)
+					request := comparisonWatchAcquireACD(t, watcher, repo, load.request)
+					stopNativeComparisonEvents(t, watcher, request.WatchLeaseID)
+					return func() { identity, baseline, failed = load.capture(t, git, repo, request, nil) }
+				})
 				if !failed || baseline != nil || identity != "" {
 					t.Fatal("published a comparison that changed before publication")
 				}
@@ -321,13 +325,16 @@ func TestComparisonRejectsRepairedL5XAfterTheLastCommand(t *testing.T) {
 			if err := os.Chtimes(filepath.Join(repo, "Repaired.txt"), info.ModTime(), info.ModTime()); err != nil {
 				t.Fatal(err)
 			}
-			git, watcher := comparisonWatchACDServices(t)
-			request := comparisonWatchAcquireACD(t, watcher, repo, comparisonLoads()[0].request)
-			stopNativeComparisonEvents(t, watcher, request.WatchLeaseID)
-			// A withheld file has no patch, so arm at the lookup of the saved version.
-			applied := changeAfterLastComparisonCommand(t, repo, "ls-tree -z", change)
-			got := git.CaptureFileComparison(t.Context(), repo, request)
-			applied()
+			var watcher *FileWatcherService
+			var request FileComparisonRequest
+			var got FileComparisonCapture
+			changeAfterLastComparisonCommand(t, repo, change, func() func() {
+				var git *GitService
+				git, watcher = comparisonWatchACDServices(t)
+				request = comparisonWatchAcquireACD(t, watcher, repo, comparisonLoads()[0].request)
+				stopNativeComparisonEvents(t, watcher, request.WatchLeaseID)
+				return func() { got = git.CaptureFileComparison(t.Context(), repo, request) }
+			})
 			if change == "true" {
 				if got.HasError || got.WatchBaseline == nil || got.NewRevision.Error != unsupportedTextEncoding {
 					t.Fatalf("a damaged file has no monitored comparison: %#v", got)
@@ -378,27 +385,34 @@ func stopNativeComparisonEvents(t *testing.T, watcher *FileWatcherService, id st
 	}
 }
 
-// Every capture ends with check-attr. Run the change right after the check-attr
-// that follows the arming command. The result fails unless that happened once.
-func changeAfterLastComparisonCommand(t *testing.T, repo, arm, change string) (applied func()) {
+// Load a comparison twice from the same state. The first time counts its Git
+// commands. The second time runs the change as soon as that many have finished,
+// so only the local checks of the capture can still see it.
+func changeAfterLastComparisonCommand(t *testing.T, repo, change string, open func() (capture func())) {
 	t.Helper()
-	directory := t.TempDir()
-	armed, done := filepath.Join(directory, "armed"), filepath.Join(directory, "done")
-	wrapper, realGit := filepath.Join(directory, "git"), GitPath()
-	script := "#!/bin/sh\ncase \"$*\" in\n*'" + arm + "'*) : > '" + armed + "' ;;\n*'check-attr'*) if test -e '" + armed + "'; then\n'" + realGit + "' \"$@\"\nstatus=$?\n" +
-		"cd '" + repo + "' && env -i PATH=\"$PATH\" HOME=\"$HOME\" sh -c '" + change + "' </dev/null >/dev/null 2>&1 && echo x >> '" + done + "'\nexit $status\nfi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
 	saved := resolvedGit
-	resolvedGit = wrapper
-	t.Cleanup(func() { resolvedGit = saved })
-	return func() {
-		t.Helper()
-		resolvedGit = saved
-		if data, err := os.ReadFile(done); err != nil || string(data) != "x\n" {
-			t.Fatalf("the change was not applied once after the last check: %q", data)
+	defer func() { resolvedGit = saved }()
+	capture := func(last int) int {
+		capture, finished := open(), t.TempDir()
+		wrapper, realGit := filepath.Join(t.TempDir(), "git"), GitPath()
+		script := "#!/bin/sh\n'" + realGit + "' \"$@\"\nstatus=$?\n: > '" + finished + "'/$$\n" +
+			"if test $(ls '" + finished + "' | wc -l) = " + strconv.Itoa(last) + " && mkdir '" + finished + "/changed' 2>/dev/null; then\n" +
+			"cd '" + repo + "' && env -i PATH=\"$PATH\" HOME=\"$HOME\" sh -c '" + change + "' </dev/null >/dev/null 2>&1 || rmdir '" + finished + "/changed'\nfi\nexit $status\n"
+		if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+			t.Fatal(err)
 		}
+		resolvedGit = wrapper
+		capture()
+		resolvedGit = saved
+		entries, err := os.ReadDir(finished)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	last := capture(0)
+	if got := capture(last); last == 0 || got != last+1 {
+		t.Fatalf("the change was not applied after the last of %d commands: %d", last, got-1)
 	}
 }
 

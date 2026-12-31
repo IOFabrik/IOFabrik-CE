@@ -8,12 +8,11 @@ import {
 } from './diff-request-adapters';
 
 describe('diff-request-adapters', () => {
-  it('passes exact commits for Change Request diffs and opts out of shared content retention', () => {
+  it('passes exact commits for Change Request diffs', () => {
     const baseRef = '1'.repeat(40);
     const headRef = '2'.repeat(40);
     const request = buildChangeRequestDiffRequest({ repoPath: '/repo', filePath: 'notes.txt', baseRef, headRef });
 
-    expect(request.cacheContents).toBe(false);
     expect(request.textDiffSource).toEqual({ kind: 'refs', oldRef: baseRef, newRef: headRef, exactCommits: true });
     expect(request.oldSide).toEqual({ kind: 'ref', ref: baseRef, path: 'notes.txt' });
     expect(request.newSide).toEqual({ kind: 'ref', ref: headRef, path: 'notes.txt' });

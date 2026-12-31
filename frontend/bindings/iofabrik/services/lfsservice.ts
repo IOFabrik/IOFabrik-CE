@@ -15,35 +15,6 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as $models from "./models.js";
 
 /**
- * CheckLocksBeforeBranchSwitch checks for locked LFS files before switching branches.
- * Returns a list of files that are locked by the current user.
- * This is a composite operation for convenience - use GetOwnLocks() directly for more control.
- */
-export function CheckLocksBeforeBranchSwitch(repoPath: string): $CancellablePromise<$models.LFSLock[]> {
-    return $Call.ByID(2785234452, repoPath).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
-/**
- * FilterLocksByOwner filters a list of locks to only those owned by the specified user.
- * This is a pure function that doesn't make any git calls.
- */
-export function FilterLocksByOwner(locks: $models.LFSLock[], owner: string): $CancellablePromise<$models.LFSLock[]> {
-    return $Call.ByID(2510821997, locks, owner).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
-/**
- * GetGitUser returns the configured git user name for the repository.
- * This is a standalone operation that can be used independently.
- */
-export function GetGitUser(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1973940204, repoPath);
-}
-
-/**
  * GetLFSVersion returns the installed git-lfs version
  */
 export function GetLFSVersion(): $CancellablePromise<string> {
@@ -51,21 +22,11 @@ export function GetLFSVersion(): $CancellablePromise<string> {
 }
 
 /**
- * GetOwnLocks returns locks owned by the current git user.
- * This is a composite operation that combines LFSLocks() + GetGitUser() + filtering.
- */
-export function GetOwnLocks(repoPath: string): $CancellablePromise<$models.LFSLock[]> {
-    return $Call.ByID(1857742661, repoPath).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
-/**
  * GetPresetPatterns returns common file patterns for industrial automation files
  */
 export function GetPresetPatterns(): $CancellablePromise<$models.PresetPattern[]> {
     return $Call.ByID(884832017).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType1($result);
     });
 }
 
@@ -75,23 +36,7 @@ export function GetPresetPatterns(): $CancellablePromise<$models.PresetPattern[]
  */
 export function GetTrackedPatterns(repoPath: string): $CancellablePromise<$models.TrackedPattern[]> {
     return $Call.ByID(1354648466, repoPath).then(($result: any) => {
-        return $$createType5($result);
-    });
-}
-
-/**
- * GetUntrackedLargeFiles returns new (not yet committed) files whose size exceeds thresholdMB.
- * 
- * It shells out to `git status --porcelain --untracked-files=all`, filters for:
- *   - ?? entries (untracked)
- *   - A* entries (newly added/staged)
- * 
- * Then it stats each file and returns those above the threshold.
- * Paths in the result are relative to the repository root.
- */
-export function GetUntrackedLargeFiles(repoPath: string, thresholdMB: number): $CancellablePromise<$models.UntrackedLargeFile[]> {
-    return $Call.ByID(3229705954, repoPath, thresholdMB).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType3($result);
     });
 }
 
@@ -101,7 +46,7 @@ export function GetUntrackedLargeFiles(repoPath: string, thresholdMB: number): $
  */
 export function InitializeLFS(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(4068628660, repoPath).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType4($result);
     });
 }
 
@@ -110,7 +55,7 @@ export function InitializeLFS(repoPath: string): $CancellablePromise<$models.Ope
  */
 export function IsLFSEnabled(repoPath: string): $CancellablePromise<$models.LFSInfo> {
     return $Call.ByID(777634155, repoPath).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType5($result);
     });
 }
 
@@ -124,29 +69,11 @@ export function IsLFSInstalled(): $CancellablePromise<boolean> {
 }
 
 /**
- * LFSEnv returns LFS environment and configuration information.
- * Equivalent to: git lfs env
- */
-export function LFSEnv(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1295838005, repoPath);
-}
-
-/**
- * LFSFetch downloads LFS objects for the current ref or specified refs.
- * Equivalent to: git lfs fetch [remote] [refs...]
- */
-export function LFSFetch(repoPath: string, remote: string, ...refs: string[]): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3211102006, repoPath, remote, refs).then(($result: any) => {
-        return $$createType8($result);
-    });
-}
-
-/**
  * LFSLock locks a file to prevent others from modifying it
  */
 export function LFSLock(repoPath: string, filePath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1039388573, repoPath, filePath).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType4($result);
     });
 }
 
@@ -155,26 +82,18 @@ export function LFSLock(repoPath: string, filePath: string): $CancellablePromise
  */
 export function LFSLocks(repoPath: string): $CancellablePromise<$models.LFSLock[]> {
     return $Call.ByID(1959809962, repoPath).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType7($result);
     });
 }
 
 /**
- * LFSLsFiles lists LFS-tracked files in the repository.
- * Equivalent to: git lfs ls-files
+ * LFSLsFiles lists the files that belong in Git LFS. It asks Git for the files
+ * with the LFS attribute, because "git lfs ls-files" starts 16 processes.
  */
 export function LFSLsFiles(repoPath: string): $CancellablePromise<string[]> {
     return $Call.ByID(2518439810, repoPath).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType8($result);
     });
-}
-
-/**
- * LFSMigrateInfo shows migration info without making changes.
- * Equivalent to: git lfs migrate info
- */
-export function LFSMigrateInfo(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(516588855, repoPath);
 }
 
 /**
@@ -186,48 +105,21 @@ export function LFSPointer(repoPath: string, filePath: string): $CancellableProm
 }
 
 /**
- * LFSPrune removes old LFS files from the local cache.
- * Equivalent to: git lfs prune
- */
-export function LFSPrune(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3200210414, repoPath).then(($result: any) => {
-        return $$createType8($result);
-    });
-}
-
-/**
- * LFSPruneDryRun shows what would be removed by prune without actually removing.
- * Equivalent to: git lfs prune --dry-run
- */
-export function LFSPruneDryRun(repoPath: string): $CancellablePromise<string> {
-    return $Call.ByID(1158654752, repoPath);
-}
-
-/**
- * LFSStatus returns the status of LFS-tracked files in the working directory
- */
-export function LFSStatus(repoPath: string): $CancellablePromise<$models.LFSFileStatus[]> {
-    return $Call.ByID(1450658780, repoPath).then(($result: any) => {
-        return $$createType12($result);
-    });
-}
-
-/**
  * LFSUnlock unlocks a file. If force is true, can unlock files locked by others.
  */
 export function LFSUnlock(repoPath: string, filePath: string, force: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1090434526, repoPath, filePath, force).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType4($result);
     });
 }
 
 /**
- * TrackPattern adds a file pattern to be tracked by Git LFS
- * Runs: git lfs track "<pattern>"
+ * TrackPattern adds file patterns to be tracked by Git LFS
+ * Runs: git lfs track "<pattern>"... once, because each start of Git LFS is slow on Windows
  */
-export function TrackPattern(repoPath: string, pattern: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2804154948, repoPath, pattern).then(($result: any) => {
-        return $$createType8($result);
+export function TrackPattern(repoPath: string, ...patterns: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2804154948, repoPath, patterns).then(($result: any) => {
+        return $$createType4($result);
     });
 }
 
@@ -237,21 +129,17 @@ export function TrackPattern(repoPath: string, pattern: string): $CancellablePro
  */
 export function UntrackPattern(repoPath: string, pattern: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2148729903, repoPath, pattern).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType4($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = $models.LFSLock.createFrom;
+const $$createType0 = $models.PresetPattern.createFrom;
 const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $models.PresetPattern.createFrom;
+const $$createType2 = $models.TrackedPattern.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $models.TrackedPattern.createFrom;
-const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = $models.UntrackedLargeFile.createFrom;
+const $$createType4 = $models.OperationResult.createFrom;
+const $$createType5 = $models.LFSInfo.createFrom;
+const $$createType6 = $models.LFSLock.createFrom;
 const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $models.OperationResult.createFrom;
-const $$createType9 = $models.LFSInfo.createFrom;
-const $$createType10 = $Create.Array($Create.Any);
-const $$createType11 = $models.LFSFileStatus.createFrom;
-const $$createType12 = $Create.Array($$createType11);
+const $$createType8 = $Create.Array($Create.Any);

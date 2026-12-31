@@ -1,10 +1,10 @@
 package services
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -262,75 +262,6 @@ func TestDeleteBranchRestrictedRefspecPreservesRemote(t *testing.T) {
 	}
 }
 
-// TestUnquoteGitPath tests the unquoteGitPath helper function
-func TestUnquoteGitPath(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "simple path",
-			input:    "file.txt",
-			expected: "file.txt",
-		},
-		{
-			name:     "path with spaces quoted",
-			input:    `"Test_file_for Conflict.md"`,
-			expected: "Test_file_for Conflict.md",
-		},
-		{
-			name:     "path with multiple spaces",
-			input:    `"path with multiple spaces.txt"`,
-			expected: "path with multiple spaces.txt",
-		},
-		{
-			name:     "path with leading/trailing whitespace",
-			input:    "  file.txt  ",
-			expected: "file.txt",
-		},
-		{
-			name:     "quoted path with whitespace around",
-			input:    `  "spaced file.txt"  `,
-			expected: "spaced file.txt",
-		},
-		{
-			name:     "path with escaped quote",
-			input:    `"file\"name.txt"`,
-			expected: `file"name.txt`,
-		},
-		{
-			name:     "path with backslash",
-			input:    `"path\\to\\file.txt"`,
-			expected: `path\to\file.txt`,
-		},
-		{
-			name:     "nested directory with spaces",
-			input:    `"My Projects/Some Folder/file.txt"`,
-			expected: "My Projects/Some Folder/file.txt",
-		},
-		{
-			name:     "empty string",
-			input:    "",
-			expected: "",
-		},
-		{
-			name:     "just quotes",
-			input:    `""`,
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := unquoteGitPath(tt.input)
-			if result != tt.expected {
-				t.Errorf("unquoteGitPath(%q) = %q, want %q", tt.input, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestDetectRepo_ValidRepo(t *testing.T) {
 	repoPath := createTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
@@ -437,40 +368,6 @@ func TestInitRepo_EmptyPath(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "Path is required") {
 		t.Errorf("Expected 'Path is required' error, got: %s", result.Error)
-	}
-}
-
-func TestInitRepoWithLFS_Success(t *testing.T) {
-	lfsSvc := NewLFSService()
-	if !lfsSvc.IsLFSInstalled() {
-		t.Skip("Git LFS is not installed, skipping test")
-	}
-
-	// Create a temp directory
-	tmpDir, err := os.MkdirTemp("", "init-lfs-test-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	targetPath := filepath.Join(tmpDir, "new-lfs-repo")
-
-	gitSvc := NewGitService()
-	result := gitSvc.InitRepoWithLFS(targetPath)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify it's a git repo
-	info := gitSvc.DetectRepo(targetPath)
-	if !info.IsRepo {
-		t.Error("Expected directory to be a valid git repo after init")
-	}
-
-	// Verify message mentions LFS
-	if !strings.Contains(result.Message, "LFS") {
-		t.Errorf("Expected message to mention LFS, got: %s", result.Message)
 	}
 }
 
@@ -806,21 +703,6 @@ func TestGetGitVersion(t *testing.T) {
 	t.Logf("Git version: %d.%d.%d", version.Major, version.Minor, version.Patch)
 }
 
-func TestSupportsRestore(t *testing.T) {
-	svc := NewGitService()
-	supportsRestore := svc.SupportsRestore()
-
-	version, err := svc.GetGitVersion()
-	if err != nil {
-		t.Skipf("Git not available: %v", err)
-	}
-
-	expected := version.Major > 2 || (version.Major == 2 && version.Minor >= 23)
-	if supportsRestore != expected {
-		t.Errorf("SupportsRestore() = %v, expected %v for git %d.%d", supportsRestore, expected, version.Major, version.Minor)
-	}
-}
-
 func TestShowCommit_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
@@ -1118,6 +1000,96 @@ func TestBranchesUsesTrackingMetadata(t *testing.T) {
 			t.Fatal(branch)
 		}
 	}
+}
+
+// A branch list reads the recorded upstreams once, however many branches lack a tracking ref.
+func TestBranchesReadsRecordedUpstreamsOnce(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	want := map[string]string{"release": "company/release", "plain": "", "work.remote": "company/feature/pump", "Work": "company/upper", "no-merge": ""}
+	for name := range want {
+		if name != "release" {
+			runGitCmd(t, f.local, "branch", "--no-track", name)
+		}
+	}
+	runGitCmd(t, f.local, "config", "branch.work.remote.remote", "company")
+	runGitCmd(t, f.local, "config", "branch.work.remote.merge", "refs/heads/feature/pump")
+	runGitCmd(t, f.local, "config", "branch.Work.remote", "company")
+	runGitCmd(t, f.local, "config", "branch.Work.merge", "refs/heads/upper")
+	runGitCmd(t, f.local, "config", "branch.no-merge.remote", "company")
+
+	got := map[string]string{}
+	for _, branch := range NewGitService().Branches(f.local).Local {
+		got[branch.Name] = branch.Upstream
+		single, _ := configuredBranchUpstream(NewCommandRunner(), f.local, branch.Name)
+		if single != branch.Upstream {
+			t.Errorf("%s: one branch gives %q, the list gives %q", branch.Name, single, branch.Upstream)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("upstreams = %v, want %v", got, want)
+	}
+}
+
+func TestStatusReadsTheBranchState(t *testing.T) {
+	type state struct {
+		branch                     string
+		hasUpstream                bool
+		ahead, behind, unpublished int
+	}
+	check := func(t *testing.T, repo string, want state) {
+		t.Helper()
+		status := NewGitService().Status(repo)
+		if got := (state{status.Branch, status.HasUpstream, status.Ahead, status.Behind, status.TotalLocalCommits}); status.HasError || got != want {
+			t.Fatalf("status = %+v (%s), want %+v", got, status.Error, want)
+		}
+	}
+	diverged := func(t *testing.T) defaultSyncFixture {
+		f := newDefaultSyncFixture(t, true)
+		f.createConflict(t)
+		commitFileAt(t, f.local, "more.txt", "more\n", "second local change")
+		runGitCmd(t, f.local, "fetch", "company")
+		return f
+	}
+	t.Run("ahead and behind", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "config", "status.aheadBehind", "false")
+		check(t, f.local, state{branch: "release", hasUpstream: true, ahead: 2, behind: 1})
+	})
+	t.Run("upstream outside the fetch mapping", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+		check(t, f.local, state{branch: "release", hasUpstream: true, ahead: 2, behind: 1})
+	})
+	t.Run("upstream deleted", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "update-ref", "-d", "refs/remotes/company/release")
+		check(t, f.local, state{branch: "release", hasUpstream: true})
+	})
+	t.Run("branch without an upstream", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "checkout", "-b", "feature/pump")
+		check(t, f.local, state{branch: "feature/pump", unpublished: 2})
+	})
+	t.Run("detached", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "checkout", "--detach")
+		check(t, f.local, state{unpublished: 2})
+	})
+	t.Run("local upstream without a remote", func(t *testing.T) {
+		repo := createTestRepo(t)
+		defer cleanupTestRepo(t, repo)
+		commitFileAt(t, repo, "a.txt", "a", "first")
+		runGitCmd(t, repo, "branch", "-M", "main")
+		runGitCmd(t, repo, "checkout", "-b", "work", "--track", "main")
+		check(t, repo, state{branch: "work", unpublished: 1})
+	})
+	t.Run("before the first save", func(t *testing.T) {
+		repo := createTestRepo(t)
+		defer cleanupTestRepo(t, repo)
+		runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
+		check(t, repo, state{branch: "main"})
+	})
 }
 
 func TestBranches_Success(t *testing.T) {
@@ -1638,101 +1610,6 @@ func TestResetSoftHead_NotEnoughCommits(t *testing.T) {
 	}
 }
 
-func TestDiscardAll_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit a file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("original"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Modify the file and add an untracked file
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-	newFile := filepath.Join(repoPath, "new.txt")
-	if err := os.WriteFile(newFile, []byte("new content"), 0644); err != nil {
-		t.Fatalf("Failed to create new file: %v", err)
-	}
-
-	// Verify changes exist
-	status := svc.Status(repoPath)
-	if !status.HasChanges {
-		t.Fatal("Expected changes before discard")
-	}
-
-	// Discard all with confirmation
-	result := svc.DiscardAll(repoPath, true)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify no changes
-	newStatus := svc.Status(repoPath)
-	if newStatus.HasChanges {
-		t.Errorf("Expected no changes after discard, got %d files", len(newStatus.ChangedFiles))
-	}
-
-	// Verify file content is restored
-	content, _ := os.ReadFile(testFile)
-	if string(content) != "original" {
-		t.Errorf("Expected 'original', got '%s'", string(content))
-	}
-}
-
-func TestDiscardAll_WithoutConfirmation(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create changes
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-
-	// Try to discard without confirmation
-	result := svc.DiscardAll(repoPath, false)
-
-	if result.Success {
-		t.Error("Expected failure without confirmation")
-	}
-	if !strings.Contains(result.Error, "requires confirmation") {
-		t.Errorf("Expected error about confirmation, got: %s", result.Error)
-	}
-}
-
-func TestDiscardAll_NoChanges(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Try to discard when there are no changes
-	result := svc.DiscardAll(repoPath, true)
-
-	if result.Success {
-		t.Error("Expected failure when no changes to discard")
-	}
-	if !strings.Contains(result.Error, "No changes to discard") {
-		t.Errorf("Expected error about no changes, got: %s", result.Error)
-	}
-}
-
 func TestDiscardFile_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
@@ -1862,247 +1739,6 @@ func TestDiffCommitFileRaw_WithModification(t *testing.T) {
 // ============================================================================
 // v2 Additional Tests - Stash Operations
 // ============================================================================
-
-func TestStashPush_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit initial file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Make changes
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-
-	// Stash the changes
-	result := svc.StashPush(repoPath, "Test stash message")
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify working tree is clean
-	status := svc.Status(repoPath)
-	if status.HasChanges {
-		t.Error("Expected clean working tree after stash")
-	}
-}
-
-func TestStashPush_NoChanges(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit initial file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Try to stash with no changes
-	result := svc.StashPush(repoPath, "")
-
-	if result.Success {
-		t.Error("Expected failure when no changes to stash")
-	}
-}
-
-func TestStashList_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit initial file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Make changes and stash
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-	svc.StashPush(repoPath, "My test stash")
-
-	// List stashes
-	stashes, err := svc.StashList(repoPath)
-	if err != nil {
-		t.Fatalf("Failed to list stashes: %v", err)
-	}
-
-	if len(stashes) == 0 {
-		t.Fatal("Expected at least one stash")
-	}
-
-	// Verify the index is correctly parsed (this was a bug - using loop index instead of actual stash index)
-	if stashes[0].Index != 0 {
-		t.Errorf("Expected first stash to have Index=0, got %d", stashes[0].Index)
-	}
-	if stashes[0].Name != "stash@{0}" {
-		t.Errorf("Expected stash name 'stash@{0}', got '%s'", stashes[0].Name)
-	}
-	if !strings.Contains(stashes[0].Message, "My test stash") {
-		t.Errorf("Expected stash message to contain 'My test stash', got '%s'", stashes[0].Message)
-	}
-}
-
-// TestStashList_MultipleStashes verifies correct index parsing with multiple stashes
-func TestStashList_MultipleStashes(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit initial file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create multiple stashes
-	for i := 0; i < 3; i++ {
-		if err := os.WriteFile(testFile, []byte(fmt.Sprintf("change-%d", i)), 0644); err != nil {
-			t.Fatalf("Failed to modify test file: %v", err)
-		}
-		svc.StashPush(repoPath, fmt.Sprintf("Stash %d", i))
-	}
-
-	// List stashes
-	stashes, err := svc.StashList(repoPath)
-	if err != nil {
-		t.Fatalf("Failed to list stashes: %v", err)
-	}
-
-	if len(stashes) != 3 {
-		t.Fatalf("Expected 3 stashes, got %d", len(stashes))
-	}
-
-	// Verify indices are correct (stashes are LIFO, so newest is index 0)
-	for i, stash := range stashes {
-		expectedName := fmt.Sprintf("stash@{%d}", i)
-		if stash.Name != expectedName {
-			t.Errorf("Stash %d: expected name '%s', got '%s'", i, expectedName, stash.Name)
-		}
-		if stash.Index != i {
-			t.Errorf("Stash %d: expected Index=%d, got %d", i, i, stash.Index)
-		}
-	}
-}
-
-func TestStashPop_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit initial file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Make changes and stash
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-	svc.StashPush(repoPath, "Test stash")
-
-	// Pop the stash
-	result := svc.StashPop(repoPath)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify changes are restored
-	content, _ := os.ReadFile(testFile)
-	if string(content) != "modified" {
-		t.Errorf("Expected 'modified', got '%s'", string(content))
-	}
-}
-
-func TestStashPop_NoStashes(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Try to pop with no stashes
-	result := svc.StashPop(repoPath)
-
-	if result.Success {
-		t.Error("Expected failure when no stashes to pop")
-	}
-}
-
-func TestStashDrop_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit initial file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Make changes and stash
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-	svc.StashPush(repoPath, "Test stash")
-
-	// Drop the stash
-	result := svc.StashDrop(repoPath, 0, true)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify stash is gone
-	stashes, _ := svc.StashList(repoPath)
-	if len(stashes) != 0 {
-		t.Errorf("Expected 0 stashes after drop, got %d", len(stashes))
-	}
-}
-
-func TestStashDrop_RequiresConfirmation(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	result := svc.StashDrop(repoPath, 0, false)
-
-	if result.Success {
-		t.Error("Expected failure without confirmation")
-	}
-	if !strings.Contains(result.Error, "requires confirmation") {
-		t.Errorf("Expected error about confirmation, got: %s", result.Error)
-	}
-}
 
 func TestStashAndSwitchBranch_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
@@ -2303,176 +1939,3 @@ func TestDiffMergeReviewFileRaw_ReturnsLFSPointerError(t *testing.T) {
 // ============================================================================
 // ReadFileAtRevision Tests
 // ============================================================================
-
-func TestReadFileAtRevision_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit with a file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "First commit")
-
-	// Read the file at HEAD
-	result := svc.ReadFileAtRevision(repoPath, "test.txt", "HEAD")
-
-	if result.HasError {
-		t.Fatalf("Expected no error, got: %s", result.Error)
-	}
-	if result.Content != "initial content" {
-		t.Errorf("Expected 'initial content', got: '%s'", result.Content)
-	}
-}
-
-func TestReadFileAtRevision_MultipleRevisions(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create first commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	os.WriteFile(testFile, []byte("version 1"), 0644)
-	svc.CommitAll(repoPath, "Commit 1")
-
-	commits1, _ := svc.GetRecentCommits(repoPath, 1)
-	hash1 := commits1[0].Hash
-
-	// Create second commit with modified file
-	os.WriteFile(testFile, []byte("version 2"), 0644)
-	svc.CommitAll(repoPath, "Commit 2")
-
-	// Read at old revision should return old content
-	resultOld := svc.ReadFileAtRevision(repoPath, "test.txt", hash1)
-	if resultOld.HasError {
-		t.Fatalf("Expected no error for old revision, got: %s", resultOld.Error)
-	}
-	if resultOld.Content != "version 1" {
-		t.Errorf("Expected 'version 1' at old revision, got: '%s'", resultOld.Content)
-	}
-
-	// Read at HEAD should return new content
-	resultNew := svc.ReadFileAtRevision(repoPath, "test.txt", "HEAD")
-	if resultNew.HasError {
-		t.Fatalf("Expected no error for HEAD, got: %s", resultNew.Error)
-	}
-	if resultNew.Content != "version 2" {
-		t.Errorf("Expected 'version 2' at HEAD, got: '%s'", resultNew.Content)
-	}
-}
-
-func TestReadFileAtRevision_FileDoesNotExist(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create a commit so HEAD exists
-	testFile := filepath.Join(repoPath, "other.txt")
-	os.WriteFile(testFile, []byte("content"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Try to read a file that doesn't exist at this revision
-	result := svc.ReadFileAtRevision(repoPath, "nonexistent.txt", "HEAD")
-
-	if !result.HasError {
-		t.Error("Expected error for non-existent file")
-	}
-	if !strings.Contains(result.Error, "does not exist") {
-		t.Errorf("Expected 'does not exist' error, got: %s", result.Error)
-	}
-}
-
-func TestReadFileAtRevision_InvalidRevision(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create a commit so the repo has history
-	testFile := filepath.Join(repoPath, "test.txt")
-	os.WriteFile(testFile, []byte("content"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	result := svc.ReadFileAtRevision(repoPath, "test.txt", "invalid-hash-abc123")
-
-	if !result.HasError {
-		t.Error("Expected error for invalid revision")
-	}
-}
-
-func TestReadFileAtRevision_EmptyParams(t *testing.T) {
-	svc := NewGitService()
-
-	// Empty repoPath
-	result := svc.ReadFileAtRevision("", "test.txt", "HEAD")
-	if !result.HasError {
-		t.Error("Expected error for empty repoPath")
-	}
-
-	// Empty filePath
-	result = svc.ReadFileAtRevision("/tmp", "", "HEAD")
-	if !result.HasError {
-		t.Error("Expected error for empty filePath")
-	}
-
-	// Empty revision
-	result = svc.ReadFileAtRevision("/tmp", "test.txt", "")
-	if !result.HasError {
-		t.Error("Expected error for empty revision")
-	}
-}
-
-func TestReadFileAtRevision_SubdirectoryFile(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create a file in a subdirectory
-	subDir := filepath.Join(repoPath, "src", "config")
-	os.MkdirAll(subDir, 0755)
-	testFile := filepath.Join(subDir, "settings.l5x")
-	os.WriteFile(testFile, []byte("<RSLogix5000Content>test</RSLogix5000Content>"), 0644)
-	svc.CommitAll(repoPath, "Add L5X file")
-
-	// Read the file using absolute path to validate repo-relative conversion
-	result := svc.ReadFileAtRevision(repoPath, testFile, "HEAD")
-
-	if result.HasError {
-		t.Fatalf("Expected no error, got: %s", result.Error)
-	}
-	if result.Content != "<RSLogix5000Content>test</RSLogix5000Content>" {
-		t.Errorf("Unexpected content: '%s'", result.Content)
-	}
-}
-
-func TestReadFileAtRevision_HeadTildeNotation(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create first commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	os.WriteFile(testFile, []byte("first"), 0644)
-	svc.CommitAll(repoPath, "First commit")
-
-	// Create second commit
-	os.WriteFile(testFile, []byte("second"), 0644)
-	svc.CommitAll(repoPath, "Second commit")
-
-	// HEAD~1 should give us the first version
-	result := svc.ReadFileAtRevision(repoPath, "test.txt", "HEAD~1")
-
-	if result.HasError {
-		t.Fatalf("Expected no error, got: %s", result.Error)
-	}
-	if result.Content != "first" {
-		t.Errorf("Expected 'first' at HEAD~1, got: '%s'", result.Content)
-	}
-}

@@ -113,36 +113,34 @@ tracks manual toggles so responsive changes respect the user's sidebar choice.
 ## AuthContext
 
 [`AuthContext.tsx`](../../../frontend/src/domain/auth/context/AuthContext.tsx)
-manages optional Supabase authentication and persists sessions through the
-backend OS keychain service.
+restores a Supabase session that an earlier version stored in the OS keychain.
+The app has no screen for a new account sign-in.
 
 ### State shape
 
-The context exposes `isLoading`, `isAuthenticated`, `isGuest`, `isAuthAvailable`,
-`userEmail`, `userName`, and `authError`. `isAuthAvailable` indicates whether the
-build has account configuration.
+The context exposes `isLoading`, `isAuthenticated`, `userEmail`, and `userName`.
 
 ### Actions
 
-`loginWithPassword`, `logout`, and `refreshSession` return a result with
-`success` and `error` fields. Account authentication is separate from the GitHub
-CLI connection used for remote repository operations.
+`logout` returns a result with `success` and `error` fields. Account
+authentication is separate from the GitHub connection used for remote repository
+operations.
 
 ### Session hydration
 
 On app mount, `hydrateFromKeychain()` follows these steps:
 
-1. If account configuration is absent, continue in guest mode.
+1. If account configuration is absent, continue signed out.
 2. Call `AuthService.LoadSession()` and validate any stored session with Supabase.
 3. For a valid session, set authenticated state and refresh the keychain copy.
-4. For a rejected session, clear the keychain entry and continue in guest mode.
+4. For a rejected session, clear the keychain entry and continue signed out.
 5. For a keychain or storage failure, keep the saved credential for a later retry
-   and continue in guest mode with an error message.
+   and continue signed out.
 
 ### Hook
 
 ```tsx
-const { isAuthenticated, isLoading, userEmail, loginWithPassword, logout } = useAuth();
+const { isAuthenticated, isLoading, userEmail, logout } = useAuth();
 ```
 
 Related: [State management](../architecture/State%20Management.md) |

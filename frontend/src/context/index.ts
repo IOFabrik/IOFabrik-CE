@@ -13,7 +13,6 @@ export type {
   BranchInfo,
   FileDiff,
   MergeState,
-  GitInitOptions,
   GitHubAuthStatus,
   GitHubOrganization,
   GitHubOrganizationsResult,

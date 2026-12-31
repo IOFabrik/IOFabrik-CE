@@ -38,6 +38,8 @@ type SyncResult struct {
 	Message string `json:"message"`
 	Error   string `json:"error,omitempty"`
 	Output  string `json:"output"`
+	// Updated means that Sync brought shared changes into the project files.
+	Updated bool `json:"updated"`
 }
 
 // NewProgressService creates a new ProgressService instance

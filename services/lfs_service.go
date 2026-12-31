@@ -4,9 +4,11 @@ package services
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -171,19 +173,19 @@ func (l *LFSService) GetTrackedPatterns(repoPath string) ([]TrackedPattern, erro
 	return patterns, nil
 }
 
-// TrackPattern adds a file pattern to be tracked by Git LFS
-// Runs: git lfs track "<pattern>"
-func (l *LFSService) TrackPattern(repoPath string, pattern string) OperationResult {
+// TrackPattern adds file patterns to be tracked by Git LFS
+// Runs: git lfs track "<pattern>"... once, because each start of Git LFS is slow on Windows
+func (l *LFSService) TrackPattern(repoPath string, patterns ...string) OperationResult {
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
 	defer previewRelease()
 
-	done := LogMethod("LFSService.TrackPattern", map[string]interface{}{"repoPath": repoPath, "pattern": pattern})
+	done := LogMethod("LFSService.TrackPattern", map[string]interface{}{"repoPath": repoPath, "patterns": patterns})
 	defer func() { done(nil, nil) }()
 
-	if pattern == "" {
+	if len(patterns) == 0 || slices.Contains(patterns, "") {
 		return failedOp("Pattern is required")
 	}
 
@@ -191,12 +193,12 @@ func (l *LFSService) TrackPattern(repoPath string, pattern string) OperationResu
 		return failedOp("Git LFS is not installed")
 	}
 
-	result := l.runner.RunGit(repoPath, "lfs", "track", pattern)
+	result := l.runner.RunGit(repoPath, append([]string{"lfs", "track"}, patterns...)...)
 	if !result.Success {
 		return failedOp("Failed to track pattern: " + getErrorMessage(result))
 	}
 
-	return successOp(fmt.Sprintf("Now tracking '%s' with Git LFS", pattern))
+	return successOp(fmt.Sprintf("Now tracking '%s' with Git LFS", strings.Join(patterns, "', '")))
 }
 
 // UntrackPattern removes a file pattern from Git LFS tracking
@@ -292,172 +294,22 @@ func (l *LFSService) GetPresetPatterns() []PresetPattern {
 	return presetPatterns
 }
 
-// LFSFileStatus represents the LFS status of a file
-type LFSFileStatus struct {
-	Path     string `json:"path"`
-	Status   string `json:"status"`   // "lfs" for LFS-tracked, "git" for regular
-	Size     string `json:"size"`     // Human-readable size
-	Uploaded bool   `json:"uploaded"` // True if file is uploaded to remote
-}
-
-// LFSStatus returns the status of LFS-tracked files in the working directory
-func (l *LFSService) LFSStatus(repoPath string) ([]LFSFileStatus, error) {
-	done := LogMethod("LFSService.LFSStatus", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(nil, nil) }()
-
-	if !l.IsLFSInstalled() {
-		return nil, fmt.Errorf("Git LFS is not installed")
-	}
-
-	result := l.runner.RunGit(repoPath, "lfs", "status", "--porcelain")
-	if !result.Success {
-		return nil, fmt.Errorf("failed to get LFS status: %s", getErrorMessage(result))
-	}
-
-	files := []LFSFileStatus{}
-	lines := strings.Split(result.Stdout, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		// Parse LFS status output
-		// Format varies by version, handle basic case
-		parts := strings.Fields(line)
-		if len(parts) >= 1 {
-			file := LFSFileStatus{
-				Path:   parts[len(parts)-1],
-				Status: "lfs",
-			}
-			files = append(files, file)
-		}
-	}
-
-	return files, nil
-}
-
 // ============================================================================
 // Primitive LFS Operations - Individual Commands
 // These methods wrap single git-lfs commands for maximum reusability.
 // ============================================================================
 
-// LFSFetch downloads LFS objects for the current ref or specified refs.
-// Equivalent to: git lfs fetch [remote] [refs...]
-func (l *LFSService) LFSFetch(repoPath string, remote string, refs ...string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := l.runner.forGitOperation()
-	done := LogMethod("LFSService.LFSFetch", map[string]interface{}{"repoPath": repoPath, "remote": remote})
-	defer func() { done(nil, nil) }()
-
-	if !l.IsLFSInstalled() {
-		return failedOp("Git LFS is not installed")
-	}
-
-	args := []string{"lfs", "fetch"}
-	if remote != "" {
-		args = append(args, remote)
-		args = append(args, refs...)
-	}
-
-	result := runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Failed to fetch LFS objects: " + getErrorMessage(result))
-	}
-
-	return successOp("LFS objects fetched")
-}
-
-// LFSPrune removes old LFS files from the local cache.
-// Equivalent to: git lfs prune
-func (l *LFSService) LFSPrune(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	done := LogMethod("LFSService.LFSPrune", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(nil, nil) }()
-
-	if !l.IsLFSInstalled() {
-		return failedOp("Git LFS is not installed")
-	}
-
-	result := l.runner.forGitOperation().RunGit(repoPath, "lfs", "prune")
-	if !result.Success {
-		return failedOp("Failed to prune LFS cache: " + getErrorMessage(result))
-	}
-
-	return successOp("LFS cache pruned")
-}
-
-// LFSPruneDryRun shows what would be removed by prune without actually removing.
-// Equivalent to: git lfs prune --dry-run
-func (l *LFSService) LFSPruneDryRun(repoPath string) (string, error) {
-	done := LogMethod("LFSService.LFSPruneDryRun", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(nil, nil) }()
-
-	if !l.IsLFSInstalled() {
-		return "", fmt.Errorf("Git LFS is not installed")
-	}
-
-	result := l.runner.forGitOperation().RunGit(repoPath, "lfs", "prune", "--dry-run")
-	if !result.Success {
-		return "", fmt.Errorf("failed to check LFS prune: %s", getErrorMessage(result))
-	}
-
-	return strings.TrimSpace(result.Stdout), nil
-}
-
-// LFSEnv returns LFS environment and configuration information.
-// Equivalent to: git lfs env
-func (l *LFSService) LFSEnv(repoPath string) (string, error) {
-	done := LogMethod("LFSService.LFSEnv", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(nil, nil) }()
-
-	if !l.IsLFSInstalled() {
-		return "", fmt.Errorf("Git LFS is not installed")
-	}
-
-	result := l.runner.RunGit(repoPath, "lfs", "env")
-	if !result.Success {
-		return "", fmt.Errorf("failed to get LFS env: %s", getErrorMessage(result))
-	}
-
-	return result.Stdout, nil
-}
-
-// LFSLsFiles lists LFS-tracked files in the repository.
-// Equivalent to: git lfs ls-files
+// LFSLsFiles lists the files that belong in Git LFS. It asks Git for the files
+// with the LFS attribute, because "git lfs ls-files" starts 16 processes.
 func (l *LFSService) LFSLsFiles(repoPath string) ([]string, error) {
 	done := LogMethod("LFSService.LFSLsFiles", map[string]interface{}{"repoPath": repoPath})
 	defer func() { done(nil, nil) }()
 
-	if !l.IsLFSInstalled() {
-		return nil, fmt.Errorf("Git LFS is not installed")
-	}
-
-	result := l.runner.RunGit(repoPath, "lfs", "ls-files", "--name-only")
+	result := l.runner.RunGit(repoPath, "ls-files", "-z", "--", ":(attr:filter=lfs)")
 	if !result.Success {
 		return nil, fmt.Errorf("failed to list LFS files: %s", getErrorMessage(result))
 	}
-
-	lines := strings.Split(strings.TrimSpace(result.Stdout), "\n")
-	files := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			files = append(files, line)
-		}
-	}
-
-	return files, nil
+	return strings.FieldsFunc(result.Stdout, func(r rune) bool { return r == 0 }), nil
 }
 
 // LFSPointer shows pointer information for a file.
@@ -482,30 +334,11 @@ func (l *LFSService) LFSPointer(repoPath string, filePath string) (string, error
 	return result.Stdout, nil
 }
 
-// LFSMigrateInfo shows migration info without making changes.
-// Equivalent to: git lfs migrate info
-func (l *LFSService) LFSMigrateInfo(repoPath string) (string, error) {
-	done := LogMethod("LFSService.LFSMigrateInfo", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(nil, nil) }()
-
-	if !l.IsLFSInstalled() {
-		return "", fmt.Errorf("Git LFS is not installed")
-	}
-
-	result := l.runner.forGitOperation().RunGit(repoPath, "lfs", "migrate", "info")
-	if !result.Success {
-		return "", fmt.Errorf("failed to get migration info: %s", getErrorMessage(result))
-	}
-
-	return result.Stdout, nil
-}
-
 // LFSLock represents a locked file in Git LFS
 type LFSLock struct {
-	Path   string `json:"path"`
-	Owner  string `json:"owner"`
-	ID     string `json:"id"`
-	Locked string `json:"locked"` // Timestamp
+	Path  string `json:"path"`
+	Owner string `json:"owner"`
+	Own   bool   `json:"own"`
 }
 
 // isNonFatalLFSLocksError returns true for lock-list errors that should be
@@ -578,7 +411,7 @@ func (l *LFSService) LFSLocks(repoPath string) ([]LFSLock, error) {
 		return nil, fmt.Errorf("Git LFS is not installed")
 	}
 
-	result := runner.RunGit(repoPath, "lfs", "locks")
+	result := runner.RunGit(repoPath, "lfs", "locks", "--json")
 	if !result.Success {
 		errMsg := getErrorMessage(result)
 		// LFS locking requires remote/server support. Treat known environmental
@@ -588,34 +421,39 @@ func (l *LFSService) LFSLocks(repoPath string) ([]LFSLock, error) {
 		}
 		return nil, fmt.Errorf("failed to get LFS locks: %s", errMsg)
 	}
-
-	locks := []LFSLock{}
-	lines := strings.Split(result.Stdout, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		// Format: "path\towner\tID:123"
-		// Or: "path\tID:123\towner"
-		parts := strings.Split(line, "\t")
-		if len(parts) >= 2 {
-			lock := LFSLock{
-				Path: parts[0],
-			}
-			for _, part := range parts[1:] {
-				if strings.HasPrefix(part, "ID:") {
-					lock.ID = strings.TrimPrefix(part, "ID:")
-				} else {
-					lock.Owner = part
-				}
-			}
-			locks = append(locks, lock)
-		}
+	var found []serverLock
+	if err := json.Unmarshal([]byte(result.Stdout), &found); err != nil {
+		return nil, fmt.Errorf("failed to read LFS locks: %w", err)
+	}
+	if len(found) == 0 {
+		return []LFSLock{}, nil
 	}
 
+	// Only the server knows which account a user has. If it refuses this second
+	// question, Git LFS still reports success, with two empty lists.
+	var split struct {
+		Ours []serverLock `json:"ours"`
+	}
+	own := map[string]bool{}
+	if verified := runner.RunGit(repoPath, "lfs", "locks", "--verify", "--json"); verified.Success &&
+		json.Unmarshal([]byte(verified.Stdout), &split) == nil {
+		for _, lock := range split.Ours {
+			own[lock.ID] = true
+		}
+	}
+	locks := make([]LFSLock, 0, len(found))
+	for _, lock := range found {
+		locks = append(locks, LFSLock{Path: lock.Path, Owner: lock.Owner.Name, Own: own[lock.ID]})
+	}
 	return locks, nil
+}
+
+type serverLock struct {
+	ID    string `json:"id"`
+	Path  string `json:"path"`
+	Owner struct {
+		Name string `json:"name"`
+	} `json:"owner"`
 }
 
 // LFSLock locks a file to prevent others from modifying it
@@ -695,149 +533,4 @@ func (l *LFSService) LFSUnlock(repoPath string, filePath string, force bool) Ope
 	}
 
 	return successOp(fmt.Sprintf("Unlocked '%s'", normalizedPath))
-}
-
-// GetGitUser returns the configured git user name for the repository.
-// This is a standalone operation that can be used independently.
-func (l *LFSService) GetGitUser(repoPath string) (string, error) {
-	result := l.runner.RunGit(repoPath, "config", "user.name")
-	if !result.Success {
-		return "", fmt.Errorf("failed to get git user: %s", getErrorMessage(result))
-	}
-	return strings.TrimSpace(result.Stdout), nil
-}
-
-// FilterLocksByOwner filters a list of locks to only those owned by the specified user.
-// This is a pure function that doesn't make any git calls.
-func (l *LFSService) FilterLocksByOwner(locks []LFSLock, owner string) []LFSLock {
-	filtered := make([]LFSLock, 0, len(locks))
-	for _, lock := range locks {
-		if lock.Owner == owner {
-			filtered = append(filtered, lock)
-		}
-	}
-	return filtered
-}
-
-// GetOwnLocks returns locks owned by the current git user.
-// This is a composite operation that combines LFSLocks() + GetGitUser() + filtering.
-func (l *LFSService) GetOwnLocks(repoPath string) ([]LFSLock, error) {
-	locks, err := l.LFSLocks(repoPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(locks) == 0 {
-		return locks, nil
-	}
-
-	currentUser, err := l.GetGitUser(repoPath)
-	if err != nil || currentUser == "" {
-		// Can't determine user - return all locks as a safety measure
-		return locks, nil
-	}
-
-	return l.FilterLocksByOwner(locks, currentUser), nil
-}
-
-// CheckLocksBeforeBranchSwitch checks for locked LFS files before switching branches.
-// Returns a list of files that are locked by the current user.
-// This is a composite operation for convenience - use GetOwnLocks() directly for more control.
-func (l *LFSService) CheckLocksBeforeBranchSwitch(repoPath string) ([]LFSLock, error) {
-	return l.GetOwnLocks(repoPath)
-}
-
-// ============================================================================
-// Untracked Large File Detection
-// ============================================================================
-
-// UntrackedLargeFile describes a single untracked file that exceeds a size threshold.
-type UntrackedLargeFile struct {
-	Path     string `json:"path"`     // Relative to repo root
-	Size     int64  `json:"size"`     // Size in bytes
-	IsBinary bool   `json:"isBinary"` // True if content detected as non-text
-}
-
-// GetUntrackedLargeFiles returns new (not yet committed) files whose size exceeds thresholdMB.
-//
-// It shells out to `git status --porcelain --untracked-files=all`, filters for:
-//   - ?? entries (untracked)
-//   - A* entries (newly added/staged)
-//
-// Then it stats each file and returns those above the threshold.
-// Paths in the result are relative to the repository root.
-func (l *LFSService) GetUntrackedLargeFiles(repoPath string, thresholdMB int64) ([]UntrackedLargeFile, error) {
-	done := LogMethod("LFSService.GetUntrackedLargeFiles", map[string]interface{}{"repoPath": repoPath, "thresholdMB": thresholdMB})
-	defer func() { done(nil, nil) }()
-
-	// Validate that repoPath is actually a git repository by checking for .git
-	result := l.runner.RunGit(repoPath, "rev-parse", "--show-toplevel")
-	if !result.Success {
-		return nil, fmt.Errorf("not a git repository: %s", getErrorMessage(result))
-	}
-	repoRoot := strings.TrimSpace(result.Stdout)
-
-	// Get untracked files via porcelain status
-	result = l.runner.RunGit(repoPath, "status", "--porcelain", "--untracked-files=all")
-	if !result.Success {
-		return nil, fmt.Errorf("failed to get git status: %s", getErrorMessage(result))
-	}
-
-	thresholdBytes := thresholdMB * 1024 * 1024
-
-	var largeFiles []UntrackedLargeFile
-
-	scanner := bufio.NewScanner(strings.NewReader(result.Stdout))
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		if len(line) < 4 {
-			continue
-		}
-
-		// Git porcelain v1 format: XY<space><path>
-		// We include files that are either:
-		// - untracked (??)
-		// - newly added in index/worktree (A ) / (AM)
-		xStatus := line[0]
-		yStatus := line[1]
-		if !(xStatus == '?' && yStatus == '?') && xStatus != 'A' {
-			continue
-		}
-
-		// Extract path (everything after the XY and separator space),
-		// then unquote Git porcelain escape/quote format.
-		relPath := unquoteGitPath(line[3:])
-		if relPath == "" {
-			continue
-		}
-
-		absPath := filepath.Join(repoRoot, relPath)
-
-		info, err := os.Stat(absPath)
-		if err != nil {
-			// File may have been deleted between status and stat — skip it
-			continue
-		}
-		// Skip directories (git status may list them for empty untracked dirs)
-		if info.IsDir() {
-			continue
-		}
-
-		if info.Size() < thresholdBytes {
-			continue
-		}
-
-		largeFiles = append(largeFiles, UntrackedLargeFile{
-			Path:     relPath,
-			Size:     info.Size(),
-			IsBinary: false,
-		})
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("failed to parse git status output: %w", err)
-	}
-
-	return largeFiles, nil
 }

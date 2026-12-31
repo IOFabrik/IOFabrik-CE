@@ -117,8 +117,7 @@ The user chooses Save Changes
 ```
 
 Canceling the dialog cancels the pending Save. A tracking failure leaves the
-dialog open for recovery. The separate backend `GetUntrackedLargeFiles` method
-supports size-based scans, but this hook does not call it.
+dialog open for recovery.
 
 ## Explorer tab system
 

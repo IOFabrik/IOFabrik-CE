@@ -148,10 +148,4 @@ func TestCommitGraphPreservesMergeParentsAndRefMetadata(t *testing.T) {
 			t.Errorf("missing merge ref %q: %v", ref, selected.Refs)
 		}
 	}
-	if graph.Branches[feature] != secondParent || graph.Branches[remote] != merge {
-		t.Errorf("branch map changed ref names: %v", graph.Branches)
-	}
-	if graph.Tags[tag] != merge {
-		t.Errorf("tag map changed ref names: %v", graph.Tags)
-	}
 }

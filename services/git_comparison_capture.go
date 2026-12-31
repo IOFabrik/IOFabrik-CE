@@ -64,6 +64,10 @@ func (g *GitService) CaptureFileComparison(ctx context.Context, repoPath string,
 	return g.captureFileComparison(ctx, repoPath, request, nil)
 }
 
+const comparisonChangedNotice = "The project changed while the comparison loaded. Reload to compare the current files."
+
+var errComparisonChanged = errors.New("comparison inputs changed")
+
 func failedFileCapture(message string) FileComparisonCapture {
 	return FileComparisonCapture{
 		HasError: true, Error: message, Files: []FileStatus{},
@@ -96,11 +100,33 @@ func (g *GitService) comparisonCommit(ctx context.Context, repoPath, ref string)
 	if ref == "" {
 		return "", fmt.Errorf("missing revision")
 	}
+	if commit, err := readCommitDirectly(repoPath, ref); err == nil {
+		return commit.name, nil
+	}
 	result := g.comparisonGit(ctx, repoPath, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if !result.Success {
 		return "", fmt.Errorf("unavailable revision")
 	}
 	return strings.TrimSpace(result.Stdout), nil
+}
+
+// History traversal hides parents at shallow boundaries. Read the actual commit
+// header, so that only a real first version has no parent.
+func (g *GitService) comparisonParent(ctx context.Context, repoPath, name string) (string, error) {
+	if commit, err := readCommitDirectly(repoPath, name); err == nil {
+		return commit.Parent, nil
+	}
+	commit := g.comparisonGit(ctx, repoPath, "cat-file", "-p", name)
+	if !commit.Success {
+		return "", fmt.Errorf("unavailable parent")
+	}
+	header, _, _ := strings.Cut(commit.Stdout, "\n\n")
+	for _, line := range strings.Split(header, "\n") {
+		if parent, ok := strings.CutPrefix(line, "parent "); ok {
+			return parent, nil
+		}
+	}
+	return "", nil
 }
 
 func (g *GitService) comparisonPair(ctx context.Context, repoPath string, request FileComparisonRequest) (old, current string, err error) {
@@ -133,20 +159,14 @@ func (g *GitService) comparisonPair(ctx context.Context, repoPath string, reques
 			return
 		}
 		if request.Kind == "commit" && request.OldRef == "" {
-			// History traversal hides parents at shallow boundaries. Read the actual
-			// commit header so only a real root can establish previous-side absence.
-			commit := g.comparisonGit(ctx, repoPath, "cat-file", "-p", current)
-			if !commit.Success {
-				return "", "", fmt.Errorf("unavailable parent")
+			parent, parentErr := g.comparisonParent(ctx, repoPath, current)
+			if parentErr != nil {
+				return "", "", parentErr
 			}
-			header, _, _ := strings.Cut(commit.Stdout, "\n\n")
-			for _, line := range strings.Split(header, "\n") {
-				if parent, ok := strings.CutPrefix(line, "parent "); ok {
-					old, err = g.comparisonCommit(ctx, repoPath, parent)
-					return
-				}
+			if parent != "" {
+				old, err = g.comparisonCommit(ctx, repoPath, parent)
 			}
-			return "", current, nil
+			return
 		}
 		old, err = g.comparisonCommit(ctx, repoPath, request.OldRef)
 		return
@@ -548,17 +568,17 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 	return result
 }
 
+// binaryImageExtensions are the images that a comparison delivers as bytes.
+// SVG is text and stays in the text comparison.
+var binaryImageExtensions = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
+	".webp": true, ".bmp": true, ".tiff": true, ".tif": true,
+}
+
 func (g *GitService) captureFileComparison(ctx context.Context, repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
-	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, comparisonTimeout)
 	defer cancel()
-	read, readErr := g.forLocalRead(ctx, repoPath)
-	if readErr != nil {
-		return failedFileCapture("The project files could not be checked. Refresh the project and try again.")
-	}
-	g = read
-	g.runner.exactObjects = request.Kind == "local-merge"
-	defer g.closeLocalRead()
-	const retry = "The project changed while the comparison loaded. Reload to compare the current files."
+	const retry = comparisonChangedNotice
 	name, err := comparisonPath(repoPath, request.Path)
 	if err != nil {
 		return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
@@ -575,6 +595,16 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if watchErr != nil {
 		return failedFileCapture(retry)
 	}
+	if result, answered := g.captureFileDirectly(ctx, repoPath, request, watchFence, afterRead); answered {
+		return result
+	}
+	read, readErr := g.forLocalRead(ctx, repoPath)
+	if readErr != nil {
+		return failedFileCapture("The project files could not be checked. Refresh the project and try again.")
+	}
+	g = read
+	g.runner.exactObjects = request.Kind == "local-merge"
+	defer g.closeLocalRead()
 	if watchFence != nil {
 		g.localLFSDependency = watchFence.captureLFSInput
 	}
@@ -691,7 +721,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	}
 	// Preserve binary bytes across JSON using the same verified local read.
 	// A later revision read could fetch LFS content or run project filters.
-	if ext := strings.ToLower(filepath.Ext(currentName)); request.Kind == "local-merge" && (imageDiffExtensions[ext] || ext == ".pdf") {
+	if ext := strings.ToLower(filepath.Ext(currentName)); request.Kind == "local-merge" && (binaryImageExtensions[ext] || ext == ".pdf") {
 		for _, side := range []*ComparisonRevision{&result.OldRevision, &result.NewRevision} {
 			if side.State == "present" {
 				side.Binary = &FileBase64Result{
@@ -707,14 +737,20 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
 		return failedFileCapture(retry)
 	}
+	return finishFileCapture(ctx, result, watchFence)
+}
+
+// finishFileCapture confirms the monitored inputs before it publishes the contents.
+func finishFileCapture(ctx context.Context, result FileComparisonCapture, fence *comparisonCaptureFence) FileComparisonCapture {
 	identity, _ := json.Marshal(struct {
 		Old, New ComparisonRevision
 		Files    []FileStatus
-	}{revisionIdentity(result.OldRevision), revisionIdentity(result.NewRevision), capturedFiles})
+	}{revisionIdentity(result.OldRevision), revisionIdentity(result.NewRevision), result.Files})
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
-	result.WatchBaseline, err = watchFence.finish(ctx)
+	var err error
+	result.WatchBaseline, err = fence.finish(ctx)
 	if err != nil || ctx.Err() != nil {
-		return failedFileCapture(retry)
+		return failedFileCapture(comparisonChangedNotice)
 	}
 	return result
 }

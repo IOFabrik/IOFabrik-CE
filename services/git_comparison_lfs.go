@@ -199,6 +199,11 @@ func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revisi
 	if err != nil {
 		return nil, ComparisonSourceUnavailable, err
 	}
+	return g.comparisonPayload(ctx, repo, data)
+}
+
+// comparisonPayload replaces a Git LFS pointer with the file that it stands for.
+func (g *GitService) comparisonPayload(ctx context.Context, repo string, data []byte) ([]byte, ComparisonSourceKind, error) {
 	if pointer, ok, err := acdpair.LFSPointer(data); ok {
 		if err != nil {
 			return nil, ComparisonSourceUnavailable, fmt.Errorf("LFS payload is unavailable")

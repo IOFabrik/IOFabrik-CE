@@ -28,8 +28,8 @@ import {
 } from '../shared/constants';
 import { useWindowSize } from '../shared/hooks/useWindowSize';
 import { readMigratedStorage } from '../shared/utils/migratedStorage';
-import type { AppSettings } from '../../bindings/iofabrik/services/models';
-import { GetAppSettings, SaveAppSettings, SetShowChangeRequestPreviewFiles } from '../../bindings/iofabrik/services/settingsservice';
+import type { AppSettingsChange } from '../../bindings/iofabrik/services/models';
+import { GetAppSettings, UpdateAppSettings } from '../../bindings/iofabrik/services/settingsservice';
 import { toast } from 'sonner';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT, type ExplorerPreviewsInvalidated } from '../shared/runtime/explorer-preview-events';
 
@@ -62,11 +62,6 @@ interface LayoutContextValue {
   showChangeRequestPreviewFiles: boolean;
   setShowChangeRequestPreviewFiles: (show: boolean) => Promise<void>;
 
-  // Account dialog
-  accountDialogOpen: boolean;
-  setAccountDialogOpen: (open: boolean) => void;
-  openAccountDialog: () => void;
-  
   // Repository Settings
   selectedRepoSettingsCategory: string;
   setSelectedRepoSettingsCategory: (category: string) => void;
@@ -136,11 +131,9 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const timelineResized = useRef(false);
   const settingsSaves = useRef<Promise<void>>(Promise.resolve());
 
-  // Read the latest settings after the preceding layout write finishes.
-  const saveSettings = useCallback((changes: Partial<AppSettings>) => {
-    const save = settingsSaves.current.then(async () => {
-      await SaveAppSettings({ ...await GetAppSettings(), ...changes });
-    });
+  // Write in the order of the changes. The service keeps all other settings.
+  const saveSettings = useCallback((changes: AppSettingsChange) => {
+    const save = settingsSaves.current.then(() => UpdateAppSettings(changes));
     settingsSaves.current = save.catch(() => {}); // A failed write must not block retries.
     return save;
   }, []);
@@ -214,9 +207,9 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   }, [readPersistedSettings, saveSettings]);
 
   const setShowChangeRequestPreviewFiles = useCallback(async (show: boolean) => {
-    await SetShowChangeRequestPreviewFiles(show);
+    await saveSettings({ showChangeRequestPreviewFiles: show });
     setShowChangeRequestPreviewFilesState(show);
-  }, []);
+  }, [saveSettings]);
   
   // Wrap setSidebarCollapsed to track user intent
   const setSidebarCollapsed = useCallback((collapsed: boolean) => {
@@ -263,12 +256,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     setActiveView(VIEWS.EXPLORER);
     _setSidebarCollapsed(false);
   }, [setActiveView]);
-  
-  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
-
-  const openAccountDialog = useCallback(() => {
-    setAccountDialogOpen(true);
-  }, []);
   
   // Repository settings category state (for repo-specific settings view)
   const [selectedRepoSettingsCategory, setSelectedRepoSettingsCategory] = useState('about');
@@ -464,9 +451,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     setShowChangeRequestPreviewFiles,
 
     // Account dialog
-    accountDialogOpen,
-    setAccountDialogOpen,
-    openAccountDialog,
     
     // Repository Settings
     selectedRepoSettingsCategory,
@@ -508,7 +492,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     developerModeEnabled,
     showChangeRequestPreviewFiles,
     setShowChangeRequestPreviewFiles,
-    accountDialogOpen,
     selectedRepoSettingsCategory,
     selectedWelcomeCategory,
     newProjectPrefillPath,
@@ -522,7 +505,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     closeLocalMergeReview,
     theme,
     setTheme,
-    openAccountDialog,
     setDeveloperModeEnabled,
     toggleSidebar,
   ]);

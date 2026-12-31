@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiffWorkingRaw_UsesSnapshotInsteadOfIndex(t *testing.T) {
@@ -279,7 +280,7 @@ func TestCaptureFileComparison_ShallowParentIsUnavailable(t *testing.T) {
 }
 
 func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
-	for _, operation := range []string{"clean guard", "stash", "switch"} {
+	for _, operation := range []string{"clean guard", "switch"} {
 		t.Run(operation, func(t *testing.T) {
 			repo := createTestRepo(t)
 			defer cleanupTestRepo(t, repo)
@@ -303,10 +304,6 @@ func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
 			case "clean guard":
 				if svc.requireCleanWorkingTree(repo) == nil {
 					t.Fatal("mutation guard ignored the index")
-				}
-			case "stash":
-				if result := svc.StashPush(repo, "keep index"); !result.Success {
-					t.Fatal("stash ignored the index")
 				}
 			case "switch":
 				if result := svc.StashAndSwitchBranch(repo, "other", false); result.Success {
@@ -575,5 +572,23 @@ func writeComparisonFile(t *testing.T, repo, name, content string) {
 	}
 	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCaptureFileComparisonCanOutlastOneCommand(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "project.L5X", "saved\n")
+	runGitCmd(t, repo, "add", "-A")
+	runGitCmd(t, repo, "commit", "-m", "Save project")
+	writeComparisonFile(t, repo, "project.L5X", "changed\n")
+	svc := NewGitService()
+	svc.runner.Timeout = 2 * time.Second
+
+	got := svc.captureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "project.L5X", Status: "modified"}, func() {
+		time.Sleep(svc.runner.Timeout)
+	})
+	if got.HasError || got.OldRevision.Content != "saved\n" || got.NewRevision.Content != "changed\n" {
+		t.Fatalf("expected both versions after more than one command limit, got %q", got.Error)
 	}
 }

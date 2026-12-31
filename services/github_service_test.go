@@ -90,9 +90,6 @@ func TestGitHubRepositoryQueries(t *testing.T) {
 	if repos := service.RepoList(2, "private"); !repos.Success || len(repos.Repos) != 2 || repos.Repos[0].DefaultBranch != "main" || repos.Repos[0].UpdatedAt != "2025-01-02T03:04:05Z" || repos.Repos[1].Name != "second" {
 		t.Fatalf("unexpected repository list %+v", repos)
 	}
-	if repos := service.RepoListForOrg("team", 1); !repos.Success || len(repos.Repos) != 1 || repos.Repos[0].StargazersCount != 3 || repos.Repos[0].CloneURL == "" {
-		t.Fatalf("unexpected organization repositories %+v", repos)
-	}
 	if got := service.CheckRepoNameExists("", "first"); !got.Exists || got.Error != "" {
 		t.Fatalf("expected repository to exist %+v", got)
 	}

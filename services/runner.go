@@ -29,7 +29,8 @@ type CommandRunner struct {
 	syncTransport     *syncTarget
 	previewOwner      bool
 	projectWrite      projectWriteGuard
-	reviewStorage     bool // Private Change Request refs and content-addressed LFS objects only.
+	reserved          string // The project whose write and preview leases this operation already holds.
+	reviewStorage     bool   // Private Change Request refs and content-addressed LFS objects only.
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
 	reviewIndex       bool   // A scratch review index must never invoke project hooks.
@@ -53,10 +54,22 @@ func NewCommandRunner() *CommandRunner {
 // Such a command can work on every file of a large project, and stopping it
 // halfway leaves the project partly changed. A limit set by the caller stays.
 func (r *CommandRunner) timeout(name string, args []string) time.Duration {
-	if r.Timeout == defaultCommandTimeout && (name == GitPath() || name == "git") && writesIndex(args) {
+	if r.Timeout == defaultCommandTimeout && (name == GitPath() || name == "git") && (writesIndex(args) || handlesWholeProject(args)) {
 		return integrationGitTimeout
 	}
 	return r.Timeout
+}
+
+// handlesWholeProject reports commands that download large files or read every
+// saved version. Their time depends on the size of the project.
+func handlesWholeProject(args []string) bool {
+	switch verb, rest := gitVerb(args); verb {
+	case "fsck", "gc", "prune", "repack", "commit-graph":
+		return true
+	case "lfs":
+		return len(rest) > 0 && (rest[0] == "fetch" || rest[0] == "pull")
+	}
+	return false
 }
 
 // writesIndex reports whether Git holds index.lock while this command works.
@@ -117,6 +130,7 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	cmd.Dir = workDir
 	cmd.SysProcAttr = hideWindowAttr()
 	if name == GitPath() || name == "git" {
+		cmd.SysProcAttr = gitWindowAttr()
 		r.cancelGitProcessTree(cmd)
 	}
 	cmd.Env = buildCommandEnv(name)
@@ -345,19 +359,6 @@ func (r *CommandRunner) RunGitWithStdin(repoPath string, stdinInput string, args
 	return r.RunWithStdin(repoPath, stdinInput, GitPath(), args...)
 }
 
-// MustRunGit runs a git command and returns an error if it fails
-func (r *CommandRunner) MustRunGit(repoPath string, args ...string) (string, error) {
-	result := r.RunGit(repoPath, args...)
-	if !result.Success {
-		errMsg := result.Stderr
-		if errMsg == "" {
-			errMsg = result.Error
-		}
-		return "", fmt.Errorf("git %v failed: %s", args, errMsg)
-	}
-	return result.Stdout, nil
-}
-
 // RunWithStdin executes a command with provided stdin input
 func (r *CommandRunner) RunWithStdin(workDir string, stdinInput string, name string, args ...string) CommandResult {
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout(name, args))
@@ -480,11 +481,15 @@ func buildCommandEnv(commandPath string) []string {
 
 		// Typical bundled layout:
 		//   <install>/git/cmd/git.exe
-		//   <install>/git/mingw64/bin/*.dll
+		//   <install>/git/mingw64/bin/git.exe and *.dll
 		if strings.EqualFold(filepath.Base(gitDir), "cmd") || strings.EqualFold(filepath.Base(gitDir), "bin") {
 			gitRoot := filepath.Dir(gitDir)
-			addDir(filepath.Join(gitRoot, "mingw64", "bin"))
-			addDir(filepath.Join(gitRoot, "clangarm64", "bin"))
+			if isGitSystemDir(gitRoot) {
+				gitRoot = filepath.Dir(gitRoot)
+			}
+			for _, system := range gitSystemDirs {
+				addDir(filepath.Join(gitRoot, system, "bin"))
+			}
 			addDir(filepath.Join(gitRoot, "usr", "bin"))
 		}
 	}

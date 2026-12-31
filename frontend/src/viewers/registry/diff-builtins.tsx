@@ -16,7 +16,6 @@ function TextDiffEntry(request: DiffRenderRequest): JSX.Element {
   return (
     <TextDiffViewer
       textDiffSource={request.textDiffSource}
-      cacheContents={request.cacheContents}
       repoPath={request.repoPath ?? ''}
       filePath={request.filePath}
       oldSide={request.oldSide}
@@ -41,7 +40,6 @@ function ImageDiffEntry(request: DiffRenderRequest): JSX.Element {
 
   return (
     <ImageDiffViewer
-      cacheContents={request.cacheContents}
       repoPath={request.repoPath ?? ''}
       filePath={request.filePath}
       oldSide={request.oldSide}
@@ -57,7 +55,6 @@ function PdfDiffEntry(request: DiffRenderRequest): JSX.Element {
 
   return (
     <PDFDiffViewer
-      cacheContents={request.cacheContents}
       repoPath={request.repoPath ?? ''}
       filePath={request.filePath}
       oldSide={request.oldSide}
@@ -73,7 +70,6 @@ function Model3DDiffEntry(request: DiffRenderRequest): JSX.Element {
 
   return (
     <Model3DDiffViewer
-      cacheContents={request.cacheContents}
       repoPath={request.repoPath ?? ''}
       filePath={request.filePath}
       oldSide={request.oldSide}

@@ -2,27 +2,17 @@
  * VIEW_REGISTRY - Maps view IDs to page components.
  * MainArea uses this to render the correct page based on activeView.
  */
-import type { ComponentType } from 'react';
+import { lazy, type ComponentType } from 'react';
 import { VIEWS, type ViewType } from '../../shared/constants';
-
-// Page component imports
 import { ExplorerPage } from '../../features/explorer/pages';
-import DebugPage from '../../features/debug/pages/DebugPage';
-import { RepoSettingsPage } from '../../features/repo-settings/pages';
-import ReviewsPage from '../../features/reviews/pages/ReviewsPage';
 
-import GettingStartedPage from '../../features/welcome/pages/GettingStartedPage';
-
+// The app starts with the Explorer. The code of the other pages is loaded when they open.
 export const VIEW_REGISTRY: Partial<Record<ViewType, ComponentType>> = {
   [VIEWS.EXPLORER]: ExplorerPage,
-  [VIEWS.GETTING_STARTED]: GettingStartedPage,
-  [VIEWS.REVIEWS]: ReviewsPage,
-  [VIEWS.REPO_SETTINGS]: RepoSettingsPage,
-  [VIEWS.DEBUG]: DebugPage,
+  [VIEWS.GETTING_STARTED]: lazy(() => import('../../features/welcome/pages/GettingStartedPage')),
+  [VIEWS.REVIEWS]: lazy(() => import('../../features/reviews/pages/ReviewsPage')),
+  [VIEWS.REPO_SETTINGS]: lazy(() => import('../../features/repo-settings/pages/RepoSettingsPage')),
+  [VIEWS.DEBUG]: lazy(() => import('../../features/debug/pages/DebugPage')),
 };
 
-// Re-export page components for any direct consumers
-export { ExplorerPage } from '../../features/explorer/pages';
-export { default as DebugPage } from '../../features/debug/pages/DebugPage';
-export { RepoSettingsPage } from '../../features/repo-settings/pages';
-export { default as ReviewsPage } from '../../features/reviews/pages/ReviewsPage';
+export { ExplorerPage };

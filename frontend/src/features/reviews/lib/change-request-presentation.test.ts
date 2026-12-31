@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   changeRequestDescriptionExcerpt,
-  changeRequestFileStatusLabel,
   changeRequestFileSummaryText,
   changeRequestOverviewStatus,
   mergeReadinessLabel,
@@ -74,6 +73,5 @@ describe('change request presentation', () => {
 
     expect(changeRequestFileSummaryText(files)).toBe('2 ACD project files, 6 other files');
     expect(changeRequestFileSummaryText(files.slice(2, 3))).toBe('1 file changed');
-    expect(changeRequestFileStatusLabel('renamed')).toBe('Renamed');
   });
 });

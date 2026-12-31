@@ -10,8 +10,9 @@
  * 3. Add the view ID to constants/index.ts VIEWS
  */
 import WorkflowTip from '../../features/welcome/components/WorkflowTip';
-import { memo, type ReactNode } from 'react';
+import { memo, Suspense, type ReactNode } from 'react';
 import { useLayout } from '../../context';
+import LoadingState from '../../shared/ui/LoadingState';
 import { VIEW_REGISTRY, ExplorerPage } from './view-registry';
 
 function MainArea(): JSX.Element {
@@ -23,7 +24,7 @@ function MainArea(): JSX.Element {
   return (
     <MainPanel>
       <WorkflowTip />
-      <PageComponent />
+      <Suspense fallback={<LoadingState />}><PageComponent /></Suspense>
     </MainPanel>
   );
 }

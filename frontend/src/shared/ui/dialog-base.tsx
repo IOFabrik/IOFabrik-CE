@@ -115,6 +115,11 @@ function isFocusableElement(element: HTMLElement | null | undefined): element is
     && element.tabIndex !== -1;
 }
 
+// Lists and menus of a dialog are rendered outside its element.
+function isInPopover(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-radix-popper-content-wrapper]') !== null;
+}
+
 export function useDialogBaseContext(componentName: string): DialogBaseContextValue {
   const context = React.useContext(DialogBaseContext);
 
@@ -216,6 +221,13 @@ export const BaseDialogContent = React.forwardRef<HTMLDivElement, BaseDialogCont
   ({ className, children, size = 'md', containerClassName, overlayTone = 'default', overlayClassName, ...props }, ref) => {
     const context = useDialogBaseContext('DialogContent');
     const localRef = React.useRef<HTMLDivElement | null>(null);
+    const { open, dialogId } = context;
+    // A parent may pass new handlers on every render. Only opening and closing
+    // may move the focus or change the order of the open dialogs.
+    const latest = React.useRef(context);
+    React.useLayoutEffect(() => {
+      latest.current = context;
+    }, [context]);
 
     const setRefs = React.useCallback((node: HTMLDivElement | null) => {
       localRef.current = node;
@@ -231,11 +243,11 @@ export const BaseDialogContent = React.forwardRef<HTMLDivElement, BaseDialogCont
     }, [ref]);
 
     React.useEffect(() => {
-      if (!context.open) {
+      if (!open) {
         return undefined;
       }
 
-      pushDialog(context.dialogId);
+      pushDialog(dialogId);
 
       const previouslyFocused = document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -246,22 +258,28 @@ export const BaseDialogContent = React.forwardRef<HTMLDivElement, BaseDialogCont
         if (!contentElement) {
           return;
         }
+        // Leave a list open that was opened in the dialog. A menu that opened the
+        // dialog can still have the focus, and has to give it up.
+        const focused = document.activeElement;
+        if (focused !== previouslyFocused && isInPopover(focused)) {
+          return;
+        }
 
-        const requestedInitialFocus = context.initialFocusRef?.current;
+        const requestedInitialFocus = latest.current.initialFocusRef?.current;
         const firstFocusable = getFocusableElements(contentElement)[0] || contentElement;
         const focusTarget = isFocusableElement(requestedInitialFocus) ? requestedInitialFocus : firstFocusable;
         focusTarget.focus();
       };
 
       const handleKeyDown = (event: KeyboardEvent): void => {
-        if (!isTopmostDialog(context.dialogId)) {
+        if (!isTopmostDialog(dialogId)) {
           return;
         }
 
-        if (event.key === 'Escape' && context.closeOnEscape) {
+        if (event.key === 'Escape' && latest.current.closeOnEscape) {
           event.preventDefault();
           event.stopPropagation();
-          context.requestOpenChange(false, 'escape-key');
+          latest.current.requestOpenChange(false, 'escape-key');
           return;
         }
 
@@ -301,25 +319,15 @@ export const BaseDialogContent = React.forwardRef<HTMLDivElement, BaseDialogCont
 
       const handleFocusIn = (event: FocusEvent): void => {
         const contentElement = localRef.current;
-        if (!contentElement || !isTopmostDialog(context.dialogId)) {
+        if (!contentElement || !isTopmostDialog(dialogId)) {
           return;
         }
 
-        if (contentElement.contains(event.target as Node)) {
+        if (contentElement.contains(event.target as Node) || isInPopover(event.target)) {
           return;
         }
 
-        // Allow focus to move into Radix popover / select portals
-        // rendered outside the dialog DOM tree.
-        const target = event.target as HTMLElement | null;
-        if (target?.closest?.('[data-radix-popper-content-wrapper]')) {
-          return;
-        }
-
-        const requestedInitialFocus = context.initialFocusRef?.current;
-        const firstFocusable = getFocusableElements(contentElement)[0] || contentElement;
-        const focusTarget = isFocusableElement(requestedInitialFocus) ? requestedInitialFocus : firstFocusable;
-        focusTarget.focus();
+        focusInitialElement();
       };
 
       const animationFrame = window.requestAnimationFrame(focusInitialElement);
@@ -330,13 +338,13 @@ export const BaseDialogContent = React.forwardRef<HTMLDivElement, BaseDialogCont
         window.cancelAnimationFrame(animationFrame);
         document.removeEventListener('keydown', handleKeyDown, true);
         document.removeEventListener('focusin', handleFocusIn);
-        removeDialog(context.dialogId);
+        removeDialog(dialogId);
 
-        if (context.restoreFocus) {
+        if (latest.current.restoreFocus) {
           previouslyFocused?.focus();
         }
       };
-    }, [context]);
+    }, [open, dialogId]);
 
     return (
       <DialogPortal>

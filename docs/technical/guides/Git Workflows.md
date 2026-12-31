@@ -113,8 +113,7 @@ any destructive backend method.
 |--------|----------------|--------|
 | Undo Last Save | `ResetSoftHead(repoPath, 1, true)` | Moves back one saved snapshot and keeps its changes staged |
 | Rewind | `ResetHardHead(repoPath, true)` | Returns tracked files to the last snapshot and removes untracked files |
-| Discard all | `DiscardAll(repoPath, true)` | Unstages changes, restores tracked files, and removes untracked files |
-| Discard a file | `DiscardFile(repoPath, filePath, true)` | Restores a tracked file or deletes an untracked file |
+| Discard a file | `DiscardFile(repoPath, filePath, true)` | Restores the saved version, or deletes a file that has none |
 
 Rewind discards uncommitted work. It is not Undo Last Save. Undo Last Save uses
 `git reset --soft HEAD~1` and keeps the file contents.

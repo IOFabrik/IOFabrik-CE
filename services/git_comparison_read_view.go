@@ -3,13 +3,17 @@ package services
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+
+	"iofabrik/internal/gitread"
 )
 
 type comparisonReadMetadata struct {
@@ -20,8 +24,9 @@ type comparisonReadMetadata struct {
 }
 
 // A private administrative directory closes the configuration used by reads
-// that can otherwise launch conversion tools. Objects and the index remain at
-// their actual Git-resolved locations; refs and LFS queries use the original repo.
+// that can otherwise launch conversion tools. It also holds a copy of the index.
+// Objects remain at their actual Git-resolved location; refs and LFS queries use
+// the original repo.
 type comparisonReadView struct {
 	directory    string
 	repo         string
@@ -32,6 +37,34 @@ type comparisonReadView struct {
 	metadata     []comparisonReadMetadata
 	closeOnce    sync.Once
 	replacements comparisonReplacementState
+}
+
+// comparisonGitPaths returns the Git folder, the shared Git folder, the objects, the
+// index, the local attributes, ignore rules and shallow boundaries, and the project
+// folder. A bare repository has no project folder.
+func (g *GitService) comparisonGitPaths(ctx context.Context, repo string, config map[string]string) ([]string, error) {
+	if _, moved := config["core.worktree"]; !moved {
+		paths, err := readDirectly(repo, func(saved *gitread.Repo) ([]string, error) {
+			shared, information := saved.CommonDir, filepath.Join(saved.CommonDir, "info")
+			return []string{saved.GitDir, shared, filepath.Join(shared, "objects"), filepath.Join(saved.GitDir, "index"),
+				filepath.Join(information, "attributes"), filepath.Join(information, "exclude"), filepath.Join(shared, "shallow"), saved.WorkTree}, nil
+		})
+		if err == nil {
+			return paths, nil
+		}
+	}
+	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow", "--show-toplevel")
+	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
+	// Git prints the other paths before it reports that a bare repository has no top level.
+	if len(paths) != 8 && (resolved.Success || len(paths) != 7) {
+		return nil, fmt.Errorf("project folders are unavailable")
+	}
+	for _, name := range paths {
+		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\r\n\x00") {
+			return nil, fmt.Errorf("project folders are unavailable")
+		}
+	}
+	return paths, nil
 }
 
 func (g *GitService) newComparisonReadView(ctx context.Context, repo string, values map[string]string) (*comparisonReadView, error) {
@@ -47,18 +80,11 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow", "--show-toplevel")
-	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
-	// Git prints the other paths before it reports that a bare repository has no top level.
-	if len(paths) != 8 && (resolved.Success || len(paths) != 7) {
+	paths, err := g.comparisonGitPaths(ctx, repo, values)
+	if err != nil {
 		return unavailable()
 	}
-	for _, name := range paths {
-		if !filepath.IsAbs(name) || strings.ContainsAny(name, "\r\n\x00") {
-			return unavailable()
-		}
-	}
-	if resolved.Success {
+	if len(paths) == 8 {
 		selected, e1 := os.Stat(absolute)
 		working, e2 := os.Stat(paths[7])
 		if e1 != nil || e2 != nil || !selected.IsDir() || !os.SameFile(selected, working) {
@@ -70,9 +96,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 			return unavailable()
 		}
 	}
-	head := g.comparisonGit(ctx, repo, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
-	headText := strings.TrimSpace(head.Stdout) + "\n"
-	if !head.Success {
+	head, err := g.comparisonCommit(ctx, repo, "HEAD")
+	headText := head + "\n"
+	if err != nil {
 		symbolic := g.comparisonGit(ctx, repo, "symbolic-ref", "-q", "HEAD")
 		branch := strings.TrimSuffix(symbolic.Stdout, "\n")
 		if !symbolic.Success || !strings.HasPrefix(branch, "refs/heads/") || strings.ContainsAny(branch, "\r\n\x00") {
@@ -103,7 +129,7 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	view := &comparisonReadView{directory: directory, repo: absolute, gitDir: paths[0], commonDir: paths[1], objects: paths[2], index: paths[3], replacements: replacements}
+	view := &comparisonReadView{directory: directory, repo: absolute, gitDir: paths[0], commonDir: paths[1], objects: paths[2], index: filepath.Join(directory, "project-index"), replacements: replacements}
 	complete := false
 	defer func() {
 		if !complete {
@@ -119,6 +145,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 		return unavailable()
 	}
 	if err := replacements.write(directory); err != nil {
+		return unavailable()
+	}
+	if err := copyGitIndex(paths[3], view.index); err != nil {
 		return unavailable()
 	}
 	var total int
@@ -193,6 +222,43 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	}
 	complete = true
 	return view, nil
+}
+
+// A diff updates the index when only the time of a file changed, even without
+// optional locks. In the project, that would look like a change by someone else.
+// The copy keeps the time of the index: Git compares it with the time of each file
+// to find changes made in the same second.
+func copyGitIndex(from, to string) error {
+	// Git can replace an index on Windows while it is open through os.Root.
+	root, err := os.OpenRoot(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	index, err := root.Open(filepath.Base(from))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // Nothing was added or saved yet.
+	}
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	info, err := index.Stat()
+	if err != nil {
+		return err
+	}
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, index)
+	if closed := target.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
 }
 
 // Unspecified global attributes/ignore files use Git's XDG/HOME defaults.

@@ -9,7 +9,6 @@ Use this index to find a backend service, its source file, and its documentation
 | [GitService](services/GitService.md) | `services/git_service.go` | Repository status, saves, branches, stashes, diffs, and operation detection | None directly; publishes repository mutations to `RepoEventBus` |
 | [LFSService](services/LFSService.md) | `services/lfs_service.go` | Git LFS tracking, locks, transfers, cleanup, and large file detection | None |
 | [GitHubService](services/GitHubService.md) | `services/github_service.go` | GitHub authentication, repositories, organizations, and Change Requests | None |
-| [ImageDiffService](services/Other%20Services.md#imagediffservice) | `services/image_diff_service.go` | Compare images between Git revisions | None |
 | [SettingsService](services/SettingsService.md) | `services/settings_service.go` | App preferences, recent folders, and Git identity | None |
 | [FileSystemService](services/FileSystemService.md) | `services/filesystem_service.go` | Directory listings, file reads, OS integration, clipboard access, and trash | None |
 | [FileDialogService](services/Other%20Services.md#filedialogservice) | `services/file_dialog_service.go` | Native folder picker | None |

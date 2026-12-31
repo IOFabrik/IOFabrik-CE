@@ -122,7 +122,7 @@ Every error shown to the user must follow this pattern:
 2. **Lazy-load heavy viewers.** PDF, 3D, and L5X viewers use `React.lazy()`. Don't import heavy libraries at the top level.
 3. **Memo everything.** All React components should use `memo()`. Handlers should use `useCallback()`. Derived state should use `useMemo()`. This isn't optional.
 4. **Minimize re-renders.** `RepoContext` is 3,052 lines. Be surgical about what state changes you trigger. Use derived state and memoization to prevent cascade re-renders.
-5. **Diff data can be large.** File diffs for binary files or large text files can be megabytes. Always stream or paginate. The viewer system handles caching via `viewer-cache.ts`.
+5. **Diff data can be large.** File diffs for binary files or large text files can be megabytes. Always stream or paginate. Viewers read a file each time they open and keep only the parsed L5X document (`viewer-cache.ts`).
 
 ---
 
@@ -215,7 +215,7 @@ func TestStatusParsing(t *testing.T) {
 
 | Pitfall | Why It's Bad | What to Do Instead |
 |---------|-------------|-------------------|
-| Using `go-git` library | Inconsistent behavior vs real git CLI, especially on Windows | Always shell out via `CommandRunner` |
+| Using `go-git` library | Inconsistent behavior vs real git CLI, especially on Windows | Always shell out via `CommandRunner`. Only `internal/gitread` may read saved versions, and it leaves all other cases to Git |
 | Import from `frontend/bindings/` directly in service code | Bindings are auto-generated; edits will be overwritten | Let Wails regenerate bindings from Go structs |
 | Creating a new React Context | More contexts = more re-render cascading | Add state to existing `RepoContext` or `LayoutContext` |
 | Using `git rebase` | Users can't understand or recover from rebase conflicts | Use `git merge` (with squash option) exclusively |

@@ -15,17 +15,14 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { FILE_STATUS_COLORS, ICON_SIZES } from '../../../shared/constants';
-import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import type {
   BranchList,
   CommitDetail,
-  FileDiff,
   GraphCommit,
   RepoInfo,
   RepoStatus,
 } from '../../../context';
 import { displayRefName } from '../utils/refs';
-import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { buildCommitDiffRequest } from '../../../viewers/registry/diff-request-adapters';
 import {
@@ -73,8 +70,6 @@ interface CommitOverviewPanelProps {
   repoStatus?: RepoStatus | null;
   repoInfo?: RepoInfo | null;
   selectedFilePath?: string | null;
-  currentDiff?: FileDiff | null;
-  isDiffLoading?: boolean;
   onSelectFile: (filePath: string) => void;
   onBackToCommit?: () => void;
   onRestoreCommit: (commitHash: string) => Promise<boolean>;
@@ -436,8 +431,6 @@ function CommitOverviewPanel({
   repoStatus = null,
   repoInfo = null,
   selectedFilePath = null,
-  currentDiff = null,
-  isDiffLoading = false,
   onSelectFile,
   onBackToCommit,
   onRestoreCommit,
@@ -483,10 +476,6 @@ function CommitOverviewPanel({
     setShowRestoreConfirm(true);
   }, []);
 
-  if (isDiffLoading) {
-    return <LoadingState showProgress={isPreviewProgressFile(selectedFilePath)} />;
-  }
-
   const restoreConfirmModal = (
     <AlertDialog open={showRestoreConfirm} onOpenChange={setShowRestoreConfirm}>
       <AlertDialogContent>
@@ -516,7 +505,7 @@ function CommitOverviewPanel({
     </AlertDialog>
   );
 
-  if (selectedFilePath && (currentDiff || repoPath)) {
+  if (selectedFilePath && repoPath) {
     return (
       <div className="flex flex-col h-full min-h-0 bg-theme-base">
         <CommitHeader
@@ -538,8 +527,6 @@ function CommitOverviewPanel({
               parentHash: commit.parentHashes?.[0] ?? null,
               oldPath: selectedFileInfo?.oldPath,
               fileStatus: selectedFileInfo?.status,
-              fileDiff: currentDiff as any,
-              binary: (currentDiff as any)?.binary,
               showHeader: true,
             })}
           />

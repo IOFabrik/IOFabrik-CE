@@ -10,6 +10,8 @@ Repository refreshes use these mechanisms:
 2. Actions refresh the relevant state after Git operations. For example, saving changes refreshes repository status and commit history.
 3. `useStatusPolling` refreshes status every 30 seconds while a repository is open and a commit is not in progress.
 
+Opening a project reads the status once. The history, branches and default branch follow once the project is on screen. A file that changes during a save is checked when the save ends, because the save holds lock files of its own.
+
 ## Context architecture
 
 `frontend/src/app/App.tsx` composes the providers in this order:
@@ -67,9 +69,9 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 
 ### AuthContext, Supabase session
 
-`frontend/src/domain/auth/context/AuthContext.tsx` restores the Supabase session from the OS keychain and exposes `loginWithPassword`, `logout`, and `refreshSession`.
+`frontend/src/domain/auth/context/AuthContext.tsx` restores a Supabase session that an earlier version stored in the OS keychain, and exposes `logout`. The app has no screen for a new account sign-in.
 
-At startup, the context calls `AuthService.LoadSession()` and validates the stored session. It persists a valid refreshed session through `SaveSession()`. It clears a rejected session through `ClearSession()`. A keychain or storage failure preserves the stored credential for retry and lets the app continue in guest mode.
+At startup, the context calls `AuthService.LoadSession()` and validates the stored session. It persists a valid refreshed session through `SaveSession()`. It clears a rejected session through `ClearSession()`. A keychain or storage failure preserves the stored credential for retry and lets the app continue signed out.
 
 ### Sync and Restore
 

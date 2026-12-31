@@ -89,13 +89,6 @@ export function getCachedTabState(filePath: string): TabStateCache | undefined {
 }
 
 /**
- * Clear cached tab state for a file path.
- */
-export function clearCachedTabState(filePath: string): void {
-  tabStateCache.delete(filePath);
-}
-
-/**
  * Clear all cached tab states.
  */
 export function clearAllTabStates(): void {

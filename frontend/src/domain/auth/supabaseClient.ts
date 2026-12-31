@@ -4,13 +4,13 @@
  * Thin wrapper around @supabase/supabase-js that:
  * 1. Initialises the client with project URL + publishable key from env vars when available.
  * 2. Disables built-in localStorage persistence (we use the Go keychain service instead).
- * 3. Exposes ergonomic helpers for sign-in, sign-out, session hydration, and refresh.
+ * 3. Restores a session stored by an earlier version and signs out of it. No screen starts a new one.
  *
  * Setup (matches the official Supabase React quickstart):
  *   https://supabase.com/docs/guides/auth/quickstarts/react
  *
  * Usage:
- *   import { signIn, signOut, getSession, refreshSession } from './supabaseClient';
+ *   import { hydrateSession, signOut } from './supabaseClient';
  */
 
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
@@ -55,40 +55,15 @@ export function isSupabaseConfigured(): boolean {
   return isConfigured;
 }
 
-// ─── Client Initialisation ──────────────────────────────────────────────────
-// We disable the default browser-storage persistence because tokens are stored
-// securely via the Go backend (OS keychain). The frontend will explicitly
-// hydrate the session on startup from the backend store.
-export const supabase = getSupabaseClient();
-
 // ─── Auth Result Types ──────────────────────────────────────────────────────
 
-export interface AuthResult {
+interface AuthResult {
   success: boolean;
   session: Session | null;
   error: string | null;
 }
 
 // ─── Auth Helpers ───────────────────────────────────────────────────────────
-
-/**
- * Sign in with email + password.
- * Returns the session on success so the caller can persist it via the backend.
- */
-export async function signIn(email: string, password: string): Promise<AuthResult> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { success: false, session: null, error: getUnavailableError() };
-  }
-
-  const { data, error } = await client.auth.signInWithPassword({ email, password });
-
-  if (error) {
-    return { success: false, session: null, error: error.message };
-  }
-
-  return { success: true, session: data.session, error: null };
-}
 
 /**
  * Sign out the current user.
@@ -107,20 +82,6 @@ export async function signOut(): Promise<{ success: boolean; error: string | nul
   }
 
   return { success: true, error: null };
-}
-
-/**
- * Get the current in-memory session from the Supabase client.
- * Returns null if no session has been hydrated.
- */
-export async function getSession(): Promise<Session | null> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return null;
-  }
-
-  const { data } = await client.auth.getSession();
-  return data.session;
 }
 
 /**
@@ -152,26 +113,6 @@ export async function hydrateSession(sessionJSON: string): Promise<AuthResult> {
     access_token: stored.access_token,
     refresh_token: stored.refresh_token,
   });
-
-  if (error) {
-    return { success: false, session: null, error: error.message };
-  }
-
-  return { success: true, session: data.session, error: null };
-}
-
-/**
- * Manually refresh the current session.
- * Useful before critical operations to ensure the token is still valid.
- * Returns the new session so the caller can persist it.
- */
-export async function refreshSession(): Promise<AuthResult> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { success: false, session: null, error: getUnavailableError() };
-  }
-
-  const { data, error } = await client.auth.refreshSession();
 
   if (error) {
     return { success: false, session: null, error: error.message };

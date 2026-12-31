@@ -559,6 +559,27 @@ func TestSyncShareCannotReopenClosedReview(t *testing.T) {
 	}
 }
 
+func TestSyncReportsWhetherProjectFilesChanged(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	progress := NewProgressService(newTestIntegrationService(t))
+	commitFileAt(t, f.local, "local.txt", "local\n", "outgoing")
+	if r := progress.syncCurrentBranch(f.local, "share"); !r.Success || r.Updated {
+		t.Fatal("sharing saves was reported as a change of the project files", r)
+	}
+	runGitCmd(t, f.peer, "pull", "origin", "release")
+	commitFileAt(t, f.peer, "remote.txt", "remote\n", "incoming")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if r := progress.syncCurrentBranch(f.local, "update"); !r.Success || !r.Updated {
+		t.Fatal("shared changes were not reported", r)
+	}
+	commitFileAt(t, f.peer, "remote.txt", "newer\n", "incoming again")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	commitFileAt(t, f.local, "local.txt", "newer\n", "outgoing again")
+	if r := progress.syncCurrentBranch(f.local, "both"); !r.Success || !r.Updated {
+		t.Fatal("a merge of both sides was not reported", r)
+	}
+}
+
 func TestSyncRejectsExtraCommitAfterPull(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)

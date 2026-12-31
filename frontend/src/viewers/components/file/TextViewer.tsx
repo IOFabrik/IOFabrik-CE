@@ -1,43 +1,25 @@
-import { lazy, memo, Suspense, useCallback, useEffect } from 'react';
+import { lazy, memo, Suspense } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
-import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import type { ViewerProps } from '../../registry/viewer-registry';
-import { useCachedContent } from '../../registry/viewer-cache';
+import { useFileContent } from './useFileContent';
 import { getPathFileName } from '../shared/path-utils';
 import LoadingState from '../../../shared/ui/LoadingState';
 
 const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
 
-/**
- * TextViewer component for displaying text-based files.
- * Part of the multi-viewer architecture.
- * Uses cached content to persist across tab switches.
- */
+async function loadText(filePath: string): Promise<string> {
+  const result = await ReadTextFile(filePath);
+  if (!result.success) {
+    throw new Error(result.error || 'Failed to read file');
+  }
+  return result.content || '';
+}
+
+/** Displays text-based files. Part of the multi-viewer architecture. */
 function TextViewer({ filePath }: ViewerProps): JSX.Element {
-  // Loader function for cached content
-  const loadFile = useCallback(async (): Promise<string> => {
-    const result = await ReadTextFile(filePath);
-    if (!result.success) {
-      throw new Error(result.error || 'Failed to read file');
-    }
-    return result.content || '';
-  }, [filePath]);
-
-  // Use cached content - persists across tab/view switches
-  const { data: content, error, isLoading, refresh } = useCachedContent<string>(
-    filePath,
-    loadFile
-  );
-
-  useEffect(() => onEvent('files-changed', (event: {
-    data?: { path?: string; eventType?: string; isDir?: boolean };
-  }) => {
-    const changed = event.data;
-    if (changed?.isDir || !changed?.path || !['write', 'rename', 'remove'].includes(changed.eventType ?? '')) return;
-    if (changed.path.replace(/\\/g, '/').toLowerCase() === filePath.replace(/\\/g, '/').toLowerCase()) refresh();
-  }), [filePath, refresh]);
+  const { data: content, error, isLoading } = useFileContent(filePath, loadText);
 
   // Extract filename from path
   const fileName = getPathFileName(filePath);

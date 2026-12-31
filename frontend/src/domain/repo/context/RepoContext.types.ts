@@ -202,22 +202,6 @@ export interface ChangeRequestCreateEligibility {
   repository?: GitHubChangeRequestRepository | null;
 }
 
-/**
- * GitInitOptions - Options for initializing a git repository
- */
-export interface GitInitOptions {
-  type: 'clone' | 'init';
-  lfsEnabled?: boolean;
-  lfsAttributes?: Array<{ pattern: string; description: string }>;
-  userName?: string;
-  userEmail?: string;
-  createReadme?: boolean;
-  createGitignore?: boolean;
-  // Clone-specific options
-  url?: string;
-  recursive?: boolean;
-}
-
 // ============================================================================
 // Backend Model Types (from services/models.js)
 // ============================================================================
@@ -541,7 +525,6 @@ export interface RepoContextValue {
 
   // v2: Recovery actions
   undoLastCommit: () => Promise<boolean>;
-  discardAllChanges: () => Promise<boolean>;
   discardFileChanges: (filePath: string) => Promise<boolean>;
   rewindToLastSnapshot: () => Promise<boolean>;
 

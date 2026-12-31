@@ -142,7 +142,7 @@ func TestReviewWriterAcrossProcesses(t *testing.T) {
 		} else if err.Error() != reviewBusy {
 			t.Fatal(err)
 		}
-		if result := s.target.CheckoutNewBranch(linked, "competing"); result.Success {
+		if result := s.target.CreateBranchAndCheckout(linked, "competing"); result.Success {
 			t.Fatal("a second process changed branches during Sync")
 		}
 		return
@@ -279,10 +279,6 @@ func TestReviewRepairAndSettingsRespectPendingSave(t *testing.T) {
 	}
 	for name, action := range map[string]func() OperationResult{
 		"repair": func() OperationResult { return settings.RepairRepository(f.local) },
-		"config": func() OperationResult { return settings.SetGitConfig(f.local, "remote.company.url", "changed") },
-		"remote": func() OperationResult {
-			return settings.FixRemoteURL(f.local, "company", filepath.Join(f.local, "changed"))
-		},
 		"maintenance": func() OperationResult {
 			return settings.runMaintenance(f.local, MaintenanceSettings{LooseObjects: true})
 		},
@@ -304,7 +300,7 @@ func TestReviewSwitchRequiresSavedWorkAtEveryEntryPoint(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.local, "pending.txt"), []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if git.Checkout(f.local, "other").Success || git.StashAndSwitchBranch(f.local, "other", false).Success ||
+	if git.CheckoutBranch(f.local, "other").Success || git.StashAndSwitchBranch(f.local, "other", false).Success ||
 		settings.RecoverFromDetachedHead(f.local, "", "other").Success {
 		t.Fatal("an existing branch accepted unsaved changes")
 	}

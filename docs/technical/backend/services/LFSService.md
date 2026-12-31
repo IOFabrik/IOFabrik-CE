@@ -41,22 +41,17 @@ func NewLFSService() *LFSService {
 |--------|------------|---------|
 | `LFSLock(repoPath, path)` | `git lfs lock <path>` | Lock a file for exclusive editing |
 | `LFSUnlock(repoPath, path, force)` | `git lfs unlock <path>` | Release lock |
-| `LFSLocks(repoPath)` | `git lfs locks` | List all current locks |
-| `GetOwnLocks(repoPath)` | Read and filter LFS locks | List locks owned by the configured Git user |
+| `LFSLocks(repoPath)` | `git lfs locks --json`, then `git lfs locks --verify --json` | List all current locks. The server decides which locks belong to the user. |
 
 ### Fetch / push / prune
 
 | Method | Git Command | Purpose |
 |--------|------------|---------|
-| `LFSFetch(repoPath, remote, refs...)` | `git lfs fetch <remote> [refs...]` | Download selected LFS objects |
-| `LFSPrune(repoPath)` | `git lfs prune` | Remove old local LFS objects |
 
 ### Large file detection
 
 | Method | Purpose |
 |--------|---------|
-| `GetUntrackedLargeFiles(repoPath, thresholdMB)` | Find new untracked or staged files above the size threshold in megabytes |
-| `LFSStatus(repoPath)` | Read LFS tracking status |
 
 ## Auto-track flow
 
@@ -73,7 +68,7 @@ User selects Save Changes
   → Run the pending Save action
 ```
 
-Cancelling the dialog cancels the pending Save. The hook rejects late work after the project changes. `GetUntrackedLargeFiles()` is a separate API for size-based detection.
+Cancelling the dialog cancels the pending Save. The hook rejects late work after the project changes.
 
 See [Explorer feature](../../frontend/features/Explorer%20Feature.md) for the frontend integration.
 

@@ -62,7 +62,7 @@ viewers/
 │   ├── diff-registry.ts        # Diff viewer registry
 │   ├── builtins.ts             # Built-in file viewer registrations
 │   ├── diff-builtins.tsx       # Built-in diff viewer registrations
-│   └── viewer-cache.ts         # Content caching
+│   └── viewer-cache.ts         # Parsed L5X documents of the last files
 │
 └── components/
     ├── file/                   # File viewer components
@@ -230,6 +230,15 @@ files. Staged and unstaged edits contribute to that final working state.
 The Git file list, original sources, and both presentations use the same pair.
 This requirement applies to L5X as well as ACD previews
 ([#226](https://github.com/IOFabrik/IOFabrik-CE/issues/226)).
+
+An L5X file that exists in both versions is compared without a list of the
+project's changes. Git pairs only deleted files with added files, so such a file
+cannot be part of a move, and other files cannot affect the result. The app reads
+both versions with `internal/gitread`, converts line endings by Git's rules, and
+takes LFS contents from the local LFS storage. Git still makes the text patch.
+New, deleted, and moved files, `ident`, `working-tree-encoding`, and filters other
+than LFS need Git for the complete comparison. Both ways give the same result.
+`TestComparisonGitCommandCount` limits the number of Git commands.
 
 Git diff records define which files have changes. The complete L5X file or ACD
 preview directory on each available side supplies navigation, definitions, and
@@ -552,7 +561,7 @@ backend separately validates repository ownership. Root manifests, generated
 ### File viewers
 
 ```tsx
-import { registerViewer, getViewerForFile, unregisterViewer } from './registry/viewer-registry';
+import { registerViewer, getViewerForFile } from './registry/viewer-registry';
 
 // Register
 registerViewer({
@@ -566,9 +575,6 @@ registerViewer({
 // Lookup
 const viewer = getViewerForFile('project.custom');
 // Returns ViewerConfig with highest priority whose canHandle() returns true
-
-// Unregister (only non-builtIn)
-unregisterViewer('my-viewer');
 ```
 
 ### Diff viewers
@@ -653,9 +659,14 @@ stays mounted while Raw is shown so its routine, navigator, and sheet selections
 survive switching modes. Full-file Raw reads start when selected. Comparison
 Raw mounts when selected and uses the already captured originals and text diff.
 
-File Raw mode uses `TextViewer`. Parsed L5X controllers use a `l5x:` cache key
-prefix to keep them separate from raw text cached by file path. Both views refresh
-when the working file changes.
+File Raw mode uses `TextViewer`. Both views refresh when the working file changes.
+
+Every viewer reads its file when it opens and when `useFileChange` reports a
+change. Do not keep file contents between mounts: the watcher does not cover all
+folders, and a copy can be out of date after Discard or Sync. `cachedParse` keeps
+the parsed L5X documents of the last five files and returns one only for exactly
+the same source text. `DiffRenderer` passes the same side objects while their
+content is the same, so a comparison loads once for equal requests.
 
 The L5X parent prepares the pinned library's `diffDocuments` result once before
 publishing the captured pair. `L5XLayoutDiffViewer` consumes that prepared
@@ -887,8 +898,7 @@ remain available.
 
 ## Read-only text viewer
 
-`TextViewer` owns backend reads, caching and the
-working-file subscription. It lazily loads `CodeMirrorTextViewer` when text is
+`TextViewer` owns backend reads and the working-file subscription. It lazily loads `CodeMirrorTextViewer` when text is
 needed, including full-file L5X Raw. PLC comparison originals use the same editor
 with captured text and do not invoke these file readers. The adapter in
 `components/text/read-only-editor.ts` owns editor creation, plain-text
@@ -913,8 +923,8 @@ and returns focus to the text. Shortcuts stay inside the viewer.
 During a full-file watcher refresh, the editor stays mounted while content
 loads. It updates the text in place, preserves selection offsets and the scroll anchor,
 and clamps positions when the document shrinks. Closing or switching away from
-Raw disposes the editor. Full-file Raw reopens through the existing content
-cache with a fresh editor. Comparison Raw reopens from the captured review.
+Raw disposes the editor. Full-file Raw reads the file again and opens a fresh
+editor. Comparison Raw reopens from the captured review.
 L5X mode selection continues to reset to Pretty when its tab is reopened.
 
 ### Desktop validation
@@ -927,7 +937,7 @@ behavioral tests; they do not establish desktop layout or performance.
 For desktop acceptance, compare the preceding table renderer and CodeMirror in
 the actual Wails WebView using a representative L5X file, a many-line file just
 under 150 MB and a long-line file. Record file bytes/lines/longest line, machine,
-OS, WebView and build versions. Measure cold open, cached reopen, Pretty/Raw
+OS, WebView and build versions. Measure cold open, reopen, Pretty/Raw
 switching, scrolling and external refresh. Record rendered line counts and long
 tasks. If the runtime lacks Long Tasks API support, record that limitation.
 Animation-frame gaps are not equivalent measurements. Verify horizontal

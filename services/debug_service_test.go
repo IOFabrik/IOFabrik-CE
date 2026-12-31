@@ -85,30 +85,6 @@ func TestDebugService_GetStats(t *testing.T) {
 	}
 }
 
-func TestDebugService_GetLogByID(t *testing.T) {
-	dl := freshLogger(50)
-	svc := &DebugService{logger: dl}
-
-	dl.forceLog(LogLevelInfo, LogCategoryCommand, "a", "target", LogDetails{}, -1)
-	all := svc.GetLogs(LogFilter{})
-	if len(all) == 0 {
-		t.Fatal("expected at least 1 entry")
-	}
-
-	entry := svc.GetLogByID(all[0].ID)
-	if entry == nil {
-		t.Fatal("expected non-nil entry")
-	}
-	if entry.Message != "target" {
-		t.Errorf("expected 'target', got %q", entry.Message)
-	}
-
-	missing := svc.GetLogByID(99999)
-	if missing != nil {
-		t.Error("expected nil for missing ID")
-	}
-}
-
 func TestDebugService_ExportLogs(t *testing.T) {
 	dl := freshLogger(50)
 	svc := &DebugService{logger: dl}
