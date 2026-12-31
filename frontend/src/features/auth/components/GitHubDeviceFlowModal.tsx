@@ -123,15 +123,17 @@ function GitHubDeviceFlowModal({
 
   return (
     <AlertDialog open={open} onOpenChange={handleDialogOpenChange}>
-      <AlertDialogContent className="max-w-md">
+      <AlertDialogContent className="max-w-md" aria-labelledby="connect-github" aria-describedby="connect-github-steps">
         <AlertDialogHeader>
-          <AlertDialogTitle className="flex items-center gap-2">
+          <AlertDialogTitle id="connect-github" className="flex items-center gap-2">
             <Github size={24} />
             Connect to GitHub
           </AlertDialogTitle>
-          <AlertDialogDescription className="space-y-4 pt-2">
-            <p>Copy this code and enter it on GitHub:</p>
-            
+          <div className="space-y-4 pt-2 text-sm text-theme-secondary">
+            <AlertDialogDescription id="connect-github-steps">
+              Copy this code and enter it on GitHub:
+            </AlertDialogDescription>
+
             <div className="bg-theme-elevated rounded-lg p-4 border border-theme-default">
               <div className="flex items-center justify-between gap-3">
                 <code className="text-2xl font-bold text-theme-primary tracking-widest">
@@ -154,7 +156,7 @@ function GitHubDeviceFlowModal({
             </div>
 
             {isWaiting && (
-              <div className="border border-theme-default bg-theme-elevated rounded-lg p-3 flex items-center gap-2">
+              <div role="status" className="border border-theme-default bg-theme-elevated rounded-lg p-3 flex items-center gap-2">
                 <Loader2 className="text-theme-accent shrink-0 animate-spin" size={16} />
                 <span className="text-theme-primary text-sm">Waiting for authentication...</span>
               </div>
@@ -169,7 +171,7 @@ function GitHubDeviceFlowModal({
                   : 'Click below to open GitHub, then paste the code.'}
               </p>
             )}
-          </AlertDialogDescription>
+          </div>
         </AlertDialogHeader>
         
         <AlertDialogFooter className="flex-col sm:flex-row gap-2">

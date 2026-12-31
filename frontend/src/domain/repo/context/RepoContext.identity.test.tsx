@@ -25,7 +25,7 @@ const {
   TrackPattern,
   InitRepo,
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -60,7 +60,7 @@ const {
   TrackPattern: vi.fn(),
   InitRepo: vi.fn(),
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
+  UpdateAppSettings: vi.fn(),
   EnsureIdentity: vi.fn(),
   GetUserProfile: vi.fn(),
   SetUserProfile: vi.fn(),
@@ -120,7 +120,6 @@ vi.mock('../services/repo-commands', () => ({
   DeleteBranch: vi.fn(),
   ResetSoftHead: vi.fn(),
   ResetHardHead: vi.fn(),
-  DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo,
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
@@ -138,7 +137,7 @@ vi.mock('../services/repo-commands', () => ({
   EnsurePortableToolchainIfNeeded: vi.fn(),
   SyncWithProgress: vi.fn(),
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -201,7 +200,7 @@ import { LayoutProvider } from '../../../context/LayoutContext';
 import AppSettingsMenu from '../../../features/settings/components/AppSettingsMenu';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
+import { CheckoutBranch, DeleteBranch, DiscardFile, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 vi.mock('../../../../bindings/iofabrik/services/appupdateservice', () => ({
@@ -282,7 +281,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     TrackPattern.mockResolvedValue({ success: true });
     InitRepo.mockResolvedValue({ success: true });
     GetAppSettings.mockResolvedValue({ lastRepoPath: '' });
-    SaveAppSettings.mockResolvedValue({ success: true });
+    UpdateAppSettings.mockResolvedValue(undefined);
     EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: '', email: '' });
     GetUserProfile.mockResolvedValue({ name: '', email: '' });
     SetUserProfile.mockResolvedValue({ success: true, message: 'saved' });
@@ -310,7 +309,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
-    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, DiscardAll]) {
+    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, DiscardFile]) {
       vi.mocked(command).mockResolvedValue({ success: true, message: 'ok', error: '' });
     }
     RepoCreateFromLocal.mockResolvedValue({ success: true });
@@ -329,7 +328,7 @@ describe('RepoContext identity and GitHub authentication', () => {
       expect(await api!.renameBranch('other', 'renamed')).toBe(true);
       expect(await api!.deleteBranch('renamed')).toBe(true);
       expect(await api!.restoreFileAtCommit('snapshot', 'Controller.ACD')).toBe(true);
-      expect(await api!.discardAllChanges()).toBe(true);
+      expect(await api!.discardFileChanges('Other.L5X')).toBe(true);
       expect(await api!.publishToGitHub('project', '', true)).toMatchObject({ success: true });
       expect(toastMocks.success).toHaveBeenCalledWith(
         'Connected to project. Choose Sync to share your saved work.', expect.any(Object),
@@ -553,13 +552,14 @@ describe('RepoContext identity and GitHub authentication', () => {
 
   it('rejects branch-and-save on detached HEAD before switching or staging', async () => {
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
-    DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: '', hasError: false });
+    Status.mockResolvedValue({ branch: '', changedFiles: [] });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/repo'); });
     await act(async () => { expect(await api.branchAndCommit('work', 'Keep work')).toBe(false); });
     expect(StashAndSwitchBranch).not.toHaveBeenCalled();
     expect(CommitAll).not.toHaveBeenCalled();
+    expect(toastMocks.error).toHaveBeenCalledWith('Switch to a branch before branching and saving.', expect.any(Object));
   });
 
   it.each(['save', 'branch-save'])('rejects a stale %s callback retained after a project switch', async (action) => {

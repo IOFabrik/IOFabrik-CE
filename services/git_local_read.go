@@ -73,16 +73,33 @@ func (g *GitService) forLocalRead(ctx context.Context, repo string) (*GitService
 	if _, err := comparisonReplacementControls(); err != nil {
 		return nil, err
 	}
-	read := *g
-	runner := *g.runner
-	runner.localRead = true
-	read.runner = &runner
+	read := g.localReads()
+	runner := read.runner
 	config, values, err := read.comparisonConfig(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	runner.readPolicy = &comparisonReadPolicy{config: config}
-	runner.readCustomFilters = map[string]bool{}
+	runner.readCustomFilters = comparisonCustomFilters(values)
+	view, err := read.newComparisonReadView(ctx, repo, values)
+	if err != nil {
+		return nil, err
+	}
+	runner.readView = view
+	return read, nil
+}
+
+// localReads returns a copy whose Git commands never start a transfer.
+func (g *GitService) localReads() *GitService {
+	read, runner := *g, *g.runner
+	runner.localRead = true
+	read.runner = &runner
+	return &read
+}
+
+// Only the standard Git LFS filter is understood. The app never runs the others.
+func comparisonCustomFilters(values map[string]string) map[string]bool {
+	custom := map[string]bool{}
 	drivers := map[string]bool{}
 	extensions := false
 	for key := range values {
@@ -103,15 +120,10 @@ func (g *GitService) forLocalRead(ctx context.Context, repo string) (*GitService
 		needs := requiredSet && required != "false" && required != "no" && required != "off" && required != "0"
 		standard := !extensions && name == "filter.lfs" && (clean != "" || process != "") && (!cleanSet || strings.TrimSpace(clean) == "git-lfs clean -- %f") && (!processSet || strings.TrimSpace(process) == "git-lfs filter-process")
 		if !standard && (clean != "" || processSet || needs) {
-			runner.readCustomFilters[strings.TrimPrefix(name, "filter.")] = true
+			custom[strings.TrimPrefix(name, "filter.")] = true
 		}
 	}
-	view, err := read.newComparisonReadView(ctx, repo, values)
-	if err != nil {
-		return nil, err
-	}
-	runner.readView = view
-	return &read, nil
+	return custom
 }
 
 func (g *GitService) closeLocalRead() {

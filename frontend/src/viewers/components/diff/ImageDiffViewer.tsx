@@ -39,18 +39,14 @@ import {
   Equal,
   FileText,
 } from 'lucide-react';
-import { onEvent } from '../../../shared/runtime/events';
+import { useFileChange } from '../../../shared/runtime/file-changes';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import { ImageDiffResult } from '../../../../bindings/iofabrik/services/models';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from '../file/image-utils';
 import { getPathFileName } from '../shared/path-utils';
 import type { BinarySidePayload, DiffSide } from '../../registry/diff-registry';
-import { maxCachedViewerBytes } from '../../registry/viewer-cache';
-import {
-  loadBinarySide,
-  serializeDiffSide,
-} from './diff-side-loaders';
+import { loadBinarySide, workingPath } from './diff-side-loaders';
 import { comparePages } from './pdf-diff-utils';
 
 // ============================================================================
@@ -60,25 +56,10 @@ import { comparePages } from './pdf-diff-utils';
 type DiffMode = 'side-by-side' | 'diff' | 'overlay';
 
 export interface ImageDiffViewerProps {
-  cacheContents?: boolean;
   repoPath: string;
   filePath: string;
   oldSide: DiffSide;
   newSide: DiffSide;
-}
-
-// ============================================================================
-// Cache — avoid re-fetching when switching tabs or modes
-// ============================================================================
-
-const imageDiffCache = new Map<string, ImageDiffResult>();
-
-function cacheKey(
-  repoPath: string,
-  oldSide: DiffSide,
-  newSide: DiffSide,
-): string {
-  return `image::${repoPath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
 }
 
 // ============================================================================
@@ -111,37 +92,6 @@ function ToolbarBtn({ active, disabled, onClick, title, children }: ToolbarBtnPr
       {children}
     </button>
   );
-}
-
-/**
- * Invalidate all working-tree diff caches.
- * Called when files change on disk to ensure fresh diffs are loaded.
- */
-export function invalidateWorkingTreeImageDiffCache(): void {
-  for (const key of imageDiffCache.keys()) {
-    if (key.includes('::working:')) {
-      imageDiffCache.delete(key);
-    }
-  }
-}
-
-/**
- * Invalidate a specific file's image diff cache entry.
- * @param repoPath - Repository path
- * @param filePath - File path
- */
-export function invalidateImageDiffCacheForFile(repoPath: string, filePath: string): void {
-  const normalizedPath = filePath.replace(/\\/g, '/').toLowerCase();
-
-  for (const key of imageDiffCache.keys()) {
-    if (!key.includes(`image::${repoPath}::`)) {
-      continue;
-    }
-
-    if (key.toLowerCase().includes(`:${normalizedPath}`)) {
-      imageDiffCache.delete(key);
-    }
-  }
 }
 
 function stripDataUrlPrefix(dataUrl: string | null): string | undefined {
@@ -608,21 +558,13 @@ function ImageDiffViewer({
   filePath,
   oldSide,
   newSide,
-  cacheContents = true,
 }: ImageDiffViewerProps): JSX.Element {
   // ---------------------------------------------------------------------------
   // State
   // ---------------------------------------------------------------------------
 
-  const key = useMemo(
-    () => cacheKey(repoPath, oldSide, newSide),
-    [repoPath, oldSide, newSide],
-  );
-  const cache = cacheContents ? imageDiffCache : undefined;
-  const cached = cache?.get(key);
-
-  const [result, setResult] = useState<ImageDiffResult | null>(cached ?? null);
-  const [isLoading, setIsLoading] = useState(!cached);
+  const [result, setResult] = useState<ImageDiffResult | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Counter to force re-fetch when files change on disk (for working tree diffs)
   const [refreshCounter, setRefreshCounter] = useState(0);
@@ -638,59 +580,8 @@ function ImageDiffViewer({
     () => getPathFileName(filePath),
     [filePath],
   );
-  const usesWorkingTree = useMemo(
-    () => oldSide.kind === 'working' || newSide.kind === 'working',
-    [oldSide, newSide],
-  );
-  const normalizedTargetPath = useMemo(() => {
-    const workingSide = newSide.kind === 'working'
-      ? newSide
-      : oldSide.kind === 'working'
-        ? oldSide
-        : null;
-    return workingSide?.absolutePath.replace(/\\/g, '/').toLowerCase() ?? null;
-  }, [newSide, oldSide]);
-
-  // ---------------------------------------------------------------------------
-  // File change subscription (for working tree diffs)
-  // When files change on disk, invalidate cache and trigger re-fetch.
-  // ---------------------------------------------------------------------------
-
-  useEffect(() => {
-    if (!usesWorkingTree || !normalizedTargetPath) return;
-
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path?.replace(/\\/g, '/').toLowerCase();
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
-
-      if (!changedPath || isDir) return;
-      if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
-      if (changedPath !== normalizedTargetPath) return;
-
-      cache?.delete(key);
-      setRefreshCounter((c) => c + 1);
-    };
-
-    const unsubscribe = onEvent('files-changed', handleFilesChanged);
-
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [cache, key, normalizedTargetPath, usesWorkingTree]);
-
-  const handleReload = useCallback(() => {
-    cache?.delete(key);
-    setRefreshCounter((c) => c + 1);
-  }, [cache, key]);
+  const handleReload = useCallback(() => setRefreshCounter((c) => c + 1), []);
+  useFileChange(workingPath(oldSide, newSide), handleReload);
 
   // ---------------------------------------------------------------------------
   // Mode change handler — persist to localStorage
@@ -728,15 +619,6 @@ function ImageDiffViewer({
 
   useEffect(() => {
     mountedRef.current = true;
-
-    // Use cache when available
-    const c = cache?.get(key);
-    if (c) {
-      setResult(c);
-      setIsLoading(false);
-      setError(null);
-      return;
-    }
 
     setIsLoading(true);
     setError(null);
@@ -803,12 +685,6 @@ function ImageDiffViewer({
           status,
         });
 
-        // The rendered PNGs can be much larger than their source images.
-        const renderedBytes = estimateBinarySize(computedResult.oldImage) + estimateBinarySize(computedResult.newImage)
-          + estimateBinarySize(computedResult.diffImage);
-        if (renderedBytes <= maxCachedViewerBytes && computedResult.oldSize + computedResult.newSize <= maxCachedViewerBytes) {
-          cache?.set(key, computedResult);
-        }
         setResult(computedResult);
         setIsLoading(false);
       } catch (err) {
@@ -826,7 +702,7 @@ function ImageDiffViewer({
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [cache, filePath, key, newSide, oldSide, refreshCounter, repoPath]);
+  }, [filePath, newSide, oldSide, refreshCounter, repoPath]);
 
   // ---------------------------------------------------------------------------
   // Derived data URLs

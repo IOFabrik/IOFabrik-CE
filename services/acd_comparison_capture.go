@@ -588,10 +588,12 @@ func verifiedACDChanges(source string, old, current acdComparisonSide, files []F
 	return len(changed) == 0
 }
 
+// Reading both versions and checking the watched files again can take longer than
+// one Git command. Each command keeps its own limit.
+const comparisonTimeout = 90 * time.Second
+
 func (g *GitService) captureACDComparison(ctx context.Context, repo string, request FileComparisonRequest, afterRead func()) ACDComparisonCapture {
-	// Reading both previews and rechecking the watched files can outlast a
-	// single Git command. Bound the full capture separately from each command.
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, comparisonTimeout)
 	defer cancel()
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
 	var merge *preparedMerge

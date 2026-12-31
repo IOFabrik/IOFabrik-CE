@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+
+	"iofabrik/internal/gitread"
 )
 
 type comparisonReplacementControl struct {
@@ -42,6 +44,10 @@ func (g *GitService) comparisonReplacements(ctx context.Context, repo string) (c
 	controls, err := comparisonReplacementControls()
 	if err != nil {
 		return comparisonReplacementState{}, err
+	}
+	if _, err := readDirectly(repo, func(*gitread.Repo) (struct{}, error) { return struct{}{}, nil }); err == nil {
+		// Direct reads refuse replacement refs and the variables above.
+		return comparisonReplacementState{controls: controls}, nil
 	}
 	base := "refs/replace/"
 	if controls[1].present {

@@ -17,6 +17,7 @@ import { getFolderNameFromPath } from '../../../shared/utils/path';
 import SidebarCommitPanel from './SidebarCommitPanel';
 import ExplorerStatusPanel from './ExplorerStatusPanel';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
+import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 import CreateChangeRequestDialog from '../../reviews/components/CreateChangeRequestDialog';
 import ExplorerTimelineSection from './ExplorerTimelineSection';
 import { useIntegrationSession } from '../../integration';
@@ -32,12 +33,6 @@ type PanelState =
   | { type: 'push'; ahead: number; hasUpstream: boolean; totalLocalCommits: number }
   | { type: 'ready'; branchName: string }
   | { type: 'synced' };
-
-interface DeviceFlowState {
-  isOpen: boolean;
-  userCode: string;
-  verificationUrl: string;
-}
 
 // ============================================================================
 // Component
@@ -78,7 +73,6 @@ function ExplorerView(): JSX.Element {
     lfsInstalled,
     isInstallingPackages,
     ghAuthStatus,
-    startGitHubLogin,
     publishToGitHub,
     loadUserOrganizations,
     // Change Request creation
@@ -99,11 +93,8 @@ function ExplorerView(): JSX.Element {
   const [isPublishing, setIsPublishing] = useState(false);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isResolvingChangeRequest, setIsResolvingChangeRequest] = useState(false);
-  const [deviceFlow, setDeviceFlow] = useState<DeviceFlowState>({
-    isOpen: false,
-    userCode: '',
-    verificationUrl: '',
-  });
+  const { deviceFlow, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } =
+    useGitHubDeviceFlow();
 
   // Derive panel state from repo status
   const panelState = useMemo((): PanelState => {
@@ -141,36 +132,6 @@ function ExplorerView(): JSX.Element {
     }
   }, [rewindToLastSnapshot]);
 
-  // Handle GitHub connect button - start device flow authentication
-  const handleConnectGitHub = useCallback(async (): Promise<void> => {
-    const result = await startGitHubLogin();
-    
-    if (result.success && result.userCode) {
-      setDeviceFlow({
-        isOpen: true,
-        userCode: result.userCode,
-        verificationUrl: result.verificationUrl || 'https://github.com/login/device',
-      });
-    }
-  }, [startGitHubLogin]);
-
-  // Handle device flow completion
-  const handleDeviceFlowComplete = useCallback(() => {
-    setDeviceFlow({ isOpen: false, userCode: '', verificationUrl: '' });
-    // Remotes will be refreshed when user publishes
-  }, []);
-
-  // Handle device flow cancel
-  const handleDeviceFlowCancel = useCallback(() => {
-    setDeviceFlow({ isOpen: false, userCode: '', verificationUrl: '' });
-  }, []);
-
-  const handleDeviceFlowOpenChange = useCallback((open: boolean): void => {
-    if (!open) {
-      handleDeviceFlowCancel();
-    }
-  }, [handleDeviceFlowCancel]);
-
   // Handle publish to GitHub with form data
   const handlePublishToGitHub = useCallback(async (
     name: string,
@@ -200,7 +161,7 @@ function ExplorerView(): JSX.Element {
   useEffect(() => {
     if (!readyBranch) return;
     void checkChangeRequestCreateEligibility(readyBranch);
-  }, [readyBranch, checkChangeRequestCreateEligibility]);
+  }, [readyBranch, ghAuthStatus?.loggedIn, ghAuthStatus?.username, checkChangeRequestCreateEligibility]);
 
   const lookup = useRef(0);
   useEffect(() => {
@@ -263,7 +224,7 @@ function ExplorerView(): JSX.Element {
         open={deviceFlow.isOpen}
         userCode={deviceFlow.userCode}
         verificationUrl={deviceFlow.verificationUrl}
-        onComplete={handleDeviceFlowComplete}
+        onComplete={closeDeviceFlow}
         onOpenChange={handleDeviceFlowOpenChange}
       />
       {readyBranch && (
@@ -324,7 +285,7 @@ function ExplorerView(): JSX.Element {
         onInitialize={startTracking}
         onInstallRequiredPackages={installRequiredPackages}
         onSync={integrationEnabled ? sync : syncRepo}
-        onConnectGitHub={handleConnectGitHub}
+        onConnectGitHub={startDeviceFlow}
         onPublishToGitHub={handlePublishToGitHub}
         onOpenCombineChanges={handleOpenCombineChanges}
         onCreateChangeRequest={!reviewSession && panelState.type === 'ready' ? () => void handleCreateChangeRequest() : undefined}

@@ -43,6 +43,8 @@ IOFabrik Desktop uses a Go backend for Git and filesystem operations and a React
 
 All Git operations call the `git` and `git-lfs` CLI tools through [CommandRunner](../infrastructure/CommandRunner.md). Do not add a Go Git library. Using the CLI preserves the user's Git configuration, credential helpers, SSH keys, and GPG setup. [GitHubService](../backend/services/GitHubService.md) calls GitHub through go-github.
 
+There is one exception. Each Git command starts at least one process, which takes about 0.1 seconds on Windows, and one comparison needed more than 70 of them. Comparisons therefore read the current branch, commits, folders, and file contents with the package `internal/gitread`. Git names each object after the hash of its contents, so the package can prove that an object is correct. It is read-only. It leaves everything that it does not support or cannot prove to Git, for example SHA-256 repositories, reftable, replacement refs, and contents that were not downloaded. Git still answers all questions about configuration and attributes.
+
 ### 2. Wails v3 bridge
 
 The app uses [Wails v3](https://v3.wails.io/) for communication between Go and React. Registered Go services expose their exported methods through generated TypeScript bindings.
@@ -115,6 +117,7 @@ services/                ← ALL backend logic lives here
   ├── data_paths.go      ← XDG data layout
   ├── debug_logger.go    ← Ring-buffer logger
   └── *_test.go          ← Backend tests
+internal/                ← Packages without app state (ACD previews, saved versions, SDK protocol)
 
 frontend/src/
   ├── app/               ← Bootstrap (App.tsx, main.tsx, providers)

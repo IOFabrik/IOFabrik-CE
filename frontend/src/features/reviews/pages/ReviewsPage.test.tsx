@@ -39,6 +39,7 @@ vi.mock('online-3d-viewer', () => ({
 const repoState: {
   repoPath: string;
   repoStatus: { branch: string };
+  ghAuthStatus: { loggedIn: boolean } | null;
   changeRequests: GitHubChangeRequest[];
   changeRequestViewerLogin: string;
   changeRequestsMayHaveMore: boolean;
@@ -66,6 +67,7 @@ const repoState: {
 } = {
   repoPath: '/tmp/plant-project',
   repoStatus: { branch: 'main' },
+  ghAuthStatus: null,
   changeRequests: [],
   changeRequestViewerLogin: 'current-user',
   changeRequestsMayHaveMore: false,

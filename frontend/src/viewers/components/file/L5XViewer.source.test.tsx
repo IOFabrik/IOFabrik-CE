@@ -74,7 +74,7 @@ describe('L5X document source inspection', () => {
     render(<L5XFileViewer filePath={filePath} />);
     expect(await screen.findByRole('region', { name: 'Document export and source' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Document' })).not.toBeInTheDocument();
-    expect(ReadTextFile).toHaveBeenCalledTimes(1);
+    expect(ReadTextFile).toHaveBeenCalledTimes(2); // A viewer reads its file each time it opens.
   });
 
   it('opens a standalone export target with developer mode off', async () => {
@@ -155,7 +155,7 @@ describe('L5X document source inspection', () => {
     render(<L5XFileViewer filePath={filePath} />);
     expect(await screen.findByRole('region', { name: 'Flow XML source' })).toBeVisible();
     expect(xmlText()).toBe(sfc('P1'));
-    expect(ReadTextFile).toHaveBeenCalledTimes(2);
+    expect(ReadTextFile).toHaveBeenCalledTimes(3);
   });
 
   it.each(['program', 'routine', 'tag', 'rung'] as const)('retains %s source identity when its program UID survives a rename', kind => {
@@ -185,7 +185,7 @@ describe('L5X document source inspection', () => {
     openDocument();
     openRecord('Program Renamed / Flow (Routine)');
     expect(screen.getAllByRole('tab', { name: /Flow/ })).toHaveLength(1);
-    expect(ReadTextFile).toHaveBeenCalledTimes(2);
+    expect(ReadTextFile).toHaveBeenCalledTimes(3);
   });
 
   it('keeps duplicate UID tabs distinct after a sibling disappears and the viewer reopens', async () => {

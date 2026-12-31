@@ -125,13 +125,6 @@ export { default as ViewerErrorBoundary } from './ViewerErrorBoundary';
 export { ViewerHeader } from './ViewerHeader';
 export type { ViewerHeaderProps } from './ViewerHeader';
 
-// Export viewer components
-export { default as TextViewer } from '../file/TextViewer';
-export { default as TextDiffViewer } from '../diff/TextDiffViewer';
-export { default as ImageViewer } from '../file/ImageViewer';
-export { default as UnsupportedViewer } from '../file/UnsupportedViewer';
-// PDFViewer is lazy-loaded via the registry, not eagerly exported
-
 // Re-export types from viewer-registry for convenience
 export type { ViewerProps, ViewerConfig } from '../../registry/viewer-registry';
 
@@ -142,14 +135,3 @@ export {
   getAllViewers,
   registerViewer,
 } from '../../registry/viewer-registry';
-
-// Re-export cache utilities for viewers that need them
-export {
-  useCachedContent,
-  useMemoizedParse,
-  getCachedContent,
-  setCachedContent,
-  invalidateCachedContent,
-  clearViewerCache,
-  getCacheStats,
-} from '../../registry/viewer-cache';

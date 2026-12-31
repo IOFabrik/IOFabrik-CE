@@ -42,6 +42,12 @@ describe('History identity and selection', () => {
     view.rerender(<Harness />);
     expect(screen.getByText('No commit history')).toBeInTheDocument();
   });
+  it('does not wait for the history of a folder without version control', () => {
+    useRepoMock.mockReturnValue({ ...repo(), repoInfo: { isRepo: false }, graphCommits: [], historyStatus: 'loading' });
+    render(<Harness />);
+    expect(screen.getByText('No commit history')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading Timeline' })).not.toBeInTheDocument();
+  });
   it('updates emphasis across authoritative/fallback changes, clearing, and projects without disturbing selection', () => {
     useRepoMock.mockReturnValue(repo());
     const view = render(<Harness />);

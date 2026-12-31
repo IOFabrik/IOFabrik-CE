@@ -57,7 +57,6 @@ import {
   DeleteBranch,
   ResetSoftHead,
   ResetHardHead,
-  DiscardAll,
   DiscardFile,
   InitRepo,
   AuthLoginStart,
@@ -72,7 +71,7 @@ import {
   EnsurePortableToolchainIfNeeded,
   SyncWithProgress,
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   GetUserProfile,
   SetUserProfile,
   WriteRepoLocalConfig,
@@ -92,6 +91,7 @@ import { WatchDirectory, StopWatching } from '../../../../bindings/iofabrik/serv
 import { PrepareSync, GetProjectSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { onEvent } from '../../../shared/runtime/events';
+import { changedFile, type FileChangeEvent } from '../../../shared/runtime/file-changes';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
 import { reportClosedReview } from '../lib/review-notice';
@@ -263,6 +263,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const operationIdCounter = useRef(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
   const statusRefreshOrder = useRef({ requested: 0, applied: 0 });
+  const historyRequest = useRef(0);
   const projectOpenRequest = useRef<{ pending: boolean; path: string | null }>({ pending: false, path: null });
   const activeRepoPath = useRef<string | null>(null);
   const repositoryLifecycle = useRef<Promise<void>>(Promise.resolve());
@@ -275,7 +276,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const gitIdentityPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const syncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const changeRequestLoadIdRef = useRef(0);
-  const changeRequestAuthStateRef = useRef<boolean | null>(null);
   const clearChangeRequestState = useCallback((): void => {
     changeRequestLoadIdRef.current += 1;
     closeReview();
@@ -374,21 +374,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
   }, [repoPath]);
 
   const refreshToolchainStatus = useCallback(async (): Promise<{ hasGit: boolean; hasLfs: boolean }> => {
-    let hasGit = false;
-    let hasLfs = false;
-
-    try {
-      const gitVersion = await GetGitVersion();
-      hasGit = !!gitVersion;
-    } catch {
-      hasGit = false;
-    }
-
-    try {
-      hasLfs = await IsLFSInstalled();
-    } catch {
-      hasLfs = false;
-    }
+    const isAvailable = async (read: () => Promise<unknown>): Promise<boolean> => {
+      try { return Boolean(await read()); } catch { return false; }
+    };
+    const [hasGit, hasLfs] = await Promise.all([isAvailable(GetGitVersion), isAvailable(IsLFSInstalled)]);
 
     setGitInstalled(hasGit);
     setLfsInstalled(hasLfs);
@@ -461,11 +450,13 @@ export function RepoProvider({ children }: RepoProviderProps) {
     if (!repoPath) return;
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return;
+    const request = ++historyRequest.current;
+    const isOutdated = () => session !== repoRefreshSession.current || request !== historyRequest.current;
     setHistoryStatus(previous => previous === 'error' ? 'loading' : previous);
     
     try {
       const result = await GetCommitGraph(repoPath, 50);
-      if (session !== repoRefreshSession.current) return;
+      if (isOutdated()) return;
       if (result.hasError) {
         setHistoryStatus('error');
         console.error('Failed to fetch graph commits:', result.error);
@@ -474,7 +465,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setGraphCommits((result.commits || []) as GraphCommit[]);
       setHistoryStatus('ready');
     } catch (err) {
-      if (session !== repoRefreshSession.current) return;
+      if (isOutdated()) return;
       setHistoryStatus('error');
       console.error('Failed to fetch graph commits:', err);
     }
@@ -587,8 +578,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     queueRepositoryLifecycle(async () => {
       await stopRepository(previousPath);
       if (session !== repoRefreshSession.current) return;
-      const settings = await GetAppSettings();
-      if (session === repoRefreshSession.current) await SaveAppSettings({ ...settings, lastRepoPath: '' });
+      await UpdateAppSettings({ lastRepoPath: '' });
     });
   }, [clearRepository, queueRepositoryLifecycle, stopRepository]);
 
@@ -652,9 +642,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       queueRepositoryLifecycle(async () => {
         if (session !== repoRefreshSession.current) return;
         try {
-          const settings = await GetAppSettings();
-          if (session !== repoRefreshSession.current) return;
-          await SaveAppSettings({ ...settings, lastRepoPath: path });
+          await UpdateAppSettings({ lastRepoPath: path });
         } catch (err) {
           console.error('Failed to save project settings:', err);
         }
@@ -935,7 +923,7 @@ const generateOperationId = useCallback((): string => {
       setIsSyncing(true);
       setProgressModal({ isOpen: true, operationId, logs: '' });
       let unsubscribe = () => {};
-      let syncResult: { success: boolean; outcome?: string; error?: string; output?: string };
+      let syncResult: { success: boolean; outcome?: string; error?: string; output?: string; updated?: boolean };
       try {
         // Subscribe before invoking the backend, including for very fast commands.
         unsubscribe = onEvent('git-progress', (event: { data: { operationId: string; output?: string } }) => {
@@ -958,6 +946,7 @@ const generateOperationId = useCallback((): string => {
         return false;
       }
 
+      if (syncResult.updated) invalidateAllExplorerPreviews();
       if (syncResult.outcome === 'needs-decisions') {
         setSharedUpdateStatus('ready');
         setProgressModal(CLOSED_SYNC_PROGRESS);
@@ -982,7 +971,7 @@ const generateOperationId = useCallback((): string => {
       return syncResult.success;
     });
     return result ?? false;
-  }, [repoPath, repoInfo, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForSync]);
+  }, [repoPath, repoInfo, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForSync, invalidateAllExplorerPreviews]);
 
   // ===== Diff Operations =====
 
@@ -1113,8 +1102,7 @@ const generateOperationId = useCallback((): string => {
         
         showMessage('success', result.message || `Switched to ${branchName}`);
         clearSelection();
-        await refreshAll();
-        await refreshBranches();
+        await Promise.all([refreshAll(), refreshBranches()]);
         return true;
       } catch (err) {
         const error = err as Error;
@@ -1145,8 +1133,7 @@ const generateOperationId = useCallback((): string => {
         
         showMessage('success', result.message || `Created branch ${branchName}`);
         clearSelection();
-        await refreshAll();
-        await refreshBranches();
+        await Promise.all([refreshAll(), refreshBranches()]);
         return true;
       } catch (err) {
         const error = err as Error;
@@ -1172,8 +1159,7 @@ const generateOperationId = useCallback((): string => {
       }
 
       showMessage('success', result.message || `Renamed branch '${oldName}' to '${newName}'`);
-      await refreshAll();
-      await refreshBranches();
+      await Promise.all([refreshAll(), refreshBranches()]);
       return true;
     } catch (err) {
       const error = err as Error;
@@ -1197,8 +1183,7 @@ const generateOperationId = useCallback((): string => {
       }
 
       showMessage('success', result.message || `Deleted branch '${branchName}'`);
-      await refreshAll();
-      await refreshBranches();
+      await Promise.all([refreshAll(), refreshBranches()]);
       return true;
     } catch (err) {
       const error = err as Error;
@@ -1244,10 +1229,7 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', 'The project could not be checked. Refresh the project and try again.');
           return false;
         }
-        const info = await DetectRepo(repoPath);
-        if (session !== repoRefreshSession.current) return false;
-        const fromBranch = info.branch || '';
-        if (info.hasError || !fromBranch || fromBranch === 'HEAD') {
+        if (!status.branch) {
           showMessage('error', 'Switch to a branch before branching and saving.');
           return false;
         }
@@ -1274,9 +1256,7 @@ const generateOperationId = useCallback((): string => {
 
           showMessage('success', `Created branch "${branchName}" and saved changes`);
           clearSelection();
-          await refreshAll();
-          if (session !== repoRefreshSession.current) return false;
-          await refreshBranches();
+          await Promise.all([refreshAll(), refreshBranches()]);
           return session === repoRefreshSession.current;
         } catch (err) {
           const error = err as Error;
@@ -1323,35 +1303,6 @@ const generateOperationId = useCallback((): string => {
     return result ?? false;
   }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
 
-  // Discard all changes
-  const discardAllChanges = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return false;
-    }
-    
-    const result = await withOperationLock('Discarding changes', async () => {
-      try {
-        const result = await DiscardAll(repoPath, true);
-        
-        if (!result.success) {
-          showMessage('error', result.error || 'Failed to discard changes');
-          return false;
-        }
-
-        showMessage('success', result.message || 'All changes discarded');
-        clearSelection();
-        await refreshAll();
-        return true;
-      } catch (err) {
-        const error = err as Error;
-        showMessage('error', `Failed to discard: ${error.message || err}`);
-        return false;
-      }
-    });
-    return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
-
   // Rewind to last snapshot
   const rewindToLastSnapshot = useCallback(async (): Promise<boolean> => {
     if (!repoPath) {
@@ -1369,6 +1320,7 @@ const generateOperationId = useCallback((): string => {
         }
         
         showMessage('success', result.message || 'Rewound to last snapshot');
+        invalidateAllExplorerPreviews();
         clearSelection();
         await refreshAll();
         return true;
@@ -1379,7 +1331,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, invalidateAllExplorerPreviews, withOperationLock]);
 
   // Discard changes to a single file
   const discardFileChanges = useCallback(async (filePath: string): Promise<boolean> => {
@@ -1398,6 +1350,7 @@ const generateOperationId = useCallback((): string => {
         }
 
         showMessage('success', result.message || `Discarded changes to ${filePath}`);
+        invalidateExplorerPreviewsForFile(filePath);
         setSelectedFileIndex(null);
         setCurrentDiff(null);
         await refreshStatus();
@@ -1409,7 +1362,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, refreshStatus, withOperationLock]);
+  }, [repoPath, showMessage, refreshStatus, invalidateExplorerPreviewsForFile, withOperationLock]);
 
   const restoreFileAtCommit = useCallback(async (commitHash: string, filePath: string): Promise<boolean> => {
     if (!repoPath) return false;
@@ -1467,10 +1420,10 @@ const generateOperationId = useCallback((): string => {
       }
       return result as GitHubAuthResult;
     } catch (err) {
-      const error = err as Error;
+      console.error('Failed to check the GitHub sign-in:', err);
       return {
         success: false,
-        error: error.message || 'GitHub login not completed',
+        error: 'Could not check your GitHub sign-in. Close this window and try connecting again.',
       };
     }
   }, [checkGitHubAuth, showMessage]);
@@ -1481,11 +1434,8 @@ const generateOperationId = useCallback((): string => {
       const result = await AuthLoginCancel();
       return result as GitHubAuthResult;
     } catch (err) {
-      const error = err as Error;
-      return {
-        success: false,
-        error: error.message || 'Failed to cancel GitHub login',
-      };
+      console.error('Failed to cancel the GitHub sign-in:', err);
+      return { success: false, error: 'Could not cancel the GitHub sign-in.' };
     }
   }, []);
 
@@ -1499,17 +1449,14 @@ const generateOperationId = useCallback((): string => {
         await checkGitHubAuth();
         showMessage('success', 'Disconnected from GitHub');
       } else {
-        showMessage('error', result.error || 'GitHub logout failed');
+        showMessage('error', result.error || 'Could not disconnect GitHub. Try again.');
       }
       return result as GitHubAuthResult;
     } catch (err) {
-      const error = err as Error;
-      const result: GitHubAuthResult = {
-        success: false,
-        error: error.message || 'GitHub logout failed',
-      };
-      showMessage('error', result.error!);
-      return result;
+      console.error('Failed to disconnect GitHub:', err);
+      const error = 'Could not disconnect GitHub. Try again.';
+      showMessage('error', error);
+      return { success: false, error };
     }
   }, [checkGitHubAuth, resetGitHubAuth, showMessage]);
 
@@ -1597,52 +1544,47 @@ const generateOperationId = useCallback((): string => {
   // Determine whether Home may offer Create Change Request for
   // the current synced branch. Ineligible outcomes carry a code and
   // message so the button can be shown disabled with guidance rather than hidden.
+  const eligibilityCheck = useRef(0);
   const checkChangeRequestCreateEligibility = useCallback(async (
     _sourceBranch: string,
   ): Promise<ChangeRequestCreateEligibility> => {
-    if (!repoPath) {
-      const unknown: ChangeRequestCreateEligibility = { status: 'unknown' };
-      setChangeRequestCreateEligibility(unknown);
-      return unknown;
-    }
+    const check = ++eligibilityCheck.current;
+    // A slow reply must not describe another project or an earlier sign-in.
+    const publish = (result: ChangeRequestCreateEligibility): ChangeRequestCreateEligibility => {
+      if (check === eligibilityCheck.current && activeRepoPath.current === repoPath) setChangeRequestCreateEligibility(result);
+      return result;
+    };
+    if (!repoPath) return publish({ status: 'unknown' });
 
     try {
       const viewer = await GetAuthenticatedUser();
       if (!viewer.success || !viewer.user?.login) {
-        const result: ChangeRequestCreateEligibility = {
+        return publish({
           status: 'ineligible',
           code: (viewer.errorCode as GitHubChangeRequestErrorCode) || 'auth_required',
           message: 'Connect to GitHub to create Change Requests.',
-        };
-        setChangeRequestCreateEligibility(result);
-        return result;
+        });
       }
 
       const repository = await GetChangeRequestRepository(repoPath);
       if (!repository.success) {
-        const result: ChangeRequestCreateEligibility = {
+        return publish({
           status: 'ineligible',
           code: repository.errorCode as GitHubChangeRequestErrorCode,
           message: repository.error || 'Change Requests need a GitHub connection.',
-        };
-        setChangeRequestCreateEligibility(result);
-        return result;
+        });
       }
 
-      const result: ChangeRequestCreateEligibility = {
+      return publish({
         status: 'eligible',
         repository: (repository.repository as GitHubChangeRequestRepository) ?? null,
-      };
-      setChangeRequestCreateEligibility(result);
-      return result;
+      });
     } catch (error) {
-      const result: ChangeRequestCreateEligibility = {
+      return publish({
         status: 'ineligible',
         code: 'internal_error',
         message: error instanceof Error ? error.message : 'Unable to check Change Request availability.',
-      };
-      setChangeRequestCreateEligibility(result);
-      return result;
+      });
     }
   }, [repoPath]);
 
@@ -1689,14 +1631,6 @@ const generateOperationId = useCallback((): string => {
       if (session === repoRefreshSession.current) setIsCreatingChangeRequest(false);
     }
   }, [repoPath, loadChangeRequests]);
-
-  useEffect(() => {
-    if (!repoPath || changeRequestAuthStateRef.current === ghAuthStatus?.loggedIn) {
-      return;
-    }
-    changeRequestAuthStateRef.current = ghAuthStatus?.loggedIn ?? null;
-    void loadChangeRequests();
-  }, [ghAuthStatus?.loggedIn, loadChangeRequests, repoPath]);
 
   // Clone a GitHub repository
   const cloneGitHubRepo = useCallback(async (
@@ -2029,9 +1963,17 @@ const generateOperationId = useCallback((): string => {
     enabled: Boolean(repoPath && repoInfo?.isRepo && !isCommitting),
     repositoryKey: repoPath,
     intervalMs: STATUS_POLL_INTERVAL,
-    onInitialRefresh: refreshAll,
     onRefreshStatus: refreshStatus,
   });
+
+  // A save holds lock files of its own, so a change during a save waits for its end.
+  const filesChanged = useRef(false);
+  const refreshChangedFiles = useCallback((): void => {
+    if (!filesChanged.current || isCommitting) return;
+    filesChanged.current = false;
+    void refreshStatus();
+  }, [isCommitting, refreshStatus]);
+  useEffect(refreshChangedFiles, [refreshChangedFiles]);
 
   // Event-based refresh for file changes
   useEffect(() => {
@@ -2040,37 +1982,23 @@ const generateOperationId = useCallback((): string => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const normalizedRepoPath = repoPath.replace(/\\/g, '/');
     
-    const handleFilesChanged = (event: {
-      data?: {
-        path?: string;
-        eventType?: string;
-        isDir?: boolean;
-      };
-    }) => {
-      const changedPath = event.data?.path;
-      const eventType = event.data?.eventType;
-      const isDir = event.data?.isDir;
+    const handleFilesChanged = (event: FileChangeEvent) => {
+      const repoPrefix = `${normalizedRepoPath}/`;
+      const changedPath = changedFile(event);
+      if (changedPath?.startsWith(repoPrefix)) {
+        const relativePath = changedPath.slice(repoPrefix.length);
 
-      if (!isDir && changedPath && (eventType === 'write' || eventType === 'rename' || eventType === 'remove')) {
-        const normalizedChangedPath = changedPath.replace(/\\/g, '/');
-        const repoPrefix = `${normalizedRepoPath}/`;
-
-        if (normalizedChangedPath.startsWith(repoPrefix)) {
-          const relativePath = normalizedChangedPath.slice(repoPrefix.length);
-
-          // Ignore internal git metadata updates.
-          if (relativePath && !relativePath.startsWith('.git/')) {
-            invalidateExplorerPreviewsForFile(relativePath);
-          }
+        // Ignore internal git metadata updates.
+        if (relativePath && !relativePath.startsWith('.git/')) {
+          invalidateExplorerPreviewsForFile(relativePath);
         }
       }
 
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
-      timeoutId = setTimeout(() => {
-        if (!isCommitting) refreshStatus();
-      }, 300);
+      filesChanged.current = true;
+      timeoutId = setTimeout(refreshChangedFiles, 300);
     };
     
     const unsubscribe = onEvent('files-changed', handleFilesChanged);
@@ -2083,7 +2011,7 @@ const generateOperationId = useCallback((): string => {
         unsubscribe();
       }
     };
-  }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, invalidateExplorerPreviewsForFile]);
+  }, [repoPath, repoInfo?.isRepo, refreshChangedFiles, invalidateExplorerPreviewsForFile]);
 
   // Listen for folder-selected event from native menu
   useEffect(() => {
@@ -2147,12 +2075,11 @@ const generateOperationId = useCallback((): string => {
     };
   }, [repoPath, projectOpening.status]);
 
-  // Refresh branches when repo changes
+  // Opening a project reads its files and status. The rest follows once.
   useEffect(() => {
-    if (repoPath) {
-      refreshBranches();
-    }
-  }, [repoPath, refreshBranches]);
+    if (!repoPath || !repoInfo?.isRepo) return;
+    void Promise.all([refreshCommits(), refreshBranches(), refreshProjectDefaultBranch()]);
+  }, [repoPath, repoInfo?.isRepo, refreshCommits, refreshBranches, refreshProjectDefaultBranch]);
 
   // ===== Memoized Context Value =====
   const value = useMemo<RepoContextValue>(() => ({
@@ -2256,7 +2183,6 @@ const generateOperationId = useCallback((): string => {
     
     // v2: Recovery actions
     undoLastCommit,
-    discardAllChanges,
     discardFileChanges,
     rewindToLastSnapshot,
     
@@ -2316,7 +2242,7 @@ const generateOperationId = useCallback((): string => {
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,
     refreshBranches, switchBranch, createBranch, renameBranch, deleteBranch, branchAndCommit,
-    undoLastCommit, discardAllChanges, discardFileChanges, rewindToLastSnapshot,
+    undoLastCommit, discardFileChanges, rewindToLastSnapshot,
     mergeState, restoreFileAtCommit,
     // GitHub dependencies
     ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,

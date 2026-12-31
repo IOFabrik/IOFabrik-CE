@@ -220,24 +220,9 @@ export function DiffWorkingRaw(repoPath: string, filePath: string): $Cancellable
 }
 
 /**
- * DiscardAll discards all uncommitted changes in the working directory.
- * This includes modified files, staged changes, and untracked files.
+ * DiscardFile returns one file to its last saved version. It removes a file
+ * that has no saved version, whether or not Git tracks it.
  * Requires confirm=true as a safety measure for destructive operations.
- * This is a composite operation that combines UnstageAll() + RestoreAll() + Clean().
- * For finer control, use those methods separately.
- */
-export function DiscardAll(repoPath: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1318297093, repoPath, confirm).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * DiscardFile discards changes to a specific file.
- * For untracked files, the file is deleted. For tracked files, changes are reverted to HEAD.
- * Requires confirm=true as a safety measure for destructive operations.
- * This is a composite operation that combines Unstage() + Restore() or file deletion.
- * For finer control, use those methods separately.
  */
 export function DiscardFile(repoPath: string, filePath: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(464394272, repoPath, filePath, confirm).then(($result: any) => {
@@ -319,7 +304,7 @@ export function FindRebuiltACD(repoPath: string, project: string): $CancellableP
 }
 
 /**
- * GetCommitGraph returns commits with parent references and branch/tag info for graph visualization
+ * GetCommitGraph returns commits with their parents and the refs that point to them
  */
 export function GetCommitGraph(repoPath: string, limit: number): $CancellablePromise<$models.CommitGraphResult> {
     return $Call.ByID(2306091647, repoPath, limit).then(($result: any) => {
@@ -643,28 +628,6 @@ export function ResetSoftHead(repoPath: string, n: number, confirm: boolean): $C
 }
 
 /**
- * Restore reverts a file to its HEAD state, discarding working tree changes.
- * Does NOT affect staged changes - use Unstage first if needed.
- * Equivalent to: git restore <path> (Git 2.23+) or git checkout -- <path>
- */
-export function Restore(repoPath: string, path: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(4033060750, repoPath, path).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * RestoreAll reverts all tracked files to HEAD state.
- * Does NOT remove untracked files - use Clean for that.
- * Equivalent to: git restore . (Git 2.23+) or git checkout -- .
- */
-export function RestoreAll(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1870318045, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * RestoreFileAtCommit restores an existing file to the working copy only.
  * Missing historical paths and tracking a file across renames are unsupported.
  */
@@ -756,33 +719,6 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
         return $$createType26($result);
-    });
-}
-
-/**
- * SupportsRestore returns true if git version supports 'git restore' (2.23+)
- */
-export function SupportsRestore(): $CancellablePromise<boolean> {
-    return $Call.ByID(3395067146);
-}
-
-/**
- * Unstage removes a file from the staging area without discarding changes.
- * Equivalent to: git restore --staged <path> (Git 2.23+) or git reset HEAD <path>
- */
-export function Unstage(repoPath: string, path: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(520221395, repoPath, path).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UnstageAll removes all files from the staging area.
- * Equivalent to: git restore --staged . (Git 2.23+) or git reset HEAD
- */
-export function UnstageAll(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1762950662, repoPath).then(($result: any) => {
-        return $$createType0($result);
     });
 }
 

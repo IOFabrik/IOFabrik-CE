@@ -17,6 +17,9 @@ func comparisonSubjectIdentity(previous, current, status string, ambiguous bool)
 // Reuse capture's machine-readable diff and ownership resolution. Only the
 // selected resolution enters the fingerprint, never the whole changed-file list.
 func (g *GitService) comparisonDiscoveryInputs(ctx context.Context, repo string, request FileComparisonRequest, old string, acd bool) (map[string]string, error) {
+	if !acd && comparisonFileStays(repo, request, old, "") {
+		return map[string]string{"discovery": comparisonSubjectIdentity(request.Path, request.Path, "modified", false)}, nil
+	}
 	read, err := g.forLocalRead(ctx, repo)
 	if err != nil {
 		return nil, err

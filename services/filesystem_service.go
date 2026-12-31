@@ -244,7 +244,7 @@ func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 
 	// Security: prevent directory traversal
 	cleanPath := filepath.Clean(path)
-	if strings.Contains(cleanPath, "..") {
+	if !filepath.IsAbs(cleanPath) && !filepath.IsLocal(cleanPath) {
 		return ReadFileBase64Result{
 			Success: false,
 			Error:   "Invalid path",
@@ -341,43 +341,9 @@ func (f *FileSystemService) OpenInTerminal(path string) OpenFileResult {
 		targetDir = filepath.Dir(path)
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: open Terminal.app at the directory
-		cmd = exec.Command("open", "-a", "Terminal", targetDir)
-	case "linux":
-		// Linux: try common terminal emulators
-		// Try gnome-terminal, xterm, konsole in order
-		terminals := []string{"gnome-terminal", "xterm", "konsole", "xfce4-terminal"}
-		for _, term := range terminals {
-			if _, err := exec.LookPath(term); err == nil {
-				switch term {
-				case "gnome-terminal":
-					cmd = exec.Command(term, "--working-directory="+targetDir)
-				case "xterm":
-					cmd = exec.Command(term, "-e", "cd "+targetDir+" && $SHELL")
-				default:
-					cmd = exec.Command(term, "--workdir", targetDir)
-				}
-				break
-			}
-		}
-		if cmd == nil {
-			return OpenFileResult{
-				Success: false,
-				Error:   "No supported terminal emulator found",
-			}
-		}
-	case "windows":
-		// Windows: open cmd at the directory
-		cmd = exec.Command("cmd", "/c", "start", "cmd", "/k", "cd /d "+targetDir)
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+	cmd, problem := terminalCommand(runtime.GOOS, targetDir)
+	if problem != "" {
+		return OpenFileResult{Success: false, Error: problem}
 	}
 
 	err = cmd.Start()
@@ -391,6 +357,36 @@ func (f *FileSystemService) OpenInTerminal(path string) OpenFileResult {
 	return OpenFileResult{
 		Success: true,
 	}
+}
+
+// terminalCommand starts a terminal in a folder. The folder is never part of a
+// command text, because a command prompt runs what follows "&" in "R&D".
+func terminalCommand(system, dir string) (cmd *exec.Cmd, problem string) {
+	switch system {
+	case "darwin":
+		cmd = exec.Command("open", "-a", "Terminal", dir)
+	case "linux":
+		for _, terminal := range [][]string{
+			{"gnome-terminal", "--working-directory=" + dir},
+			{"xterm"},
+			{"konsole", "--workdir", dir},
+			{"xfce4-terminal"},
+		} {
+			if _, err := exec.LookPath(terminal[0]); err == nil {
+				cmd = exec.Command(terminal[0], terminal[1:]...)
+				break
+			}
+		}
+		if cmd == nil {
+			return nil, "No supported terminal emulator found"
+		}
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", "cmd")
+	default:
+		return nil, "Unsupported operating system"
+	}
+	cmd.Dir = dir
+	return cmd, ""
 }
 
 // RevealInFinder opens the containing folder in the system file manager and selects the file

@@ -39,6 +39,7 @@ import { ICON_STYLES } from '../../../shared/utils/gitHelpers';
 import { suggestRepoName, getFolderNameFromPath } from '../../../shared/utils/path';
 import { useRepo } from '../../../context';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
+import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 import ProjectCreationStepper, { type StepperStatus } from '../components/ProjectCreationStepper';
 import { Button, Input, Select, Switch, ToggleGroup } from '../../../shared/ui';
 import type { SelectOption } from '../../../shared/ui';
@@ -65,12 +66,6 @@ type FolderValidation =
 
 /** Lookup status for the GitHub repository name field. */
 type NameCheckStatus = 'idle' | 'checking' | 'not-found' | 'taken' | 'error';
-
-interface DeviceFlowState {
-  isOpen: boolean;
-  userCode: string;
-  verificationUrl: string;
-}
 
 interface GitignoreTemplateOption {
   id: string;
@@ -209,8 +204,6 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
     openRepo,
     ghAuthStatus,
     isCheckingGhAuth,
-    isStartingGitHubLogin,
-    startGitHubLogin,
     loadUserOrganizations,
     createProject,
   } = useRepo();
@@ -230,13 +223,6 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
   const [ownerOptions, setOwnerOptions] = useState<SelectOption[]>([]);
   const [isLoadingOrgs, setIsLoadingOrgs] = useState(false);
   const [nameCheckStatus, setNameCheckStatus] = useState<NameCheckStatus>('idle');
-
-  // ── Device flow modal state ───────────────────────────────────────────
-  const [deviceFlow, setDeviceFlow] = useState<DeviceFlowState>({
-    isOpen: false,
-    userCode: '',
-    verificationUrl: '',
-  });
 
   // ── Creation state ────────────────────────────────────────────────────
   const [isCreating, setIsCreating] = useState(false);
@@ -348,30 +334,12 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
 
   // ── GitHub auth ───────────────────────────────────────────────────────
 
-  const handleGitHubConnect = useCallback(async () => {
+  const { deviceFlow, isStarting: isStartingGitHubLogin, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } =
+    useGitHubDeviceFlow({ onStartError: setError });
+  const handleGitHubConnect = useCallback(() => {
     setError(null);
-    const result = await startGitHubLogin();
-    if (result.cancelled) return;
-    if (result.success && result.userCode) {
-      setDeviceFlow({
-        isOpen: true,
-        userCode: result.userCode,
-        verificationUrl: result.verificationUrl || 'https://github.com/login/device',
-      });
-    } else {
-      setError(result.error || 'Failed to start GitHub authentication');
-    }
-  }, [startGitHubLogin]);
-
-  const handleCloseDeviceFlow = useCallback(() => {
-    setDeviceFlow({ isOpen: false, userCode: '', verificationUrl: '' });
-  }, []);
-
-  const handleDeviceFlowOpenChange = useCallback((open: boolean): void => {
-    if (!open) {
-      handleCloseDeviceFlow();
-    }
-  }, [handleCloseDeviceFlow]);
+    void startDeviceFlow();
+  }, [startDeviceFlow]);
 
   useEffect(() => {
     setSelectedOwner('');
@@ -805,7 +773,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
           open={deviceFlow.isOpen}
           userCode={deviceFlow.userCode}
           verificationUrl={deviceFlow.verificationUrl}
-          onComplete={handleCloseDeviceFlow}
+          onComplete={closeDeviceFlow}
           onOpenChange={handleDeviceFlowOpenChange}
         />
       </div>

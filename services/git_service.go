@@ -31,6 +31,7 @@ type GitService struct {
 	requestReviews      *changeRequestReviews
 	fileWatcher         *FileWatcherService
 	localLFSDependency  func(context.Context, string, string) error
+	localLFSObjects     string // Known LFS storage of one capture. Empty asks Git.
 	runner              *CommandRunner
 	bus                 *RepoEventBus
 	projectionUploads   *acdProjectionUploads
@@ -398,103 +399,32 @@ func (g *GitService) status(repoPath string) RepoStatus {
 		ChangedFiles: []FileStatus{},
 	}
 
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-
-	var branchResult, aheadBehindResult, upstreamResult, statusResult, commitCountResult, remoteListResult CommandResult
-
-	// Run independent local commands concurrently
-	wg.Add(4)
-
-	// Get current branch
-	go func() {
-		defer wg.Done()
-		branchResult = g.runner.RunGit(repoPath, "branch", "--show-current")
-	}()
-
-	// Get configured remotes (used to skip upstream checks for local-only repos)
-	go func() {
-		defer wg.Done()
-		remoteListResult = g.runner.RunGit(repoPath, "remote")
-	}()
-
-	// Get changed files using git status --porcelain
-	go func() {
-		defer wg.Done()
-		statusResult = g.runner.RunGit(repoPath, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-	}()
-
-	// Get local commit count not present on any remote-tracking ref.
-	// This is used when the current branch has no upstream to detect whether
-	// there are commits that still need publishing.
-	go func() {
-		defer wg.Done()
-		commitCountResult = g.runner.RunGit(repoPath, "rev-list", "--count", "HEAD", "--not", "--remotes")
-	}()
-
-	wg.Wait()
-
-	hasRemote := remoteListResult.Success && trimOutput(remoteListResult.Stdout) != ""
-	if hasRemote {
-		// Detect upstream explicitly so transient failures in ahead/behind math do not
-		// incorrectly mark the branch as "no upstream".
-		upstreamResult = g.runner.RunGit(repoPath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-
-		if upstreamResult.Success {
-			// Only attempt upstream math when upstream exists.
-			aheadBehindResult = g.runner.RunGit(repoPath, "rev-list", "--left-right", "--count", "@{u}...HEAD")
-		}
-	}
-
-	// A single-branch clone can track a branch outside the clone's fetch mapping.
-	// Use only the same-name tracking ref recorded by the last explicit Sync.
-	if hasRemote && !upstreamResult.Success && branchResult.Success {
-		if upstream, ok := resolveBranchUpstreamShort(g.runner, repoPath, trimOutput(branchResult.Stdout)); ok {
-			upstreamResult.Success = true
-			aheadBehindResult = g.runner.RunGit(repoPath, "rev-list", "--left-right", "--count", "refs/remotes/"+upstream+"...HEAD")
-		}
-	}
-
-	// Process branch result
-	mu.Lock()
-	if branchResult.Success {
-		result.Branch = trimOutput(branchResult.Stdout)
-	} else {
-		// Maybe in detached HEAD state
-		result.Branch = "HEAD"
-	}
-
-	result.HasUpstream = hasRemote && upstreamResult.Success
-
-	// Process ahead/behind result
-	if result.HasUpstream && aheadBehindResult.Success {
-		parts := strings.Fields(trimOutput(aheadBehindResult.Stdout))
-		if len(parts) == 2 {
-			// First is behind (upstream ahead), second is ahead (local ahead)
-			if n, err := strconv.Atoi(parts[0]); err == nil {
-				result.Behind = n
-			}
-			if n, err := strconv.Atoi(parts[1]); err == nil {
-				result.Ahead = n
-			}
-		}
-	}
-
-	// Process local-not-on-remote commit count only when no upstream exists.
-	if !result.HasUpstream && commitCountResult.Success {
-		if n, err := strconv.Atoi(trimOutput(commitCountResult.Stdout)); err == nil {
-			result.TotalLocalCommits = n
-		}
-	}
-
-	// Process status result
-	if !statusResult.Success {
+	var branch, remotes, status CommandResult
+	var reads sync.WaitGroup
+	reads.Go(func() { branch = g.runner.RunGit(repoPath, "branch", "--show-current") })
+	// A local branch can follow another local branch, but only a remote can be shared.
+	reads.Go(func() { remotes = g.runner.RunGit(repoPath, "remote") })
+	reads.Go(func() {
+		status = g.runner.RunGit(repoPath, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	})
+	reads.Wait()
+	if !status.Success {
 		result.HasError = true
 		result.Error = "Failed to get git status"
-		mu.Unlock()
 		return result
 	}
-	mu.Unlock()
+	result.Branch = "HEAD"
+	if branch.Success {
+		result.Branch = trimOutput(branch.Stdout) // Empty for a detached HEAD.
+	}
+	if trimOutput(remotes.Stdout) != "" {
+		g.readUpstreamState(repoPath, &result)
+	}
+	if !result.HasUpstream {
+		// Without an upstream, count the commits that no remote has yet.
+		count := g.runner.RunGit(repoPath, "rev-list", "--count", "HEAD", "--not", "--remotes")
+		result.TotalLocalCommits, _ = strconv.Atoi(trimOutput(count.Stdout))
+	}
 
 	// The Working Changes list uses the same snapshot/current scope as its
 	// comparisons. Porcelain's index-only edits are not current source edits.
@@ -511,7 +441,7 @@ func (g *GitService) status(repoPath string) RepoStatus {
 	}
 	// Keep the untracked label used by existing save flows.
 	labels := map[string]string{}
-	for _, file := range parseFileChanges(statusResult.Stdout) {
+	for _, file := range parseFileChanges(status.Stdout) {
 		labels[file.Path] = file.Status
 	}
 	for i := range files {
@@ -523,6 +453,38 @@ func (g *GitService) status(repoPath string) RepoStatus {
 
 	result.HasChanges = len(result.ChangedFiles) > 0
 	return result
+}
+
+// readUpstreamState finds the upstream of the current branch and compares both.
+func (g *GitService) readUpstreamState(repoPath string, status *RepoStatus) {
+	if status.Branch == "" {
+		return
+	}
+	ref := "refs/heads/" + status.Branch
+	tracking := g.runner.RunGit(repoPath, "for-each-ref", "--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)", ref)
+	if fields := strings.Split(trimOutput(tracking.Stdout), "\x00"); len(fields) == 3 && fields[0] == ref && fields[1] != "" {
+		status.HasUpstream = true
+		for _, part := range strings.Split(fields[2], ", ") { // For example "ahead 2, behind 1", or "gone".
+			direction, count, _ := strings.Cut(part, " ")
+			switch direction {
+			case "ahead":
+				status.Ahead, _ = strconv.Atoi(count)
+			case "behind":
+				status.Behind, _ = strconv.Atoi(count)
+			}
+		}
+		return
+	}
+	// A single-branch clone can track a branch outside the clone's fetch mapping.
+	// Use only the same-name tracking ref recorded by the last explicit Sync.
+	if upstream, ok := configuredBranchUpstream(g.runner, repoPath, status.Branch); ok {
+		status.HasUpstream = true
+		counts := g.runner.RunGit(repoPath, "rev-list", "--left-right", "--count", "refs/remotes/"+upstream+"...HEAD")
+		if parts := strings.Fields(counts.Stdout); counts.Success && len(parts) == 2 {
+			status.Behind, _ = strconv.Atoi(parts[0])
+			status.Ahead, _ = strconv.Atoi(parts[1])
+		}
+	}
 }
 
 // parseGitStatus converts git status codes to human-readable status
@@ -637,30 +599,6 @@ func (g *GitService) requireCleanWorkingTree(repoPath string) error {
 	return nil
 }
 
-// restoreFiles restores file(s) to HEAD state using git restore (2.23+) or git checkout.
-// Pass "." to restore all files, or a specific path for a single file.
-func (g *GitService) restoreFiles(repoPath string, pathSpec string) error {
-	g = g.forGitOperation()
-	if g.SupportsRestore() {
-		// Git 2.23+: use git restore
-		result := g.runner.RunGit(repoPath, "restore", "--", pathSpec)
-		if !result.Success {
-			return fmt.Errorf("%s", getErrorMessage(result))
-		}
-		// Also unstage any staged changes
-		g.runner.RunGit(repoPath, "restore", "--staged", "--", pathSpec)
-	} else {
-		// Older git: use checkout
-		result := g.runner.RunGit(repoPath, "checkout", "--", pathSpec)
-		if !result.Success {
-			return fmt.Errorf("%s", getErrorMessage(result))
-		}
-		// Also unstage any staged changes
-		g.runner.RunGit(repoPath, "reset", "HEAD", "--", pathSpec)
-	}
-	return nil
-}
-
 // pluralize returns singular if n==1, otherwise returns singular+"s".
 func pluralize(singular string, n int) string {
 	if n == 1 {
@@ -714,15 +652,30 @@ func resolveBranchUpstreamShort(runner *CommandRunner, repoPath string, branch s
 }
 
 func configuredBranchUpstream(runner *CommandRunner, repoPath, branch string) (string, bool) {
-	remoteName := trimOutput(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
-	if remoteName == "" {
-		return "", false
+	upstream, ok := configuredUpstreams(runner, repoPath)[branch]
+	return upstream, ok
+}
+
+// configuredUpstreams reads the recorded upstream of every branch with one command.
+func configuredUpstreams(runner *CommandRunner, repoPath string) map[string]string {
+	settings := runner.RunGit(repoPath, "config", "--null", "--get-regexp", `^branch\..*\.(remote|merge)$`)
+	remotes, merges := map[string]string{}, map[string]string{}
+	for _, entry := range strings.Split(settings.Stdout, "\x00") {
+		key, value, _ := strings.Cut(entry, "\n")
+		name := strings.TrimPrefix(key, "branch.")
+		if branch, ok := strings.CutSuffix(name, ".remote"); ok {
+			remotes[branch] = value
+		} else if branch, ok := strings.CutSuffix(name, ".merge"); ok {
+			merges[branch] = value
+		}
 	}
-	mergeRef := trimOutput(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-	if mergeRef == "" {
-		return "", false
+	upstreams := map[string]string{}
+	for branch, remote := range remotes {
+		if merge := merges[branch]; remote != "" && merge != "" {
+			upstreams[branch] = remote + "/" + strings.TrimPrefix(merge, "refs/heads/")
+		}
 	}
-	return remoteName + "/" + strings.TrimPrefix(mergeRef, "refs/heads/"), true
+	return upstreams
 }
 
 func (g *GitService) getLocalBranchUpstream(repoPath string, branchName string) string {
@@ -774,76 +727,6 @@ func (g *GitService) AddFiles(repoPath string, paths []string) OperationResult {
 		return failedOp("Failed to stage files: " + getErrorMessage(result))
 	}
 	return successOp(fmt.Sprintf("Staged %d file(s)", len(paths)))
-}
-
-// Unstage removes a file from the staging area without discarding changes.
-// Equivalent to: git restore --staged <path> (Git 2.23+) or git reset HEAD <path>
-func (g *GitService) Unstage(repoPath string, path string) OperationResult {
-	if path == "" {
-		return failedOp("Path is required")
-	}
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", "--staged", "--", path)
-	} else {
-		result = g.runner.RunGit(repoPath, "reset", "HEAD", "--", path)
-	}
-	if !result.Success {
-		return failedOp("Failed to unstage file: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Unstaged '%s'", path))
-}
-
-// UnstageAll removes all files from the staging area.
-// Equivalent to: git restore --staged . (Git 2.23+) or git reset HEAD
-func (g *GitService) UnstageAll(repoPath string) OperationResult {
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", "--staged", ".")
-	} else {
-		result = g.runner.RunGit(repoPath, "reset", "HEAD")
-	}
-	if !result.Success {
-		return failedOp("Failed to unstage: " + getErrorMessage(result))
-	}
-	return successOp("All files unstaged")
-}
-
-// Restore reverts a file to its HEAD state, discarding working tree changes.
-// Does NOT affect staged changes - use Unstage first if needed.
-// Equivalent to: git restore <path> (Git 2.23+) or git checkout -- <path>
-func (g *GitService) Restore(repoPath string, path string) OperationResult {
-	g = g.forGitOperation()
-	if path == "" {
-		return failedOp("Path is required")
-	}
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", "--", path)
-	} else {
-		result = g.runner.RunGit(repoPath, "checkout", "--", path)
-	}
-	if !result.Success {
-		return failedOp("Failed to restore file: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Restored '%s'", path))
-}
-
-// RestoreAll reverts all tracked files to HEAD state.
-// Does NOT remove untracked files - use Clean for that.
-// Equivalent to: git restore . (Git 2.23+) or git checkout -- .
-func (g *GitService) RestoreAll(repoPath string) OperationResult {
-	g = g.forGitOperation()
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", ".")
-	} else {
-		result = g.runner.RunGit(repoPath, "checkout", "--", ".")
-	}
-	if !result.Success {
-		return failedOp("Failed to restore files: " + getErrorMessage(result))
-	}
-	return successOp("All tracked files restored")
 }
 
 // Clean removes untracked files from the working directory.
@@ -1123,26 +1006,20 @@ type GraphCommit struct {
 	Refs         []string `json:"refs"`    // Branch and tag refs pointing to this commit
 }
 
-// CommitGraphResult contains commits and branch information for graph visualization
+// CommitGraphResult contains commits for graph visualization
 type CommitGraphResult struct {
-	Commits  []GraphCommit     `json:"commits"`
-	Branches map[string]string `json:"branches"` // branch name -> commit hash
-	Tags     map[string]string `json:"tags"`     // tag name -> commit hash
-	HasError bool              `json:"hasError"`
-	Error    string            `json:"error,omitempty"`
+	Commits  []GraphCommit `json:"commits"`
+	HasError bool          `json:"hasError"`
+	Error    string        `json:"error,omitempty"`
 }
 
-// GetCommitGraph returns commits with parent references and branch/tag info for graph visualization
+// GetCommitGraph returns commits with their parents and the refs that point to them
 func (g *GitService) GetCommitGraph(repoPath string, limit int) CommitGraphResult {
 	if limit <= 0 {
 		limit = 50
 	}
 
-	result := CommitGraphResult{
-		Commits:  []GraphCommit{},
-		Branches: make(map[string]string),
-		Tags:     make(map[string]string),
-	}
+	result := CommitGraphResult{Commits: []GraphCommit{}}
 
 	// NUL delimiters keep literal pipes in commit metadata and ref names.
 	// -z with tformat also terminates each nine-field record with NUL.
@@ -1192,35 +1069,6 @@ func (g *GitService) GetCommitGraph(repoPath string, limit int) CommitGraphResul
 			Date:         parts[7],
 			RelativeDate: parts[8],
 		})
-	}
-
-	// Get branch to commit mapping
-	branchResult := g.runner.RunGit(repoPath, "branch", "-a", "--format=%(refname:short)%00%(objectname)")
-	if branchResult.Success {
-		for _, line := range strings.Split(branchResult.Stdout, "\n") {
-			if line == "" {
-				continue
-			}
-			parts := strings.SplitN(line, "\x00", 2)
-			if len(parts) == 2 {
-				branchName := strings.TrimPrefix(parts[0], "origin/")
-				result.Branches[branchName] = parts[1]
-			}
-		}
-	}
-
-	// Get tag to commit mapping
-	tagResult := g.runner.RunGit(repoPath, "tag", "--format=%(refname:short)%00%(objectname)")
-	if tagResult.Success {
-		for _, line := range strings.Split(tagResult.Stdout, "\n") {
-			if line == "" {
-				continue
-			}
-			parts := strings.SplitN(line, "\x00", 2)
-			if len(parts) == 2 {
-				result.Tags[parts[0]] = parts[1]
-			}
-		}
 	}
 
 	return result
@@ -1312,16 +1160,6 @@ func (g *GitService) GetGitVersion() (*GitVersion, error) {
 	return &GitVersion{Major: major, Minor: minor, Patch: patch}, nil
 }
 
-// SupportsRestore returns true if git version supports 'git restore' (2.23+)
-func (g *GitService) SupportsRestore() bool {
-	version, err := g.GetGitVersion()
-	if err != nil {
-		return false
-	}
-	// git restore was introduced in Git 2.23
-	return version.Major > 2 || (version.Major == 2 && version.Minor >= 23)
-}
-
 // RawDiffResult contains raw unified diff text for react-diff-view parsing
 type RawDiffResult struct {
 	Path      string `json:"path"`
@@ -1398,39 +1236,7 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 		return result
 	}
 
-	// Check for binary file
-	if strings.Contains(diffResult.Stdout, "Binary files") || strings.Contains(diffResult.Stdout, "GIT binary patch") {
-		result.Binary = true
-		return result
-	}
-
-	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.recoverRawViewerLFS(repoPath, head, "", result) {
-			retryResult := g.runner.viewerPatch(repoPath, diffArgs...)
-			if len(retryResult.Stdout) > maxViewerBytes {
-				result.HasError, result.Error = true, errViewerTooLarge.Error()
-				return result
-			}
-			if retryResult.Success || retryResult.ExitCode == 1 {
-
-				if !containsLFSPointerDiff(retryResult.Stdout) {
-					if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
-						result.Binary = true
-						return result
-					}
-					result.RawDiff = retryResult.Stdout
-					return result
-				}
-			}
-		}
-
-		result.HasError = true
-		result.Error = g.lfsContentUnavailableError(repoPath, filePath)
-		return result
-	}
-
-	result.RawDiff = diffResult.Stdout
-	return result
+	return g.finishRawDiff(repoPath, head, "", diffArgs, diffResult.Stdout, result)
 }
 
 // DiffCommitFileRaw returns the raw unified diff text for a specific file in a commit
@@ -1489,38 +1295,7 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 		return result
 	}
 
-	// Check for binary file
-	if strings.Contains(diffResult.Stdout, "Binary files") || strings.Contains(diffResult.Stdout, "GIT binary patch") {
-		result.Binary = true
-		return result
-	}
-
-	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.recoverRawViewerLFS(repoPath, previous, oid, result) {
-			retryResult := g.runner.viewerPatch(repoPath, args...)
-			if len(retryResult.Stdout) > maxViewerBytes {
-				result.HasError, result.Error = true, errViewerTooLarge.Error()
-				return result
-			}
-			if retryResult.Success {
-				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
-					result.Binary = true
-					return result
-				}
-				if !containsLFSPointerDiff(retryResult.Stdout) {
-					result.RawDiff = retryResult.Stdout
-					return result
-				}
-			}
-		}
-
-		result.HasError = true
-		result.Error = g.lfsContentUnavailableError(repoPath, filePath)
-		return result
-	}
-
-	result.RawDiff = diffResult.Stdout
-	return result
+	return g.finishRawDiff(repoPath, previous, oid, args, diffResult.Stdout, result)
 }
 
 func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string, sourceBranch string, filePath string) RawDiffResult {
@@ -1591,38 +1366,40 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 		return result
 	}
 
-	if strings.Contains(diffResult.Stdout, "Binary files") || strings.Contains(diffResult.Stdout, "GIT binary patch") {
-		result.Binary = true
-		return result
-	}
+	return g.finishRawDiff(repoPath, target, source, args, diffResult.Stdout, result)
+}
 
-	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.recoverRawViewerLFS(repoPath, target, source, result) {
-			retryResult := g.runner.viewerPatch(repoPath, args...)
-			if len(retryResult.Stdout) > maxViewerBytes {
-				result.HasError, result.Error = true, errViewerTooLarge.Error()
-				return result
-			}
-			if retryResult.Success || retryResult.ExitCode == 1 {
-				if !containsLFSPointerDiff(retryResult.Stdout) &&
-					!strings.Contains(retryResult.Stdout, "Binary files") &&
-					!strings.Contains(retryResult.Stdout, "GIT binary patch") {
-					result.RawDiff = retryResult.Stdout
-					return result
-				}
-				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
-					result.Binary = true
-					return result
-				}
-			}
+// finishRawDiff puts the patch of one file into the result. If the patch shows
+// Git LFS pointers, it gets the contents and makes the patch again.
+func (g *GitService) finishRawDiff(repoPath, old, current string, args []string, patch string, result RawDiffResult) RawDiffResult {
+	if containsLFSPointerDiff(patch) {
+		var retry CommandResult
+		if g.recoverRawViewerLFS(repoPath, old, current, result) {
+			retry = g.runner.viewerPatch(repoPath, args...)
 		}
-		result.HasError = true
-		result.Error = g.lfsContentUnavailableError(repoPath, filePath)
-		return result
+		tooLarge := len(retry.Stdout) > maxViewerBytes
+		if !tooLarge && (!retry.Success || containsLFSPointerDiff(retry.Stdout)) {
+			result.HasError, result.Error = true, g.lfsContentUnavailableError(repoPath, result.Path)
+			return result
+		}
+		patch = retry.Stdout
 	}
-
-	result.RawDiff = diffResult.Stdout
+	switch {
+	case len(patch) > maxViewerBytes:
+		result.HasError, result.Error = true, errViewerTooLarge.Error()
+	case isBinaryPatch(patch):
+		result.Binary = true
+	default:
+		result.RawDiff = patch
+	}
 	return result
+}
+
+// isBinaryPatch looks for the lines that Git writes in place of a text patch.
+// The lines of the file itself start with a space, "+" or "-".
+func isBinaryPatch(patch string) bool {
+	patch = "\n" + patch
+	return strings.Contains(patch, "\nBinary files ") || strings.Contains(patch, "\nGIT binary patch\n")
 }
 
 func (g *GitService) resolveMergeReviewDiffRef(repoPath string, ref string) (string, error) {
@@ -1903,44 +1680,24 @@ func (g *GitService) tryFetchLFSForFile(repoPath string, filePath string, refs .
 	// Normalise the path for the --include glob (forward slashes, no leading ./).
 	includePath := filepath.ToSlash(strings.TrimPrefix(filePath, "./"))
 	hadSuccess := false
-
-	refCandidates := make([]string, 0, len(refs)*4)
-	seenRefs := map[string]struct{}{}
-	addRefCandidate := func(ref string) {
-		ref = strings.TrimSpace(ref)
-		if ref == "" {
-			return
-		}
-		if _, ok := seenRefs[ref]; ok {
-			return
-		}
-		seenRefs[ref] = struct{}{}
-		refCandidates = append(refCandidates, ref)
-	}
-
 	for _, ref := range refs {
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
 			continue
 		}
-
-		addRefCandidate(ref)
-
-		if strings.HasPrefix(ref, "origin/") {
-			addRefCandidate(strings.TrimPrefix(ref, "origin/"))
+		candidates := []string{ref}
+		if branch, ok := strings.CutPrefix(ref, "origin/"); ok {
+			candidates = append(candidates, branch)
 		}
-
-		if !strings.HasPrefix(ref, "refs/") {
-			addRefCandidate("refs/heads/" + ref)
-			addRefCandidate("refs/remotes/origin/" + ref)
+		// No branch can have the name of a complete commit hash.
+		if !strings.HasPrefix(ref, "refs/") && !historyObjectID(ref) {
+			candidates = append(candidates, "refs/heads/"+ref, "refs/remotes/origin/"+ref)
 		}
-	}
-
-	for _, ref := range refCandidates {
-		args := []string{"lfs", "fetch", "--include=" + includePath, remote, ref}
-		result := g.runner.RunGit(repoPath, args...)
-		if result.Success {
-			hadSuccess = true
+		for _, candidate := range candidates {
+			if g.runner.RunGit(repoPath, "lfs", "fetch", "--include="+includePath, remote, candidate).Success {
+				hadSuccess = true
+				break
+			}
 		}
 	}
 
@@ -2068,17 +1825,23 @@ func (g *GitService) Branches(repoPath string) BranchList {
 	done := LogMethod("GitService.Branches", map[string]interface{}{"repoPath": repoPath})
 	defer func() { done(nil, nil) }()
 	result := BranchList{Local: []BranchInfo{}, Remote: []BranchInfo{}}
-	current := g.runner.RunGit(repoPath, "branch", "--show-current")
+	var current, refs CommandResult
+	var reads sync.WaitGroup
+	reads.Go(func() { current = g.runner.RunGit(repoPath, "branch", "--show-current") })
+	reads.Go(func() {
+		refs = g.runner.RunGit(repoPath, "for-each-ref",
+			"--format=%(refname)%00%(upstream:short)%00%(committerdate:unix)%00%(symref)", "refs/heads", "refs/remotes")
+	})
+	reads.Wait()
 	if current.Success {
 		result.Current = trimOutput(current.Stdout)
 	}
-	refs := g.runner.RunGit(repoPath, "for-each-ref",
-		"--format=%(refname)%00%(upstream:short)%00%(committerdate:unix)%00%(symref)", "refs/heads", "refs/remotes")
 	if !refs.Success {
 		result.HasError = true
 		result.Error = "Failed to get branches: " + refs.Stderr
 		return result
 	}
+	var configured map[string]string // Read once, and only if a branch needs it.
 	for _, line := range strings.Split(refs.Stdout, "\n") {
 		fields := strings.Split(line, "\x00")
 		if len(fields) != 4 || fields[3] != "" {
@@ -2094,7 +1857,10 @@ func (g *GitService) Branches(repoPath string) BranchList {
 		}
 		branch := BranchInfo{Name: name, IsCurrent: name == result.Current, Upstream: fields[1]}
 		if branch.Upstream == "" {
-			branch.Upstream, _ = configuredBranchUpstream(g.runner, repoPath, name)
+			if configured == nil {
+				configured = configuredUpstreams(g.runner, repoPath)
+			}
+			branch.Upstream = configured[name]
 		}
 		branch.LastUpdatedUnix, _ = strconv.ParseInt(fields[2], 10, 64)
 		result.Local = append(result.Local, branch)
@@ -2300,8 +2066,10 @@ func (g *GitService) ResetHardHead(repoPath string, confirm bool) OperationResul
 		return failedOp("Failed to rewind: " + resetResult.Error)
 	}
 
-	// Clean untracked files using primitive (ignore failure - may have nothing to clean)
-	g.Clean(repoPath)
+	// Clean succeeds when there is nothing to remove.
+	if !g.Clean(repoPath).Success {
+		return failedOp("Your changes were discarded, but some new files could not be removed. Close them in other programs and try again.")
+	}
 
 	return successOp("Rewound to last snapshot. All uncommitted changes have been discarded.")
 }
@@ -2343,53 +2111,9 @@ func (g *GitService) ResetSoftHead(repoPath string, n int, confirm bool) Operati
 	return successOp(fmt.Sprintf("Undid last %d %s. Your changes are still staged.", n, plural))
 }
 
-// DiscardAll discards all uncommitted changes in the working directory.
-// This includes modified files, staged changes, and untracked files.
+// DiscardFile returns one file to its last saved version. It removes a file
+// that has no saved version, whether or not Git tracks it.
 // Requires confirm=true as a safety measure for destructive operations.
-// This is a composite operation that combines UnstageAll() + RestoreAll() + Clean().
-// For finer control, use those methods separately.
-func (g *GitService) DiscardAll(repoPath string, confirm bool) OperationResult {
-	g, finishWrite, guardErr := g.reserveProject(repoPath)
-	if guardErr != nil {
-		return failedOp(guardErr.Error())
-	}
-	defer finishWrite()
-
-	defer g.publishRepoMutation(repoPath, RepoMutationOther)
-	done := LogMethod("GitService.DiscardAll", map[string]interface{}{"repoPath": repoPath, "confirm": confirm})
-	defer func() { done(nil, nil) }()
-	if err := requireConfirmation(confirm); err != nil {
-		return failedOp(err.Error())
-	}
-
-	hasChanges, err := g.HasChanges(repoPath)
-	if err != nil {
-		return failedOp("Failed to check status: " + err.Error())
-	}
-	if !hasChanges {
-		return failedOp("No changes to discard")
-	}
-
-	// First unstage any staged changes
-	g.UnstageAll(repoPath) // Ignore error - may have nothing staged
-
-	// Restore tracked files to HEAD state using primitive
-	restoreResult := g.RestoreAll(repoPath)
-	if !restoreResult.Success {
-		return failedOp("Failed to discard changes: " + restoreResult.Error)
-	}
-
-	// Clean untracked files using primitive (ignore failure - may have nothing to clean)
-	g.Clean(repoPath)
-
-	return successOp("All changes have been discarded")
-}
-
-// DiscardFile discards changes to a specific file.
-// For untracked files, the file is deleted. For tracked files, changes are reverted to HEAD.
-// Requires confirm=true as a safety measure for destructive operations.
-// This is a composite operation that combines Unstage() + Restore() or file deletion.
-// For finer control, use those methods separately.
 func (g *GitService) DiscardFile(repoPath string, filePath string, confirm bool) OperationResult {
 	g, finishWrite, guardErr := g.reserveProject(repoPath)
 	if guardErr != nil {
@@ -2408,31 +2132,38 @@ func (g *GitService) DiscardFile(repoPath string, filePath string, confirm bool)
 		return failedOp("File path is required")
 	}
 
-	// Check if file has changes
-	statusResult := g.runner.RunGit(repoPath, "status", "--porcelain", "--", filePath)
-	if !statusResult.Success || trimOutput(statusResult.Stdout) == "" {
+	// Git reads a file name as a pattern unless it is told not to. The pattern
+	// "a[1].txt" also matches "a1.txt", and a discard cannot be undone.
+	run := func(args ...string) CommandResult {
+		return g.runner.RunGit(repoPath, append([]string{"--literal-pathspecs"}, args...)...)
+	}
+	status := run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", filePath)
+	if !status.Success {
+		return failedOp("The file could not be checked. Refresh the project and try again.")
+	}
+	if status.Stdout == "" {
 		return failedOp("File has no changes to discard")
 	}
 
-	// Handle untracked files by deleting them
-	if len(statusResult.Stdout) >= 2 && statusResult.Stdout[:2] == "??" {
-		fullPath := filepath.Join(repoPath, filePath)
-		if err := os.Remove(fullPath); err != nil {
-			return failedOp("Failed to remove untracked file: " + err.Error())
+	if strings.HasPrefix(status.Stdout, "??") {
+		if err := os.Remove(filepath.Join(repoPath, filePath)); err != nil {
+			return failedOp(discardFileError)
 		}
-		return successOp(fmt.Sprintf("Removed untracked file '%s'", filePath))
+		return successOp(fmt.Sprintf("Removed new file '%s'", filePath))
 	}
-
-	// For tracked files: first unstage if staged, then restore
-	g.Unstage(repoPath, filePath) // Ignore error - may not be staged
-
-	restoreResult := g.Restore(repoPath, filePath)
-	if !restoreResult.Success {
-		return failedOp("Failed to discard changes: " + restoreResult.Error)
+	if saved := run("ls-tree", "-z", "HEAD", "--", filePath); saved.Success && saved.Stdout != "" {
+		if !run("restore", "--source=HEAD", "--staged", "--worktree", "--", filePath).Success {
+			return failedOp(discardFileError)
+		}
+		return successOp(fmt.Sprintf("Discarded changes to '%s'", filePath))
 	}
-
-	return successOp(fmt.Sprintf("Discarded changes to '%s'", filePath))
+	if !run("rm", "--quiet", "--force", "--", filePath).Success {
+		return failedOp(discardFileError)
+	}
+	return successOp(fmt.Sprintf("Removed new file '%s'", filePath))
 }
+
+const discardFileError = "The changes to this file could not be discarded. Close the file in other programs and try again."
 
 // ============================================================================
 // v2 Additions - Stash Operations

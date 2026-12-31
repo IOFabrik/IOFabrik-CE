@@ -17,6 +17,11 @@ The resolver checks each tool in this order:
    Programs and Scoop's `apps/<tool>/current` directory.
 5. The bare command name, so command execution can make a final `PATH` lookup.
 
+On Windows, `cmd\git.exe` and `bin\git.exe` are launchers that start the real Git as
+a second process. The resolver returns the real one, for example
+`mingw64\bin\git.exe`, when it exists. `CommandRunner` extends `PATH` as the launcher
+does.
+
 Windows uses managed tools instead of app-bundle resources. Linux uses the
 system `PATH` and bare-name fallback.
 

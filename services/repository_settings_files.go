@@ -141,10 +141,15 @@ func withProjectSettings(repoPath, message string, apply func(repo, dir *os.Root
 	return successOp(message)
 }
 
-func writePersonalConfigAtomic(dir *os.Root, data []byte, replace func(string, string) error) error {
+// writeSettingsFileAtomic replaces a file in the project's settings folder in one
+// step. The mode applies to a new file. An existing file keeps its own.
+func writeSettingsFileAtomic(dir *os.Root, name string, mode os.FileMode, data []byte, replace func(string, string) error) error {
 	// Reject an existing link even though rename would replace the link itself.
-	existing, err := openSettingsFile(dir, personalConfigFile, os.O_RDONLY)
+	existing, err := openSettingsFile(dir, name, os.O_RDONLY)
 	if err == nil {
+		if info, statErr := existing.Stat(); statErr == nil {
+			mode = info.Mode().Perm()
+		}
 		existing.Close()
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -155,13 +160,16 @@ func writePersonalConfigAtomic(dir *os.Root, data []byte, replace func(string, s
 		return err
 	}
 	if _, err = file.Write(data); err == nil {
+		err = file.Chmod(mode)
+	}
+	if err == nil {
 		err = file.Sync()
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
 	if err == nil {
-		err = replace(temp, personalConfigFile)
+		err = replace(temp, name)
 	}
 	if err != nil {
 		dir.Remove(temp)

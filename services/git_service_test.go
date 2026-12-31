@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -806,21 +807,6 @@ func TestGetGitVersion(t *testing.T) {
 	t.Logf("Git version: %d.%d.%d", version.Major, version.Minor, version.Patch)
 }
 
-func TestSupportsRestore(t *testing.T) {
-	svc := NewGitService()
-	supportsRestore := svc.SupportsRestore()
-
-	version, err := svc.GetGitVersion()
-	if err != nil {
-		t.Skipf("Git not available: %v", err)
-	}
-
-	expected := version.Major > 2 || (version.Major == 2 && version.Minor >= 23)
-	if supportsRestore != expected {
-		t.Errorf("SupportsRestore() = %v, expected %v for git %d.%d", supportsRestore, expected, version.Major, version.Minor)
-	}
-}
-
 func TestShowCommit_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
@@ -1118,6 +1104,96 @@ func TestBranchesUsesTrackingMetadata(t *testing.T) {
 			t.Fatal(branch)
 		}
 	}
+}
+
+// A branch list reads the recorded upstreams once, however many branches lack a tracking ref.
+func TestBranchesReadsRecordedUpstreamsOnce(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	want := map[string]string{"release": "company/release", "plain": "", "work.remote": "company/feature/pump", "Work": "company/upper", "no-merge": ""}
+	for name := range want {
+		if name != "release" {
+			runGitCmd(t, f.local, "branch", "--no-track", name)
+		}
+	}
+	runGitCmd(t, f.local, "config", "branch.work.remote.remote", "company")
+	runGitCmd(t, f.local, "config", "branch.work.remote.merge", "refs/heads/feature/pump")
+	runGitCmd(t, f.local, "config", "branch.Work.remote", "company")
+	runGitCmd(t, f.local, "config", "branch.Work.merge", "refs/heads/upper")
+	runGitCmd(t, f.local, "config", "branch.no-merge.remote", "company")
+
+	got := map[string]string{}
+	for _, branch := range NewGitService().Branches(f.local).Local {
+		got[branch.Name] = branch.Upstream
+		single, _ := configuredBranchUpstream(NewCommandRunner(), f.local, branch.Name)
+		if single != branch.Upstream {
+			t.Errorf("%s: one branch gives %q, the list gives %q", branch.Name, single, branch.Upstream)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("upstreams = %v, want %v", got, want)
+	}
+}
+
+func TestStatusReadsTheBranchState(t *testing.T) {
+	type state struct {
+		branch                     string
+		hasUpstream                bool
+		ahead, behind, unpublished int
+	}
+	check := func(t *testing.T, repo string, want state) {
+		t.Helper()
+		status := NewGitService().Status(repo)
+		if got := (state{status.Branch, status.HasUpstream, status.Ahead, status.Behind, status.TotalLocalCommits}); status.HasError || got != want {
+			t.Fatalf("status = %+v (%s), want %+v", got, status.Error, want)
+		}
+	}
+	diverged := func(t *testing.T) defaultSyncFixture {
+		f := newDefaultSyncFixture(t, true)
+		f.createConflict(t)
+		commitFileAt(t, f.local, "more.txt", "more\n", "second local change")
+		runGitCmd(t, f.local, "fetch", "company")
+		return f
+	}
+	t.Run("ahead and behind", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "config", "status.aheadBehind", "false")
+		check(t, f.local, state{branch: "release", hasUpstream: true, ahead: 2, behind: 1})
+	})
+	t.Run("upstream outside the fetch mapping", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+		check(t, f.local, state{branch: "release", hasUpstream: true, ahead: 2, behind: 1})
+	})
+	t.Run("upstream deleted", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "update-ref", "-d", "refs/remotes/company/release")
+		check(t, f.local, state{branch: "release", hasUpstream: true})
+	})
+	t.Run("branch without an upstream", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "checkout", "-b", "feature/pump")
+		check(t, f.local, state{branch: "feature/pump", unpublished: 2})
+	})
+	t.Run("detached", func(t *testing.T) {
+		f := diverged(t)
+		runGitCmd(t, f.local, "checkout", "--detach")
+		check(t, f.local, state{unpublished: 2})
+	})
+	t.Run("local upstream without a remote", func(t *testing.T) {
+		repo := createTestRepo(t)
+		defer cleanupTestRepo(t, repo)
+		commitFileAt(t, repo, "a.txt", "a", "first")
+		runGitCmd(t, repo, "branch", "-M", "main")
+		runGitCmd(t, repo, "checkout", "-b", "work", "--track", "main")
+		check(t, repo, state{branch: "work", unpublished: 1})
+	})
+	t.Run("before the first save", func(t *testing.T) {
+		repo := createTestRepo(t)
+		defer cleanupTestRepo(t, repo)
+		runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
+		check(t, repo, state{branch: "main"})
+	})
 }
 
 func TestBranches_Success(t *testing.T) {
@@ -1635,101 +1711,6 @@ func TestResetSoftHead_NotEnoughCommits(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "Not enough commits") {
 		t.Errorf("Expected error about not enough commits, got: %s", result.Error)
-	}
-}
-
-func TestDiscardAll_Success(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create and commit a file
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("original"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Modify the file and add an untracked file
-	if err := os.WriteFile(testFile, []byte("modified"), 0644); err != nil {
-		t.Fatalf("Failed to modify test file: %v", err)
-	}
-	newFile := filepath.Join(repoPath, "new.txt")
-	if err := os.WriteFile(newFile, []byte("new content"), 0644); err != nil {
-		t.Fatalf("Failed to create new file: %v", err)
-	}
-
-	// Verify changes exist
-	status := svc.Status(repoPath)
-	if !status.HasChanges {
-		t.Fatal("Expected changes before discard")
-	}
-
-	// Discard all with confirmation
-	result := svc.DiscardAll(repoPath, true)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-
-	// Verify no changes
-	newStatus := svc.Status(repoPath)
-	if newStatus.HasChanges {
-		t.Errorf("Expected no changes after discard, got %d files", len(newStatus.ChangedFiles))
-	}
-
-	// Verify file content is restored
-	content, _ := os.ReadFile(testFile)
-	if string(content) != "original" {
-		t.Errorf("Expected 'original', got '%s'", string(content))
-	}
-}
-
-func TestDiscardAll_WithoutConfirmation(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create changes
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-
-	// Try to discard without confirmation
-	result := svc.DiscardAll(repoPath, false)
-
-	if result.Success {
-		t.Error("Expected failure without confirmation")
-	}
-	if !strings.Contains(result.Error, "requires confirmation") {
-		t.Errorf("Expected error about confirmation, got: %s", result.Error)
-	}
-}
-
-func TestDiscardAll_NoChanges(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Try to discard when there are no changes
-	result := svc.DiscardAll(repoPath, true)
-
-	if result.Success {
-		t.Error("Expected failure when no changes to discard")
-	}
-	if !strings.Contains(result.Error, "No changes to discard") {
-		t.Errorf("Expected error about no changes, got: %s", result.Error)
 	}
 }
 

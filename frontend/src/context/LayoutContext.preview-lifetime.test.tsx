@@ -5,7 +5,7 @@ import type { ExplorerTab } from '../shared/constants';
 import { LayoutProvider, useLayout } from './LayoutContext';
 
 vi.mock('../../bindings/iofabrik/services/settingsservice', () => ({
-  GetAppSettings: vi.fn(async () => ({ onboardingStatus: 'paused' })), SaveAppSettings: vi.fn(),
+  GetAppSettings: vi.fn(async () => ({ onboardingStatus: 'paused' })), UpdateAppSettings: vi.fn(),
 }));
 vi.mock('../shared/hooks/useWindowSize', () => ({ useWindowSize: () => ({ shouldCollapseSidebar: () => false }) }));
 let layout: ReturnType<typeof useLayout>;

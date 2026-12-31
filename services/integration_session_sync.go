@@ -154,11 +154,12 @@ func (s *IntegrationSessionService) syncProject(repo, revision string, confirmed
 			return SyncResult{Outcome: syncOutcomeNeedsDecisions, Message: s.snapshot(session).Message}
 		}
 	}
+	updated := session.FeatureOIDAfterMerge != target.sourceOID
 	result := s.shareLocked(session, run)
 	if !result.Success {
-		return failedSync(result.Error)
+		return SyncResult{Outcome: syncOutcomeFailed, Message: result.Error, Error: result.Error, Updated: updated}
 	}
-	return SyncResult{Success: true, Outcome: syncOutcomeSynced, Message: result.Message}
+	return SyncResult{Success: true, Outcome: syncOutcomeSynced, Message: result.Message, Updated: updated}
 }
 
 func mergeOptionsKey(ref string) string {

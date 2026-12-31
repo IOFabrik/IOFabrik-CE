@@ -3,9 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ImageDiffViewer from './ImageDiffViewer';
 
 const { load, compare } = vi.hoisted(() => ({ load: vi.fn(), compare: vi.fn() }));
-vi.mock('./diff-side-loaders', () => ({
+vi.mock('./diff-side-loaders', async importOriginal => ({
+  ...await importOriginal<typeof import('./diff-side-loaders')>(),
   loadBinarySide: load,
-  serializeDiffSide: (side: { ref: string; path: string }) => side.ref + ':' + side.path,
 }));
 vi.mock('./pdf-diff-utils', () => ({ comparePages: compare }));
 
@@ -61,7 +61,7 @@ function dragTo(container: HTMLElement, percent: number) {
 it.each([10, 50, 90])('shows only the old image left of the slider and only the new image right of it at %s percent', async position => {
   const side = (ref: string) => ({ kind: 'ref', ref, path: 'panel.png' }) as const;
   const { container } = render(
-    <ImageDiffViewer repoPath="/repo" filePath="panel.png" oldSide={side('a')} newSide={side('b')} cacheContents={false} />,
+    <ImageDiffViewer repoPath="/repo" filePath="panel.png" oldSide={side('a')} newSide={side('b')} />,
   );
   await screen.findByAltText('Before');
 
