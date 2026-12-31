@@ -41,6 +41,8 @@ func fileInUse(string) bool { return false }
 
 func setPreviewHidden(string) error { return nil }
 
+func platformPreviewSDKPackageDirectory() string { return "" }
+
 func previewPlatformReady() error    { return fmt.Errorf("Windows x64 is required") }
 func previewLockBusy(err error) bool { return errors.Is(err, unix.EWOULDBLOCK) }
 

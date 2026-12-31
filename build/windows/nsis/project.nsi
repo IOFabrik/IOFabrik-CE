@@ -54,6 +54,19 @@ Unicode true
 !if ! /FileExists "${IOFABRIK_TOOLS_DIR}\manifest.json"
     !error "Missing tool provenance manifest"
 !endif
+!if "${ARCH}" == "amd64"
+    !define LDSDK_DIR "${IOFABRIK_TOOLS_DIR}\ldsdk\${IOFABRIK_LDSDK_VERSION}"
+    !if ! /FileExists "${LDSDK_DIR}\LDSDK.Helper.exe"
+        !error "Missing LDSDK Helper"
+    !endif
+    # These files belong to Rockwell. The app copies them from the user's SDK.
+    !if /FileExists "${LDSDK_DIR}\FtspAdapter.exe"
+        !error "FtspAdapter.exe must not be shipped"
+    !endif
+    !if /FileExists "${LDSDK_DIR}\RockwellAutomation.LogixDesigner.LogixProject.CSClient.dll"
+        !error "The Logix Designer SDK client must not be shipped"
+    !endif
+!endif
 
 # Keep numeric installer metadata and Installed Apps aligned with the release.
 # The configuration may use a leading v; Windows version resources require numbers.
@@ -131,6 +144,7 @@ Section
     File /oname=License.txt "..\..\..\LICENSE"
 
     # Replace managed tools as a complete distribution, removing obsolete helpers.
+    # The app adds the Rockwell files of LDSDK Helper again at the next request.
     # Never touch system Git installations or their shared user configuration.
     RMDir /r "$LOCALAPPDATA\IOFabrik\tools\bin"
     SetOutPath "$LOCALAPPDATA\IOFabrik\tools\bin"

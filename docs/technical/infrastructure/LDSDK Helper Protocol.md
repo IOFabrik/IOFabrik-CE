@@ -14,14 +14,15 @@ Only **Generate preview** and **Rebuild ACD** invoke the helper. On Windows x64,
 the app validates the result. A preview is published as a sibling
 `<stem>.preview` folder. A rebuilt ACD waits in app storage until the engineer
 confirms it. Save and other Git operations do not invoke the helper or require
-valid previews. Installer
-redistribution remains a separate release prerequisite.
+valid previews.
 
 ## Invocation and storage
 
-The app resolves the pinned, checksum-verified managed helper, or uses the
-complete `helper` directory beside the executable. It launches the helper
-through `CommandRunner`:
+The app uses the managed helper in
+`%LOCALAPPDATA%\IOFabrik\tools\bin\ldsdk\<helper version>`. If that folder does not
+exist, it uses the `helper` folder beside the executable. It adds the
+[files from the user's SDK](#runtime-and-packaging-boundary), checks every pinned
+file, and launches the helper through `CommandRunner`:
 
 ```text
 LDSDK.Helper.exe --request <absolute request.json path>
@@ -274,22 +275,39 @@ do not gate Git operations.
 
 ## Runtime and packaging boundary
 
-The development helper targets .NET 10. It pins
-`RockwellAutomation.LogixDesigner.CSClient` to `2.1.974`. Its published
-directory includes the client package's `FtspAdapter.exe`, managed dependencies
-and license notices. A framework-dependent build requires a compatible installed .NET runtime.
+The helper targets .NET 10 and requires the .NET 10 x64 runtime. It pins
+`RockwellAutomation.LogixDesigner.CSClient` to `2.1.974`.
 
-These pins identify the tested development combination. They do not establish
-support for every SDK or Studio version. SDK-client redistribution permission
-and a complete installer payload remain release prerequisites. This contract
-does not add a helper payload to the app installer.
+`services/preview-helper-manifest.json` lists every file of the published helper.
+The Windows x64 installer delivers all of them except two, which belong to
+Rockwell and must not be shipped with IOFabrik:
+
+- `FtspAdapter.exe`
+- `RockwellAutomation.LogixDesigner.LogixProject.CSClient.dll`
+
+Logix Designer SDK 2.01 installs both files on the user's computer, inside
+`RockwellAutomation.LogixDesigner.CSClient.2.1.974.nupkg` in
+`Studio 5000\Logix Designer SDK\dotnet` of the Public Documents folder. When a user
+generates a preview or rebuilds an ACD, the app copies the files that are missing
+or different from that package into the helper folder. It copies a file only if
+its SHA-256 matches the pin. An installation replaces the managed tools folder,
+so the app copies the files again at the next request.
+
+| State | Result |
+| --- | --- |
+| The SDK package is missing, or its files do not match the pin | The app asks the user to install Logix Designer SDK 2.01. |
+| Another helper file is missing or changed | The app asks the user to run the IOFabrik installer again. |
+
+These pins identify the tested combination. They do not establish support for
+every SDK or Studio version. An SDK that installs another version of the client
+package cannot generate previews.
 
 ## Opt-in Windows integration check
 
 `TestPreviewWindowsSDKIntegration` exercises the real SDK through the app service.
 Set `LDSDK_TEST_SOURCE` to an approved offline ACD fixture and
-`LDSDK_TEST_HELPER_DIR` to the complete pinned helper directory, then run on
-Windows:
+`LDSDK_TEST_HELPER_DIR` to a pinned helper directory, then run on Windows. The
+test adds the files from the installed SDK if they are missing.
 
 ```sh
 go test ./services -run '^TestPreviewWindowsSDKIntegration$' -v -timeout 10m

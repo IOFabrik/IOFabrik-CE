@@ -20,7 +20,7 @@ func windowsSDKService(t *testing.T) (*PreviewGenerationService, string) {
 	if source == "" || helper == "" {
 		t.Skip("set LDSDK_TEST_SOURCE and LDSDK_TEST_HELPER_DIR for real Windows SDK testing")
 	}
-	if err := verifyPreviewHelper(helper); err != nil {
+	if err := preparePreviewHelper(helper); err != nil {
 		t.Fatal(err)
 	}
 	SetLDSDKLicenseProvider(func() bool { return true })

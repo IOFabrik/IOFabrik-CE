@@ -1,11 +1,16 @@
 {
   "version": "0.4.0",
   "commit": "7bfbd26df6addcf0847ae6f928f4d44b65721747",
+  "sdk": {
+    "version": "2.01",
+    "package": "RockwellAutomation.LogixDesigner.CSClient.2.1.974.nupkg"
+  },
   "files": [
     {
       "path": "FtspAdapter.exe",
       "bytes": 851792,
-      "sha256": "5d715c73119390eac0725228b0cef165565172040001cce362fadc89efbb449a"
+      "sha256": "5d715c73119390eac0725228b0cef165565172040001cce362fadc89efbb449a",
+      "sdkPath": "FtspAdapter/FtspAdapter.exe"
     },
     {
       "path": "Google.Protobuf.dll",
@@ -130,7 +135,8 @@
     {
       "path": "RockwellAutomation.LogixDesigner.LogixProject.CSClient.dll",
       "bytes": 905512,
-      "sha256": "77eb45515535f40cf26d9fdf9f08ce4ef9c5a7e6d82fecdc08a3e72d6ef8e846"
+      "sha256": "77eb45515535f40cf26d9fdf9f08ce4ef9c5a7e6d82fecdc08a3e72d6ef8e846",
+      "sdkPath": "lib/net8.0/RockwellAutomation.LogixDesigner.LogixProject.CSClient.dll"
     },
     {
       "path": "YamlDotNet.dll",

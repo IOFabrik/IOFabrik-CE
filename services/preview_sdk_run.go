@@ -94,8 +94,12 @@ func (s *PreviewGenerationService) runSDK(task sdkTask, operationID, source stri
 		return result, nil, message, err
 	}
 	helper, err := s.resolveHelper()
+	var sdk *previewSDKFilesError
+	if errors.As(err, &sdk) {
+		return failed("Cannot find the Logix Designer SDK files that IOFabrik needs. Install Logix Designer SDK "+sdk.version+", then try again.", err)
+	}
 	if err != nil {
-		return failed("The preview tools are missing or changed. Reinstall the complete app build, including its helper folder, then try again.", err)
+		return failed("The preview tools are missing or changed. Run the IOFabrik installer again, then try again.", err)
 	}
 	if err := s.recoverSDKWork(); err != nil {
 		if previewLockBusy(err) {

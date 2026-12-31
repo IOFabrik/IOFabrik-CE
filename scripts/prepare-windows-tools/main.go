@@ -74,32 +74,25 @@ func prepare(arch, output string, offline bool) error {
 		if err := extractArchive(archive, raw); err != nil {
 			return err
 		}
-		var exe string
+		var root string
 		err := filepath.WalkDir(raw, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if !d.IsDir() && filepath.Base(path) == filepath.Base(a.Executable) {
-				// Git may include several helpers named git.exe; only its cmd entry is portable.
-				if a.Tool == "git" && filepath.Base(filepath.Dir(path)) != "cmd" {
-					return nil
-				}
-				if exe != "" {
+			// Git may include several helpers named git.exe; only its cmd entry is portable.
+			if folder, found := strings.CutSuffix(filepath.ToSlash(path), "/"+a.Executable); found && !d.IsDir() {
+				if root != "" {
 					return fmt.Errorf("multiple entry executables for %s", a.Tool)
 				}
-				exe = path
+				root = filepath.FromSlash(folder)
 			}
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		if exe == "" {
+		if root == "" {
 			return fmt.Errorf("%s missing from %s", a.Executable, a.URL)
-		}
-		root := filepath.Dir(exe)
-		if a.Tool == "git" {
-			root = filepath.Dir(root)
 		}
 		dest := filepath.Join(stage, a.Tool)
 		if err := os.Rename(root, dest); err != nil {
@@ -112,7 +105,20 @@ func prepare(arch, output string, offline bool) error {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(stage, "bundle.nsh"), []byte(fmt.Sprintf("!define IOFABRIK_TOOLS_ARCH %q\n", arch)), 0644); err != nil {
+	bundle := fmt.Sprintf("!define IOFABRIK_TOOLS_ARCH %q\n", arch)
+	// Conversion requires Windows x64, so the ARM64 package has no helper.
+	if arch == "amd64" {
+		pin, err := os.ReadFile(helperPinPath)
+		if err != nil {
+			return err
+		}
+		version, err := checkHelper(filepath.Join(stage, "ldsdk"), pin)
+		if err != nil {
+			return err
+		}
+		bundle += fmt.Sprintf("!define IOFABRIK_LDSDK_VERSION %q\n", version)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "bundle.nsh"), []byte(bundle), 0644); err != nil {
 		return err
 	}
 	// Keep the archive hashes and source URLs with the installed tools for diagnostics.
@@ -247,6 +253,57 @@ func validatePE(path, arch string) error {
 		return fmt.Errorf("wrong executable architecture: %s", path)
 	}
 	return nil
+}
+
+// helperPinPath is the pin that the app enforces before it starts the helper.
+const helperPinPath = "services/preview-helper-manifest.json"
+
+// checkHelper requires exactly the pinned helper files and their licenses. Pinned
+// files with an sdkPath belong to Rockwell and must not be shipped. The app
+// copies them from the user's Logix Designer SDK.
+func checkHelper(root string, pin []byte) (version string, err error) {
+	var pinned struct {
+		Version string `json:"version"`
+		Files   []struct {
+			Path    string `json:"path"`
+			SHA256  string `json:"sha256"`
+			SDKPath string `json:"sdkPath"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(pin, &pinned); err != nil {
+		return "", err
+	}
+	expected := map[string]string{"THIRD-PARTY-NOTICES.txt": ""}
+	for _, file := range pinned.Files {
+		if file.SDKPath == "" {
+			expected[pinned.Version+"/"+file.Path] = file.SHA256
+		}
+	}
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		hash, found := expected[filepath.ToSlash(rel)]
+		if !found {
+			return fmt.Errorf("helper file must not be shipped: %s", rel)
+		}
+		delete(expected, filepath.ToSlash(rel))
+		if hash == "" {
+			return nil
+		}
+		return verifyHash(path, hash)
+	})
+	if err != nil {
+		return "", err
+	}
+	for missing := range expected {
+		return "", fmt.Errorf("missing helper file: %s", missing)
+	}
+	return pinned.Version, nil
 }
 
 func validateBundle(root string) error {
