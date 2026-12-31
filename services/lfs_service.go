@@ -4,6 +4,7 @@ package services
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -433,31 +434,17 @@ func (l *LFSService) LFSEnv(repoPath string) (string, error) {
 	return result.Stdout, nil
 }
 
-// LFSLsFiles lists LFS-tracked files in the repository.
-// Equivalent to: git lfs ls-files
+// LFSLsFiles lists the files that belong in Git LFS. It asks Git for the files
+// with the LFS attribute, because "git lfs ls-files" starts 16 processes.
 func (l *LFSService) LFSLsFiles(repoPath string) ([]string, error) {
 	done := LogMethod("LFSService.LFSLsFiles", map[string]interface{}{"repoPath": repoPath})
 	defer func() { done(nil, nil) }()
 
-	if !l.IsLFSInstalled() {
-		return nil, fmt.Errorf("Git LFS is not installed")
-	}
-
-	result := l.runner.RunGit(repoPath, "lfs", "ls-files", "--name-only")
+	result := l.runner.RunGit(repoPath, "ls-files", "-z", "--", ":(attr:filter=lfs)")
 	if !result.Success {
 		return nil, fmt.Errorf("failed to list LFS files: %s", getErrorMessage(result))
 	}
-
-	lines := strings.Split(strings.TrimSpace(result.Stdout), "\n")
-	files := make([]string, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			files = append(files, line)
-		}
-	}
-
-	return files, nil
+	return strings.FieldsFunc(result.Stdout, func(r rune) bool { return r == 0 }), nil
 }
 
 // LFSPointer shows pointer information for a file.
@@ -502,10 +489,9 @@ func (l *LFSService) LFSMigrateInfo(repoPath string) (string, error) {
 
 // LFSLock represents a locked file in Git LFS
 type LFSLock struct {
-	Path   string `json:"path"`
-	Owner  string `json:"owner"`
-	ID     string `json:"id"`
-	Locked string `json:"locked"` // Timestamp
+	Path  string `json:"path"`
+	Owner string `json:"owner"`
+	Own   bool   `json:"own"`
 }
 
 // isNonFatalLFSLocksError returns true for lock-list errors that should be
@@ -578,7 +564,7 @@ func (l *LFSService) LFSLocks(repoPath string) ([]LFSLock, error) {
 		return nil, fmt.Errorf("Git LFS is not installed")
 	}
 
-	result := runner.RunGit(repoPath, "lfs", "locks")
+	result := runner.RunGit(repoPath, "lfs", "locks", "--json")
 	if !result.Success {
 		errMsg := getErrorMessage(result)
 		// LFS locking requires remote/server support. Treat known environmental
@@ -588,34 +574,39 @@ func (l *LFSService) LFSLocks(repoPath string) ([]LFSLock, error) {
 		}
 		return nil, fmt.Errorf("failed to get LFS locks: %s", errMsg)
 	}
-
-	locks := []LFSLock{}
-	lines := strings.Split(result.Stdout, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		// Format: "path\towner\tID:123"
-		// Or: "path\tID:123\towner"
-		parts := strings.Split(line, "\t")
-		if len(parts) >= 2 {
-			lock := LFSLock{
-				Path: parts[0],
-			}
-			for _, part := range parts[1:] {
-				if strings.HasPrefix(part, "ID:") {
-					lock.ID = strings.TrimPrefix(part, "ID:")
-				} else {
-					lock.Owner = part
-				}
-			}
-			locks = append(locks, lock)
-		}
+	var found []serverLock
+	if err := json.Unmarshal([]byte(result.Stdout), &found); err != nil {
+		return nil, fmt.Errorf("failed to read LFS locks: %w", err)
+	}
+	if len(found) == 0 {
+		return []LFSLock{}, nil
 	}
 
+	// Only the server knows which account a user has. If it refuses this second
+	// question, Git LFS still reports success, with two empty lists.
+	var split struct {
+		Ours []serverLock `json:"ours"`
+	}
+	own := map[string]bool{}
+	if verified := runner.RunGit(repoPath, "lfs", "locks", "--verify", "--json"); verified.Success &&
+		json.Unmarshal([]byte(verified.Stdout), &split) == nil {
+		for _, lock := range split.Ours {
+			own[lock.ID] = true
+		}
+	}
+	locks := make([]LFSLock, 0, len(found))
+	for _, lock := range found {
+		locks = append(locks, LFSLock{Path: lock.Path, Owner: lock.Owner.Name, Own: own[lock.ID]})
+	}
 	return locks, nil
+}
+
+type serverLock struct {
+	ID    string `json:"id"`
+	Path  string `json:"path"`
+	Owner struct {
+		Name string `json:"name"`
+	} `json:"owner"`
 }
 
 // LFSLock locks a file to prevent others from modifying it
@@ -695,56 +686,6 @@ func (l *LFSService) LFSUnlock(repoPath string, filePath string, force bool) Ope
 	}
 
 	return successOp(fmt.Sprintf("Unlocked '%s'", normalizedPath))
-}
-
-// GetGitUser returns the configured git user name for the repository.
-// This is a standalone operation that can be used independently.
-func (l *LFSService) GetGitUser(repoPath string) (string, error) {
-	result := l.runner.RunGit(repoPath, "config", "user.name")
-	if !result.Success {
-		return "", fmt.Errorf("failed to get git user: %s", getErrorMessage(result))
-	}
-	return strings.TrimSpace(result.Stdout), nil
-}
-
-// FilterLocksByOwner filters a list of locks to only those owned by the specified user.
-// This is a pure function that doesn't make any git calls.
-func (l *LFSService) FilterLocksByOwner(locks []LFSLock, owner string) []LFSLock {
-	filtered := make([]LFSLock, 0, len(locks))
-	for _, lock := range locks {
-		if lock.Owner == owner {
-			filtered = append(filtered, lock)
-		}
-	}
-	return filtered
-}
-
-// GetOwnLocks returns locks owned by the current git user.
-// This is a composite operation that combines LFSLocks() + GetGitUser() + filtering.
-func (l *LFSService) GetOwnLocks(repoPath string) ([]LFSLock, error) {
-	locks, err := l.LFSLocks(repoPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(locks) == 0 {
-		return locks, nil
-	}
-
-	currentUser, err := l.GetGitUser(repoPath)
-	if err != nil || currentUser == "" {
-		// Can't determine user - return all locks as a safety measure
-		return locks, nil
-	}
-
-	return l.FilterLocksByOwner(locks, currentUser), nil
-}
-
-// CheckLocksBeforeBranchSwitch checks for locked LFS files before switching branches.
-// Returns a list of files that are locked by the current user.
-// This is a composite operation for convenience - use GetOwnLocks() directly for more control.
-func (l *LFSService) CheckLocksBeforeBranchSwitch(repoPath string) ([]LFSLock, error) {
-	return l.GetOwnLocks(repoPath)
 }
 
 // ============================================================================

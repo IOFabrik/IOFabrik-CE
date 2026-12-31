@@ -3621,12 +3621,7 @@ export class LFSInfo {
 export class LFSLock {
     "path": string;
     "owner": string;
-    "id": string;
-
-    /**
-     * Timestamp
-     */
-    "locked": string;
+    "own": boolean;
 
     /** Creates a new LFSLock instance. */
     constructor($$source: Partial<LFSLock> = {}) {
@@ -3636,11 +3631,8 @@ export class LFSLock {
         if (!("owner" in $$source)) {
             this["owner"] = "";
         }
-        if (!("id" in $$source)) {
-            this["id"] = "";
-        }
-        if (!("locked" in $$source)) {
-            this["locked"] = "";
+        if (!("own" in $$source)) {
+            this["own"] = false;
         }
 
         Object.assign(this, $$source);
