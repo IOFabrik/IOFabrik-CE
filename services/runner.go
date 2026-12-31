@@ -29,7 +29,8 @@ type CommandRunner struct {
 	syncTransport     *syncTarget
 	previewOwner      bool
 	projectWrite      projectWriteGuard
-	reviewStorage     bool // Private Change Request refs and content-addressed LFS objects only.
+	reserved          string // The project whose write and preview leases this operation already holds.
+	reviewStorage     bool   // Private Change Request refs and content-addressed LFS objects only.
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
 	reviewIndex       bool   // A scratch review index must never invoke project hooks.

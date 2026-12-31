@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState, type Ref } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState, type Ref } from 'react';
 import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, Files, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
 
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
@@ -34,6 +34,7 @@ function ReviewsPage(): JSX.Element {
   const {
     repoPath,
     repoStatus,
+    ghAuthStatus,
     changeRequests,
     changeRequestViewerLogin,
     changeRequestsMayHaveMore,
@@ -72,10 +73,11 @@ function ReviewsPage(): JSX.Element {
     void loadChangeRequests();
   }, [closeDeviceFlow, loadChangeRequests]);
 
-  useEffect(() => {
-    void loadChangeRequests();
-    return watch();
-  }, [loadChangeRequests, watch]);
+  useEffect(() => watch(), [watch]);
+
+  // Load before the first paint, so an empty list is never shown while the answer is pending.
+  const isLoggedIn = ghAuthStatus?.loggedIn;
+  useLayoutEffect(() => { void loadChangeRequests(); }, [loadChangeRequests, isLoggedIn]);
 
   const filteredRequests = useMemo(() => {
     const normalizedQuery = searchTerm.trim().toLocaleLowerCase();

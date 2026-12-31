@@ -385,6 +385,24 @@ func TestPersonalConfigAtomicWriteDoesNotStagePersonalFiles(t *testing.T) {
 	}
 }
 
+// The branch is read on each refresh, so a read must not make a Save or Sync fail.
+func TestProjectDefaultBranchReadDoesNotReserveTheProject(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	service := NewRepositorySettingsService()
+	if result := service.recordInitializedDefaultBranch(repo, "main"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	reserved := 0
+	service.runner.projectWrite = func(string) (func(), error) { reserved++; return func() {}, nil }
+	if result := service.GetProjectDefaultBranch(repo); result.EffectiveBranch != "main" {
+		t.Fatalf("default branch = %+v", result)
+	}
+	if reserved != 0 {
+		t.Errorf("a read reserved the project %d times", reserved)
+	}
+}
+
 func TestProjectDefaultBranchClearFallbackWithoutReplacement(t *testing.T) {
 	repo := defaultBranchTestRepo(t, "trunk")
 	service := NewRepositorySettingsService()

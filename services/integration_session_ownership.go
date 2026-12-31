@@ -165,7 +165,7 @@ func (g *GitService) reserveProject(repo string) (*GitService, func(), error) {
 		return nil, nil, err
 	}
 	operation, runner := *g, *g.runner
-	runner.projectWrite = nil
+	runner.projectWrite, runner.reserved = nil, repo
 	operation.runner = &runner
 	return &operation, release, nil
 }
