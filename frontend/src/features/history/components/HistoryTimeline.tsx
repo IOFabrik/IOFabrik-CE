@@ -31,7 +31,7 @@ function HistoryTimeline({
   selectedHash: selectedHashOverride,
   onSelectCommit: onSelectCommitOverride,
 }: HistoryTimelineProps): JSX.Element {
-  const { repoPath, graphCommits, selectedCommit, selectCommit, projectDefaultBranch, historyStatus = 'ready', refreshCommits } = useRepo();
+  const { repoPath, repoInfo, graphCommits, selectedCommit, selectCommit, projectDefaultBranch, historyStatus = 'ready', refreshCommits } = useRepo();
   const [viewMode, setViewMode] = useState<ViewMode>('graph');
   const defaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const selectedHash = selectedHashOverride ?? selectedCommit?.hash;
@@ -104,7 +104,7 @@ function HistoryTimeline({
       </div>
 
       <div className="flex-1 overflow-auto min-h-0">
-        {graphCommits.length === 0 && historyStatus === 'loading' ? (
+        {graphCommits.length === 0 && historyStatus === 'loading' && repoInfo?.isRepo !== false ? (
           <div role="status" aria-label="Loading Timeline" className="space-y-3 p-3">
             <span className="sr-only">Loading Timeline…</span>
             <Skeleton className="h-3 w-5/6" />

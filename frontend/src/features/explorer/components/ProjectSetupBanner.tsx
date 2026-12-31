@@ -6,11 +6,10 @@
  * Replaces any step-based language with state-driven messaging per Phase 12.
  *
  * Project states:
- * 1. Empty Folder, Not Tracked — "Enable Version Control"
- * 2. Has Files, Not Tracked — "Enable Version Control"
- * 3. Tracked, No Remote — "Set up GitHub"
- * 4. Tracked + Remote — no banner (fully set up)
- * 5. Just Created — success banner (auto-dismisses)
+ * 1. Not Tracked — "Enable Version Control"
+ * 2. Tracked, No Remote — "Set up GitHub"
+ * 3. Tracked + Remote — no banner (fully set up)
+ * 4. Just Created — success banner (auto-dismisses)
  */
 import { memo, useState, useCallback, useEffect } from 'react';
 import {
@@ -41,8 +40,6 @@ interface ProjectSetupBannerProps {
   projectState: ProjectState;
   /** Folder name for display */
   folderName: string;
-  /** Number of files in folder (for untracked states) */
-  fileCount?: number;
   /** Callback to enable version control (git init + initial commit) */
   onEnableVersionControl?: () => Promise<boolean>;
   /** Callback to publish to GitHub */
@@ -80,11 +77,7 @@ interface StateVisual {
 }
 
 const STATE_VISUALS: Record<ProjectState, StateVisual> = {
-  [PROJECT_STATES.EMPTY_UNTRACKED]: {
-    Icon: FolderOpen,
-    iconColor: 'text-theme-warning',
-  },
-  [PROJECT_STATES.HAS_FILES_UNTRACKED]: {
+  [PROJECT_STATES.UNTRACKED]: {
     Icon: FolderOpen,
     iconColor: 'text-theme-warning',
   },
@@ -112,7 +105,6 @@ const STATE_VISUALS: Record<ProjectState, StateVisual> = {
 
 function ProjectSetupBanner({
   projectState,
-  fileCount,
   onEnableVersionControl,
   onPublishToGitHub,
   onConnectGitHub,
@@ -164,16 +156,7 @@ function ProjectSetupBanner({
   const visual = STATE_VISUALS[projectState];
   const { Icon, iconColor } = visual;
 
-  // Build subtitle with context
-  let subtitle = config.subtitle;
-  if (projectState === PROJECT_STATES.HAS_FILES_UNTRACKED && fileCount != null) {
-    subtitle = `${fileCount} file${fileCount !== 1 ? 's' : ''} found but not tracked by Git. Enable version control?`;
-  }
-
-  const isUntrackedState =
-    projectState === PROJECT_STATES.EMPTY_UNTRACKED ||
-    projectState === PROJECT_STATES.HAS_FILES_UNTRACKED;
-
+  const isUntrackedState = projectState === PROJECT_STATES.UNTRACKED;
   const isPublishState = projectState === PROJECT_STATES.TRACKED_NO_REMOTE;
   const showSubtitle = !isPublishState;
   const needsTrackingPackages = !gitInstalled || !lfsInstalled;
@@ -198,7 +181,7 @@ function ProjectSetupBanner({
         <Icon size={ICON_SIZES.sm} className={cn('shrink-0', iconColor)} />
         <div className="flex-1 min-w-0">
           <p className="text-theme-primary text-sm font-medium">{config.title}</p>
-          {showSubtitle && <p className="text-theme-secondary text-xs truncate">{subtitle}</p>}
+          {showSubtitle && <p className="text-theme-secondary text-xs truncate">{config.subtitle}</p>}
         </div>
 
         {/* Primary CTA (compact, in the header row) */}
