@@ -214,7 +214,10 @@ To pin a new helper version:
    `sdkPath` on each Rockwell file. If the SDK package changes, update `sdk` too.
 3. Create a ZIP archive that contains `THIRD-PARTY-NOTICES.txt` and a folder named
    after the helper version. Leave out the Rockwell files.
-4. Publish the ZIP archive as an LDSDK-Service release asset.
+4. Publish the ZIP archive as an LDSDK-Service release asset. Create the release tag
+   at the built commit, which is the `commit` value in
+   `services/preview-helper-manifest.json`. `main` can already contain newer code
+   with the same version number.
 5. Update the `ldsdk` entry in `scripts/prepare-windows-tools/manifest.json`.
 
 To test an archive before you publish it, put it in `build/deps/.cache` and use
