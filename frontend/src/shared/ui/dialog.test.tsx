@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -8,6 +8,7 @@ import {
   BlockingDialog,
   Dialog,
   DialogContent,
+  Select,
 } from './index';
 
 function WorkflowDialog({ open, onOpenChange }: { open: boolean; onOpenChange?: (open: boolean) => void }): JSX.Element {
@@ -26,6 +27,11 @@ function WorkflowDialog({ open, onOpenChange }: { open: boolean; onOpenChange?: 
     </div>
   );
 }
+
+// A dialog sets its first focus in the next frame.
+const nextFrame = (): Promise<void> => act(async () => {
+  await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+});
 
 function ConfirmDialog({ open, onOpenChange }: { open: boolean; onOpenChange?: (open: boolean) => void }): JSX.Element {
   return (
@@ -272,6 +278,82 @@ describe('shared dialog primitives', () => {
     expect(outerOverlay).not.toBeNull();
     fireEvent.click(outerOverlay as HTMLElement);
     expect(onOuterOpenChange).toHaveBeenCalledWith(false, 'interact-outside');
+  });
+
+  it('keeps the focus and uses the latest handler when the parent renders again', async () => {
+    const latestOpenChange = vi.fn();
+    const form = (onOpenChange: (open: boolean) => void): JSX.Element => (
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent>
+          <input aria-label="Name" />
+          <input aria-label="Description" />
+        </DialogContent>
+      </Dialog>
+    );
+    const { rerender } = render(form(() => {}));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus());
+    const description = screen.getByRole('textbox', { name: 'Description' });
+    description.focus();
+    const left = vi.fn();
+    description.addEventListener('blur', left);
+
+    rerender(form(latestOpenChange));
+    await nextFrame();
+
+    expect(left).not.toHaveBeenCalled();
+    expect(description).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(latestOpenChange).toHaveBeenCalledWith(false, 'escape-key');
+  });
+
+  it('keeps the upper dialog on top when the lower one gets a new handler', async () => {
+    const onInnerOpenChange = vi.fn();
+    const onOuterOpenChange = vi.fn();
+    const dialogs = (onOuter: (open: boolean) => void): JSX.Element => (
+      <NestedDialogs outerOpen innerOpen onOuterOpenChange={onOuter} onInnerOpenChange={onInnerOpenChange} />
+    );
+    const { rerender } = render(dialogs(() => {}));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Inner action' })).toHaveFocus());
+
+    rerender(dialogs(onOuterOpenChange));
+    await nextFrame();
+
+    expect(screen.getByRole('button', { name: 'Inner action' })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onInnerOpenChange).toHaveBeenCalledWith(false, 'escape-key');
+    expect(onOuterOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('leaves a list open that gets the focus before the dialog sets it', async () => {
+    const onValueChange = vi.fn();
+    render(
+      <Dialog open>
+        <DialogContent>
+          <input aria-label="Name" />
+          <Select value="one" onValueChange={onValueChange} options={[{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }]} />
+        </DialogContent>
+      </Dialog>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+    await nextFrame();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Two' }));
+    expect(onValueChange).toHaveBeenCalledWith('two');
+  });
+
+  it('takes the focus from a menu that opened the dialog', async () => {
+    const view = (open: boolean): JSX.Element => (
+      <>
+        <div data-radix-popper-content-wrapper=""><button type="button">Menu item</button></div>
+        <Dialog open={open}><DialogContent><input aria-label="Name" /></DialogContent></Dialog>
+      </>
+    );
+    const { rerender } = render(view(false));
+    screen.getByRole('button', { name: 'Menu item' }).focus();
+
+    rerender(view(true));
+
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus());
   });
 
   it('keeps body scroll locked until the last stacked dialog closes', async () => {
