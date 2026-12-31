@@ -3,8 +3,10 @@ package services
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,8 +24,9 @@ type comparisonReadMetadata struct {
 }
 
 // A private administrative directory closes the configuration used by reads
-// that can otherwise launch conversion tools. Objects and the index remain at
-// their actual Git-resolved locations; refs and LFS queries use the original repo.
+// that can otherwise launch conversion tools. It also holds a copy of the index.
+// Objects remain at their actual Git-resolved location; refs and LFS queries use
+// the original repo.
 type comparisonReadView struct {
 	directory    string
 	repo         string
@@ -126,7 +129,7 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	view := &comparisonReadView{directory: directory, repo: absolute, gitDir: paths[0], commonDir: paths[1], objects: paths[2], index: paths[3], replacements: replacements}
+	view := &comparisonReadView{directory: directory, repo: absolute, gitDir: paths[0], commonDir: paths[1], objects: paths[2], index: filepath.Join(directory, "project-index"), replacements: replacements}
 	complete := false
 	defer func() {
 		if !complete {
@@ -142,6 +145,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 		return unavailable()
 	}
 	if err := replacements.write(directory); err != nil {
+		return unavailable()
+	}
+	if err := copyGitIndex(paths[3], view.index); err != nil {
 		return unavailable()
 	}
 	var total int
@@ -216,6 +222,43 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	}
 	complete = true
 	return view, nil
+}
+
+// A diff updates the index when only the time of a file changed, even without
+// optional locks. In the project, that would look like a change by someone else.
+// The copy keeps the time of the index: Git compares it with the time of each file
+// to find changes made in the same second.
+func copyGitIndex(from, to string) error {
+	// Git can replace an index on Windows while it is open through os.Root.
+	root, err := os.OpenRoot(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	index, err := root.Open(filepath.Base(from))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // Nothing was added or saved yet.
+	}
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+	info, err := index.Stat()
+	if err != nil {
+		return err
+	}
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, index)
+	if closed := target.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
 }
 
 // Unspecified global attributes/ignore files use Git's XDG/HOME defaults.
