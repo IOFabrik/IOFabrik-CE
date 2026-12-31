@@ -54,10 +54,22 @@ func NewCommandRunner() *CommandRunner {
 // Such a command can work on every file of a large project, and stopping it
 // halfway leaves the project partly changed. A limit set by the caller stays.
 func (r *CommandRunner) timeout(name string, args []string) time.Duration {
-	if r.Timeout == defaultCommandTimeout && (name == GitPath() || name == "git") && writesIndex(args) {
+	if r.Timeout == defaultCommandTimeout && (name == GitPath() || name == "git") && (writesIndex(args) || handlesWholeProject(args)) {
 		return integrationGitTimeout
 	}
 	return r.Timeout
+}
+
+// handlesWholeProject reports commands that download large files or read every
+// saved version. Their time depends on the size of the project.
+func handlesWholeProject(args []string) bool {
+	switch verb, rest := gitVerb(args); verb {
+	case "fsck", "gc", "prune", "repack", "commit-graph":
+		return true
+	case "lfs":
+		return len(rest) > 0 && (rest[0] == "fetch" || rest[0] == "pull")
+	}
+	return false
 }
 
 // writesIndex reports whether Git holds index.lock while this command works.

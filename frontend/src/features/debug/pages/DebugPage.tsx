@@ -35,6 +35,12 @@ import {
 const MAX_LOCAL_ENTRIES = 2000;
 const STATS_REFRESH_MS = 3000;
 
+/** Joins stored and live rows. A row can arrive both ways, and in any order. */
+function mergeEntries(known: LogEntry[], added: LogEntry[]): LogEntry[] {
+  const byId = new Map([...known, ...added].map(entry => [entry.id, entry]));
+  return [...byId.values()].sort((a, b) => a.id - b.id).slice(-MAX_LOCAL_ENTRIES);
+}
+
 function DebugPage(): JSX.Element {
   const { debugSettingsBusy, setDebugSettingsBusy } = useLayout();
   const [enabled, setEnabled] = useState(false);
@@ -54,54 +60,48 @@ function DebugPage(): JSX.Element {
   const [contextTargetText, setContextTargetText] = useState('');
 
   const listRef = useRef<HTMLDivElement>(null);
+  // Clearing the logs and leaving the page make every reply on its way worthless.
+  const cleared = useRef(0);
+
+  const loadStats = useCallback(async () => {
+    const started = cleared.current;
+    const next = await GetStats();
+    if (started === cleared.current) setStats(next);
+  }, []);
+
+  const loadLogs = useCallback(async () => {
+    const started = cleared.current;
+    const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
+    if (started === cleared.current) setEntries(live => mergeEntries(logs, live));
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
     async function init() {
       try {
-        const [isOn, initialStats] = await Promise.all([IsEnabled(), GetStats()]);
+        const [isOn] = await Promise.all([IsEnabled(), loadStats()]);
         if (cancelled) return;
         setEnabled(isOn);
-        setStats(initialStats);
-
-        if (isOn) {
-          const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
-          if (!cancelled) setEntries(logs);
-        }
+        if (isOn) await loadLogs();
       } catch {
         // Service may not be available yet during startup
       }
     }
 
     init();
-    return () => { cancelled = true; };
-  }, []);
+    return () => {
+      cancelled = true;
+      cleared.current += 1;
+    };
+  }, [loadLogs, loadStats]);
 
   useEffect(() => {
-    const handleNewLog = (entry: LogEntry) => {
-      setEntries((prev) => {
-        const next = [...prev, entry];
-        if (next.length > MAX_LOCAL_ENTRIES) {
-          return next.slice(next.length - MAX_LOCAL_ENTRIES);
-        }
-        return next;
-      });
-    };
-
-    const handleStateChanged = (isEnabled: boolean) => {
-      setEnabled(isEnabled);
-    };
-
-    const unsub1 = onEvent('debug:new-log', (event: any) => {
-      const data = event?.data?.[0] ?? event;
-      handleNewLog(data as LogEntry);
+    const unsub1 = onEvent('debug:new-log', ({ data }: { data: LogEntry }) => {
+      setEntries(live => mergeEntries(live, [data]));
     });
 
-    const unsub2 = onEvent('debug:state-changed', (event: any) => {
-      const data = event?.data?.[0] ?? event;
-      handleStateChanged(data as boolean);
-    });
+    const unsub2 = onEvent('debug:state-changed', ({ data }: { data: boolean }) => setEnabled(data));
 
     return () => {
       unsub1();
@@ -114,15 +114,14 @@ function DebugPage(): JSX.Element {
 
     const interval = setInterval(async () => {
       try {
-        const s = await GetStats();
-        setStats(s);
+        await loadStats();
       } catch {
         // Ignore refresh failures
       }
     }, STATS_REFRESH_MS);
 
     return () => clearInterval(interval);
-  }, [enabled]);
+  }, [enabled, loadStats]);
 
   useEffect(() => {
     if (autoScroll && listRef.current) {
@@ -158,15 +157,12 @@ function DebugPage(): JSX.Element {
 
     if (value) {
       try {
-        const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
-        setEntries(logs);
-        const s = await GetStats();
-        setStats(s);
+        await Promise.all([loadLogs(), loadStats()]);
       } catch {
         toast.error('Could not load debug logs. Try again.');
       }
     }
-  }, [setDebugSettingsBusy]);
+  }, [loadLogs, loadStats, setDebugSettingsBusy]);
 
   const handleExport = useCallback(async () => {
     setIsExporting(true);
@@ -187,13 +183,19 @@ function DebugPage(): JSX.Element {
   const handleClear = useCallback(async () => {
     try {
       await ClearLogs();
-      setEntries([]);
-      const s = await GetStats();
-      setStats(s);
     } catch {
       toast.error('Failed to clear logs');
+      return;
     }
-  }, []);
+    cleared.current += 1;
+    setEntries([]);
+    try {
+      // Work that ran meanwhile can have written new rows.
+      await Promise.all([loadLogs(), loadStats()]);
+    } catch {
+      toast.error('Could not load debug logs. Try again.');
+    }
+  }, [loadLogs, loadStats]);
 
   const filteredEntries = useMemo(() => {
     let result = entries;

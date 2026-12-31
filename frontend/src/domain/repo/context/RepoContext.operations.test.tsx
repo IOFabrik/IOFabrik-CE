@@ -220,6 +220,7 @@ vi.mock('sonner', () => ({
 
 import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
+import { AuthLoginCancel, AuthLoginComplete, AuthLogout } from '../../../../bindings/iofabrik/services/githubservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
 import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
@@ -1241,4 +1242,22 @@ describe('RepoContext project operations', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+
+  it('explains failed GitHub calls without technical details and keeps the account', async () => {
+    AuthStatus.mockResolvedValue({ loggedIn: true, username: 'engineer' });
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness((value) => { api = value; });
+    await waitFor(() => expect(api!.ghAuthStatus?.loggedIn).toBe(true));
+    const bridge = new Error('Cannot read properties of undefined (reading GitHubService)');
+    vi.mocked(AuthLoginComplete).mockRejectedValueOnce(bridge);
+    vi.mocked(AuthLoginCancel).mockRejectedValueOnce(bridge);
+    vi.mocked(AuthLogout).mockRejectedValueOnce(bridge);
+    await act(async () => {
+      expect((await api!.completeGitHubLogin()).error).toBe('Could not check your GitHub sign-in. Close this window and try connecting again.');
+      expect((await api!.cancelGitHubLogin()).error).toBe('Could not cancel the GitHub sign-in.');
+      expect((await api!.logoutGitHub()).error).toBe('Could not disconnect GitHub. Try again.');
+    });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(api!.ghAuthStatus?.username).toBe('engineer');
+  });
 });
