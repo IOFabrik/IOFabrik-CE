@@ -25,7 +25,7 @@ const {
   TrackPattern,
   InitRepo,
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -60,7 +60,7 @@ const {
   TrackPattern: vi.fn(),
   InitRepo: vi.fn(),
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
+  UpdateAppSettings: vi.fn(),
   EnsureIdentity: vi.fn(),
   GetUserProfile: vi.fn(),
   SetUserProfile: vi.fn(),
@@ -137,7 +137,7 @@ vi.mock('../services/repo-commands', () => ({
   EnsurePortableToolchainIfNeeded: vi.fn(),
   SyncWithProgress: vi.fn(),
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -281,7 +281,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     TrackPattern.mockResolvedValue({ success: true });
     InitRepo.mockResolvedValue({ success: true });
     GetAppSettings.mockResolvedValue({ lastRepoPath: '' });
-    SaveAppSettings.mockResolvedValue({ success: true });
+    UpdateAppSettings.mockResolvedValue(undefined);
     EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: '', email: '' });
     GetUserProfile.mockResolvedValue({ name: '', email: '' });
     SetUserProfile.mockResolvedValue({ success: true, message: 'saved' });

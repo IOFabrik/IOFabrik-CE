@@ -25,7 +25,7 @@ const {
   SyncWithProgress,
   EnsurePortableToolchainIfNeeded,
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -63,7 +63,7 @@ const {
   SyncWithProgress: vi.fn(),
   EnsurePortableToolchainIfNeeded: vi.fn(),
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
+  UpdateAppSettings: vi.fn(),
   EnsureIdentity: vi.fn(),
   GetUserProfile: vi.fn(),
   SetUserProfile: vi.fn(),
@@ -158,7 +158,7 @@ vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () =
 
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
   GetAppSettings,
-  SaveAppSettings,
+  UpdateAppSettings,
   EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
@@ -289,7 +289,7 @@ describe('RepoContext project operations', () => {
     EnsurePortableToolchainIfNeeded.mockResolvedValue({ success: true });
 
     GetAppSettings.mockResolvedValue({ lastRepoPath: '' });
-    SaveAppSettings.mockResolvedValue({ success: true });
+    UpdateAppSettings.mockResolvedValue(undefined);
     EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: '', email: '' });
     GetUserProfile.mockResolvedValue({ name: 'Test User', email: 'test@iofabrik.com' });
     SetUserProfile.mockResolvedValue({ success: true, message: 'saved' });
@@ -730,8 +730,7 @@ describe('RepoContext project operations', () => {
     let api: ReturnType<typeof useRepo> | null = null;
     let finishSettings!: (value: object) => void;
     let finishHistory!: (value: object) => void;
-    GetAppSettings.mockResolvedValueOnce({ lastRepoPath: '' });
-    GetAppSettings.mockReturnValueOnce(new Promise(resolve => { finishSettings = resolve; }));
+    UpdateAppSettings.mockReturnValueOnce(new Promise(resolve => { finishSettings = resolve; }));
     GetCommitGraph.mockReturnValueOnce(new Promise(resolve => { finishHistory = resolve; }));
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/current'); });
@@ -744,7 +743,7 @@ describe('RepoContext project operations', () => {
     act(() => { opening = api!.openFolder('/tmp/untracked'); });
     const finishInitialization = async () => {
       await act(async () => {
-        finishSettings({ lastRepoPath: '' });
+        finishSettings({ success: true, message: '' });
         finishHistory({ hasError: false, commits: [{ hash: 'current-history', message: 'Saved work' }] });
       });
     };

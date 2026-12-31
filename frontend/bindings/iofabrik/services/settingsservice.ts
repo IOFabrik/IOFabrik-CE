@@ -94,24 +94,10 @@ export function GetUserProfile(repoPath: string): $CancellablePromise<$models.Us
 }
 
 /**
- * SaveAppSettings saves the app settings
- */
-export function SaveAppSettings(settings: $models.AppSettings): $CancellablePromise<void> {
-    return $Call.ByID(53102504, settings);
-}
-
-/**
  * SetApp sets the application reference (called after app initialization)
  */
 export function SetApp(app: application$0.App | null): $CancellablePromise<void> {
     return $Call.ByID(282874992, app);
-}
-
-/**
- * SetShowChangeRequestPreviewFiles updates the file-list preference for Change Requests.
- */
-export function SetShowChangeRequestPreviewFiles(show: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3774285506, show);
 }
 
 /**
@@ -121,6 +107,13 @@ export function SetUserProfile(repoPath: string, profile: $models.UserProfile, g
     return $Call.ByID(2126857443, repoPath, profile, global).then(($result: any) => {
         return $$createType6($result);
     });
+}
+
+/**
+ * UpdateAppSettings saves the given values and keeps all others.
+ */
+export function UpdateAppSettings(change: $models.AppSettingsChange): $CancellablePromise<void> {
+    return $Call.ByID(785178204, change);
 }
 
 // Private type creation functions

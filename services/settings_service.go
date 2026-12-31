@@ -2,8 +2,10 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -126,30 +128,70 @@ func (s *SettingsService) GetDataLocations() DataLocations {
 	return GetDataLocationsSnapshot()
 }
 
-// SaveAppSettings saves the app settings
-func (s *SettingsService) SaveAppSettings(settings AppSettings) error {
-	done := LogMethod("SettingsService.SaveAppSettings", nil)
-	defer func() { done(nil, nil) }()
-
-	s.appSettingsMu.Lock()
-	defer s.appSettingsMu.Unlock()
-	// Existing callers save full snapshots. Only the dedicated setter changes
-	// this preference so a stale snapshot cannot revert it.
-	current, _ := s.readAppSettings()
-	settings.ShowChangeRequestPreviewFiles = current.ShowChangeRequestPreviewFiles
-	return s.writeAppSettings(settings)
+// AppSettingsChange holds the values to save. A missing value stays as it is on
+// disk, so a change that waited for something else cannot undo a newer one.
+type AppSettingsChange struct {
+	OnboardingStatus              *string  `json:"onboardingStatus,omitempty"`
+	OnboardingTipsSeen            []string `json:"onboardingTipsSeen,omitempty"` // Added to the tips seen before.
+	LastRepoPath                  *string  `json:"lastRepoPath,omitempty"`
+	DeveloperModeEnabled          *bool    `json:"developerModeEnabled,omitempty"`
+	TimelineHeight                *int     `json:"timelineHeight,omitempty"`
+	ShowChangeRequestPreviewFiles *bool    `json:"showChangeRequestPreviewFiles,omitempty"`
 }
 
-// SetShowChangeRequestPreviewFiles updates the file-list preference for Change Requests.
-func (s *SettingsService) SetShowChangeRequestPreviewFiles(show bool) error {
+// UpdateAppSettings saves the given values and keeps all others.
+func (s *SettingsService) UpdateAppSettings(change AppSettingsChange) error {
+	done := LogMethod("SettingsService.UpdateAppSettings", nil)
+	defer func() { done(nil, nil) }()
+
+	return s.updateAppSettings(func(settings *AppSettings) {
+		assign(&settings.OnboardingStatus, change.OnboardingStatus)
+		for _, tip := range change.OnboardingTipsSeen {
+			if !slices.Contains(settings.OnboardingTipsSeen, tip) {
+				settings.OnboardingTipsSeen = append(settings.OnboardingTipsSeen, tip)
+			}
+		}
+		assign(&settings.LastRepoPath, change.LastRepoPath)
+		assign(&settings.DeveloperModeEnabled, change.DeveloperModeEnabled)
+		assign(&settings.TimelineHeight, change.TimelineHeight)
+		assign(&settings.ShowChangeRequestPreviewFiles, change.ShowChangeRequestPreviewFiles)
+	})
+}
+
+func assign[T any](target *T, value *T) {
+	if value != nil {
+		*target = *value
+	}
+}
+
+// updateAppSettings is the only way to change the settings file. It never
+// replaces a file that it could not read. It copies a damaged file first.
+func (s *SettingsService) updateAppSettings(change func(*AppSettings)) error {
 	s.appSettingsMu.Lock()
 	defer s.appSettingsMu.Unlock()
 	settings, err := s.readAppSettings()
+	var notJSON *json.SyntaxError
+	var wrongType *json.UnmarshalTypeError
+	if errors.As(err, &notJSON) || errors.As(err, &wrongType) {
+		err = s.copyDamagedSettings()
+	}
 	if err != nil {
 		return err
 	}
-	settings.ShowChangeRequestPreviewFiles = show
+	change(&settings)
 	return s.writeAppSettings(settings)
+}
+
+func (s *SettingsService) copyDamagedSettings() error {
+	path := filepath.Join(s.settingsDir, "settings.json")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil // The damaged file is in the old folder. Nothing writes there.
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path+".damaged", data, 0600)
 }
 
 func (s *SettingsService) writeAppSettings(settings AppSettings) error {
@@ -181,28 +223,11 @@ func (s *SettingsService) writeAppSettings(settings AppSettings) error {
 		}
 	}
 
-	file, err := os.CreateTemp(filepath.Dir(settingsPath), ".settings-*.tmp")
-	if err != nil {
-		return err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	defer file.Close()
+	mode := os.FileMode(0600)
 	if info != nil {
-		if err := file.Chmod(info.Mode().Perm()); err != nil {
-			return err
-		}
+		mode = info.Mode().Perm()
 	}
-	if _, err := file.Write(data); err != nil {
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return replaceFileAtomic(path, settingsPath)
+	return writeFileAtomic(settingsPath, data, mode)
 }
 
 // maxRecentFolders is the maximum number of recent folders to keep
@@ -224,38 +249,17 @@ func (s *SettingsService) AddRecentFolder(folderPath string) error {
 		return nil
 	}
 
-	settings := s.GetAppSettings()
-	if settings.RecentFolders == nil {
-		settings.RecentFolders = []string{}
-	}
-
-	// Remove if already exists (will re-add at front)
-	filtered := []string{}
-	for _, f := range settings.RecentFolders {
-		if f != folderPath {
-			filtered = append(filtered, f)
-		}
-	}
-
-	// Add to front
-	settings.RecentFolders = append([]string{folderPath}, filtered...)
-
-	// Limit to maxRecentFolders
-	if len(settings.RecentFolders) > maxRecentFolders {
-		settings.RecentFolders = settings.RecentFolders[:maxRecentFolders]
-	}
-
-	// Also update LastRepoPath
-	settings.LastRepoPath = folderPath
-
-	return s.SaveAppSettings(settings)
+	return s.updateAppSettings(func(settings *AppSettings) {
+		folders := slices.DeleteFunc(settings.RecentFolders, func(folder string) bool { return folder == folderPath })
+		folders = append([]string{folderPath}, folders...)
+		settings.RecentFolders = folders[:min(len(folders), maxRecentFolders)]
+		settings.LastRepoPath = folderPath
+	})
 }
 
 // ClearRecentFolders clears the recent folders list
 func (s *SettingsService) ClearRecentFolders() error {
-	settings := s.GetAppSettings()
-	settings.RecentFolders = []string{}
-	return s.SaveAppSettings(settings)
+	return s.updateAppSettings(func(settings *AppSettings) { settings.RecentFolders = []string{} })
 }
 
 // GetUserProfile reads the effective author identity, including system and
