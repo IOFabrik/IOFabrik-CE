@@ -56,7 +56,12 @@
     "jsdom": "^28.0.0",
     "tailwindcss": "^4.1.18",
     "typescript": "^6.0.3",
-    "vite": "^6.4.3",
-    "vitest": "^4.1.11"
+    "vite": "^6.4.6",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "online-3d-viewer": {
+      "fflate": "^0.8.3"
+    }
   }
 }
