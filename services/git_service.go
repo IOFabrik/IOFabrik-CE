@@ -637,30 +637,6 @@ func (g *GitService) requireCleanWorkingTree(repoPath string) error {
 	return nil
 }
 
-// restoreFiles restores file(s) to HEAD state using git restore (2.23+) or git checkout.
-// Pass "." to restore all files, or a specific path for a single file.
-func (g *GitService) restoreFiles(repoPath string, pathSpec string) error {
-	g = g.forGitOperation()
-	if g.SupportsRestore() {
-		// Git 2.23+: use git restore
-		result := g.runner.RunGit(repoPath, "restore", "--", pathSpec)
-		if !result.Success {
-			return fmt.Errorf("%s", getErrorMessage(result))
-		}
-		// Also unstage any staged changes
-		g.runner.RunGit(repoPath, "restore", "--staged", "--", pathSpec)
-	} else {
-		// Older git: use checkout
-		result := g.runner.RunGit(repoPath, "checkout", "--", pathSpec)
-		if !result.Success {
-			return fmt.Errorf("%s", getErrorMessage(result))
-		}
-		// Also unstage any staged changes
-		g.runner.RunGit(repoPath, "reset", "HEAD", "--", pathSpec)
-	}
-	return nil
-}
-
 // pluralize returns singular if n==1, otherwise returns singular+"s".
 func pluralize(singular string, n int) string {
 	if n == 1 {
@@ -774,76 +750,6 @@ func (g *GitService) AddFiles(repoPath string, paths []string) OperationResult {
 		return failedOp("Failed to stage files: " + getErrorMessage(result))
 	}
 	return successOp(fmt.Sprintf("Staged %d file(s)", len(paths)))
-}
-
-// Unstage removes a file from the staging area without discarding changes.
-// Equivalent to: git restore --staged <path> (Git 2.23+) or git reset HEAD <path>
-func (g *GitService) Unstage(repoPath string, path string) OperationResult {
-	if path == "" {
-		return failedOp("Path is required")
-	}
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", "--staged", "--", path)
-	} else {
-		result = g.runner.RunGit(repoPath, "reset", "HEAD", "--", path)
-	}
-	if !result.Success {
-		return failedOp("Failed to unstage file: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Unstaged '%s'", path))
-}
-
-// UnstageAll removes all files from the staging area.
-// Equivalent to: git restore --staged . (Git 2.23+) or git reset HEAD
-func (g *GitService) UnstageAll(repoPath string) OperationResult {
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", "--staged", ".")
-	} else {
-		result = g.runner.RunGit(repoPath, "reset", "HEAD")
-	}
-	if !result.Success {
-		return failedOp("Failed to unstage: " + getErrorMessage(result))
-	}
-	return successOp("All files unstaged")
-}
-
-// Restore reverts a file to its HEAD state, discarding working tree changes.
-// Does NOT affect staged changes - use Unstage first if needed.
-// Equivalent to: git restore <path> (Git 2.23+) or git checkout -- <path>
-func (g *GitService) Restore(repoPath string, path string) OperationResult {
-	g = g.forGitOperation()
-	if path == "" {
-		return failedOp("Path is required")
-	}
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", "--", path)
-	} else {
-		result = g.runner.RunGit(repoPath, "checkout", "--", path)
-	}
-	if !result.Success {
-		return failedOp("Failed to restore file: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Restored '%s'", path))
-}
-
-// RestoreAll reverts all tracked files to HEAD state.
-// Does NOT remove untracked files - use Clean for that.
-// Equivalent to: git restore . (Git 2.23+) or git checkout -- .
-func (g *GitService) RestoreAll(repoPath string) OperationResult {
-	g = g.forGitOperation()
-	var result CommandResult
-	if g.SupportsRestore() {
-		result = g.runner.RunGit(repoPath, "restore", ".")
-	} else {
-		result = g.runner.RunGit(repoPath, "checkout", "--", ".")
-	}
-	if !result.Success {
-		return failedOp("Failed to restore files: " + getErrorMessage(result))
-	}
-	return successOp("All tracked files restored")
 }
 
 // Clean removes untracked files from the working directory.
@@ -1312,16 +1218,6 @@ func (g *GitService) GetGitVersion() (*GitVersion, error) {
 	return &GitVersion{Major: major, Minor: minor, Patch: patch}, nil
 }
 
-// SupportsRestore returns true if git version supports 'git restore' (2.23+)
-func (g *GitService) SupportsRestore() bool {
-	version, err := g.GetGitVersion()
-	if err != nil {
-		return false
-	}
-	// git restore was introduced in Git 2.23
-	return version.Major > 2 || (version.Major == 2 && version.Minor >= 23)
-}
-
 // RawDiffResult contains raw unified diff text for react-diff-view parsing
 type RawDiffResult struct {
 	Path      string `json:"path"`
@@ -1398,39 +1294,7 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 		return result
 	}
 
-	// Check for binary file
-	if strings.Contains(diffResult.Stdout, "Binary files") || strings.Contains(diffResult.Stdout, "GIT binary patch") {
-		result.Binary = true
-		return result
-	}
-
-	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.recoverRawViewerLFS(repoPath, head, "", result) {
-			retryResult := g.runner.viewerPatch(repoPath, diffArgs...)
-			if len(retryResult.Stdout) > maxViewerBytes {
-				result.HasError, result.Error = true, errViewerTooLarge.Error()
-				return result
-			}
-			if retryResult.Success || retryResult.ExitCode == 1 {
-
-				if !containsLFSPointerDiff(retryResult.Stdout) {
-					if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
-						result.Binary = true
-						return result
-					}
-					result.RawDiff = retryResult.Stdout
-					return result
-				}
-			}
-		}
-
-		result.HasError = true
-		result.Error = g.lfsContentUnavailableError(repoPath, filePath)
-		return result
-	}
-
-	result.RawDiff = diffResult.Stdout
-	return result
+	return g.finishRawDiff(repoPath, head, "", diffArgs, diffResult.Stdout, result)
 }
 
 // DiffCommitFileRaw returns the raw unified diff text for a specific file in a commit
@@ -1489,38 +1353,7 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 		return result
 	}
 
-	// Check for binary file
-	if strings.Contains(diffResult.Stdout, "Binary files") || strings.Contains(diffResult.Stdout, "GIT binary patch") {
-		result.Binary = true
-		return result
-	}
-
-	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.recoverRawViewerLFS(repoPath, previous, oid, result) {
-			retryResult := g.runner.viewerPatch(repoPath, args...)
-			if len(retryResult.Stdout) > maxViewerBytes {
-				result.HasError, result.Error = true, errViewerTooLarge.Error()
-				return result
-			}
-			if retryResult.Success {
-				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
-					result.Binary = true
-					return result
-				}
-				if !containsLFSPointerDiff(retryResult.Stdout) {
-					result.RawDiff = retryResult.Stdout
-					return result
-				}
-			}
-		}
-
-		result.HasError = true
-		result.Error = g.lfsContentUnavailableError(repoPath, filePath)
-		return result
-	}
-
-	result.RawDiff = diffResult.Stdout
-	return result
+	return g.finishRawDiff(repoPath, previous, oid, args, diffResult.Stdout, result)
 }
 
 func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string, sourceBranch string, filePath string) RawDiffResult {
@@ -1591,38 +1424,40 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 		return result
 	}
 
-	if strings.Contains(diffResult.Stdout, "Binary files") || strings.Contains(diffResult.Stdout, "GIT binary patch") {
-		result.Binary = true
-		return result
-	}
+	return g.finishRawDiff(repoPath, target, source, args, diffResult.Stdout, result)
+}
 
-	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.recoverRawViewerLFS(repoPath, target, source, result) {
-			retryResult := g.runner.viewerPatch(repoPath, args...)
-			if len(retryResult.Stdout) > maxViewerBytes {
-				result.HasError, result.Error = true, errViewerTooLarge.Error()
-				return result
-			}
-			if retryResult.Success || retryResult.ExitCode == 1 {
-				if !containsLFSPointerDiff(retryResult.Stdout) &&
-					!strings.Contains(retryResult.Stdout, "Binary files") &&
-					!strings.Contains(retryResult.Stdout, "GIT binary patch") {
-					result.RawDiff = retryResult.Stdout
-					return result
-				}
-				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
-					result.Binary = true
-					return result
-				}
-			}
+// finishRawDiff puts the patch of one file into the result. If the patch shows
+// Git LFS pointers, it gets the contents and makes the patch again.
+func (g *GitService) finishRawDiff(repoPath, old, current string, args []string, patch string, result RawDiffResult) RawDiffResult {
+	if containsLFSPointerDiff(patch) {
+		var retry CommandResult
+		if g.recoverRawViewerLFS(repoPath, old, current, result) {
+			retry = g.runner.viewerPatch(repoPath, args...)
 		}
-		result.HasError = true
-		result.Error = g.lfsContentUnavailableError(repoPath, filePath)
-		return result
+		tooLarge := len(retry.Stdout) > maxViewerBytes
+		if !tooLarge && (!retry.Success || containsLFSPointerDiff(retry.Stdout)) {
+			result.HasError, result.Error = true, g.lfsContentUnavailableError(repoPath, result.Path)
+			return result
+		}
+		patch = retry.Stdout
 	}
-
-	result.RawDiff = diffResult.Stdout
+	switch {
+	case len(patch) > maxViewerBytes:
+		result.HasError, result.Error = true, errViewerTooLarge.Error()
+	case isBinaryPatch(patch):
+		result.Binary = true
+	default:
+		result.RawDiff = patch
+	}
 	return result
+}
+
+// isBinaryPatch looks for the lines that Git writes in place of a text patch.
+// The lines of the file itself start with a space, "+" or "-".
+func isBinaryPatch(patch string) bool {
+	patch = "\n" + patch
+	return strings.Contains(patch, "\nBinary files ") || strings.Contains(patch, "\nGIT binary patch\n")
 }
 
 func (g *GitService) resolveMergeReviewDiffRef(repoPath string, ref string) (string, error) {
@@ -2300,8 +2135,10 @@ func (g *GitService) ResetHardHead(repoPath string, confirm bool) OperationResul
 		return failedOp("Failed to rewind: " + resetResult.Error)
 	}
 
-	// Clean untracked files using primitive (ignore failure - may have nothing to clean)
-	g.Clean(repoPath)
+	// Clean succeeds when there is nothing to remove.
+	if !g.Clean(repoPath).Success {
+		return failedOp("Your changes were discarded, but some new files could not be removed. Close them in other programs and try again.")
+	}
 
 	return successOp("Rewound to last snapshot. All uncommitted changes have been discarded.")
 }
@@ -2343,53 +2180,9 @@ func (g *GitService) ResetSoftHead(repoPath string, n int, confirm bool) Operati
 	return successOp(fmt.Sprintf("Undid last %d %s. Your changes are still staged.", n, plural))
 }
 
-// DiscardAll discards all uncommitted changes in the working directory.
-// This includes modified files, staged changes, and untracked files.
+// DiscardFile returns one file to its last saved version. It removes a file
+// that has no saved version, whether or not Git tracks it.
 // Requires confirm=true as a safety measure for destructive operations.
-// This is a composite operation that combines UnstageAll() + RestoreAll() + Clean().
-// For finer control, use those methods separately.
-func (g *GitService) DiscardAll(repoPath string, confirm bool) OperationResult {
-	g, finishWrite, guardErr := g.reserveProject(repoPath)
-	if guardErr != nil {
-		return failedOp(guardErr.Error())
-	}
-	defer finishWrite()
-
-	defer g.publishRepoMutation(repoPath, RepoMutationOther)
-	done := LogMethod("GitService.DiscardAll", map[string]interface{}{"repoPath": repoPath, "confirm": confirm})
-	defer func() { done(nil, nil) }()
-	if err := requireConfirmation(confirm); err != nil {
-		return failedOp(err.Error())
-	}
-
-	hasChanges, err := g.HasChanges(repoPath)
-	if err != nil {
-		return failedOp("Failed to check status: " + err.Error())
-	}
-	if !hasChanges {
-		return failedOp("No changes to discard")
-	}
-
-	// First unstage any staged changes
-	g.UnstageAll(repoPath) // Ignore error - may have nothing staged
-
-	// Restore tracked files to HEAD state using primitive
-	restoreResult := g.RestoreAll(repoPath)
-	if !restoreResult.Success {
-		return failedOp("Failed to discard changes: " + restoreResult.Error)
-	}
-
-	// Clean untracked files using primitive (ignore failure - may have nothing to clean)
-	g.Clean(repoPath)
-
-	return successOp("All changes have been discarded")
-}
-
-// DiscardFile discards changes to a specific file.
-// For untracked files, the file is deleted. For tracked files, changes are reverted to HEAD.
-// Requires confirm=true as a safety measure for destructive operations.
-// This is a composite operation that combines Unstage() + Restore() or file deletion.
-// For finer control, use those methods separately.
 func (g *GitService) DiscardFile(repoPath string, filePath string, confirm bool) OperationResult {
 	g, finishWrite, guardErr := g.reserveProject(repoPath)
 	if guardErr != nil {
@@ -2408,31 +2201,38 @@ func (g *GitService) DiscardFile(repoPath string, filePath string, confirm bool)
 		return failedOp("File path is required")
 	}
 
-	// Check if file has changes
-	statusResult := g.runner.RunGit(repoPath, "status", "--porcelain", "--", filePath)
-	if !statusResult.Success || trimOutput(statusResult.Stdout) == "" {
+	// Git reads a file name as a pattern unless it is told not to. The pattern
+	// "a[1].txt" also matches "a1.txt", and a discard cannot be undone.
+	run := func(args ...string) CommandResult {
+		return g.runner.RunGit(repoPath, append([]string{"--literal-pathspecs"}, args...)...)
+	}
+	status := run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--", filePath)
+	if !status.Success {
+		return failedOp("The file could not be checked. Refresh the project and try again.")
+	}
+	if status.Stdout == "" {
 		return failedOp("File has no changes to discard")
 	}
 
-	// Handle untracked files by deleting them
-	if len(statusResult.Stdout) >= 2 && statusResult.Stdout[:2] == "??" {
-		fullPath := filepath.Join(repoPath, filePath)
-		if err := os.Remove(fullPath); err != nil {
-			return failedOp("Failed to remove untracked file: " + err.Error())
+	if strings.HasPrefix(status.Stdout, "??") {
+		if err := os.Remove(filepath.Join(repoPath, filePath)); err != nil {
+			return failedOp(discardFileError)
 		}
-		return successOp(fmt.Sprintf("Removed untracked file '%s'", filePath))
+		return successOp(fmt.Sprintf("Removed new file '%s'", filePath))
 	}
-
-	// For tracked files: first unstage if staged, then restore
-	g.Unstage(repoPath, filePath) // Ignore error - may not be staged
-
-	restoreResult := g.Restore(repoPath, filePath)
-	if !restoreResult.Success {
-		return failedOp("Failed to discard changes: " + restoreResult.Error)
+	if saved := run("ls-tree", "-z", "HEAD", "--", filePath); saved.Success && saved.Stdout != "" {
+		if !run("restore", "--source=HEAD", "--staged", "--worktree", "--", filePath).Success {
+			return failedOp(discardFileError)
+		}
+		return successOp(fmt.Sprintf("Discarded changes to '%s'", filePath))
 	}
-
-	return successOp(fmt.Sprintf("Discarded changes to '%s'", filePath))
+	if !run("rm", "--quiet", "--force", "--", filePath).Success {
+		return failedOp(discardFileError)
+	}
+	return successOp(fmt.Sprintf("Removed new file '%s'", filePath))
 }
+
+const discardFileError = "The changes to this file could not be discarded. Close the file in other programs and try again."
 
 // ============================================================================
 // v2 Additions - Stash Operations

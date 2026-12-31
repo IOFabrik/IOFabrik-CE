@@ -120,7 +120,6 @@ vi.mock('../services/repo-commands', () => ({
   DeleteBranch: vi.fn(),
   ResetSoftHead: vi.fn(),
   ResetHardHead: vi.fn(),
-  DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo,
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
@@ -201,7 +200,7 @@ import { LayoutProvider } from '../../../context/LayoutContext';
 import AppSettingsMenu from '../../../features/settings/components/AppSettingsMenu';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
+import { CheckoutBranch, DeleteBranch, DiscardFile, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 vi.mock('../../../../bindings/iofabrik/services/appupdateservice', () => ({
@@ -310,7 +309,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
-    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, DiscardAll]) {
+    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, DiscardFile]) {
       vi.mocked(command).mockResolvedValue({ success: true, message: 'ok', error: '' });
     }
     RepoCreateFromLocal.mockResolvedValue({ success: true });
@@ -329,7 +328,7 @@ describe('RepoContext identity and GitHub authentication', () => {
       expect(await api!.renameBranch('other', 'renamed')).toBe(true);
       expect(await api!.deleteBranch('renamed')).toBe(true);
       expect(await api!.restoreFileAtCommit('snapshot', 'Controller.ACD')).toBe(true);
-      expect(await api!.discardAllChanges()).toBe(true);
+      expect(await api!.discardFileChanges('Other.L5X')).toBe(true);
       expect(await api!.publishToGitHub('project', '', true)).toMatchObject({ success: true });
       expect(toastMocks.success).toHaveBeenCalledWith(
         'Connected to project. Choose Sync to share your saved work.', expect.any(Object),

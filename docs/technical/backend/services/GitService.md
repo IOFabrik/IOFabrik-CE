@@ -33,7 +33,6 @@ The tables below list the main methods. Read `services/git_service.go` and the g
 | `HasChanges(repoPath)` | Check for local changes |
 | `HasStagedChanges(repoPath)` | Check for staged changes |
 | `AddFiles(repoPath, paths)` | Stage selected files |
-| `Unstage(repoPath, path)` | Unstage a file |
 
 `Status` uses local data when opening or refreshing a project. A branch can
 have an upstream without a local tracking ref. Ahead and behind counts describe
@@ -96,8 +95,7 @@ single-file action that leaves the restored file in the working copy for Save.
 |--------|---------|
 | `ResetSoftHead(repoPath, n, confirm)` | Undo saved snapshots while keeping their changes staged |
 | `ResetHardHead(repoPath, confirm)` | Discard uncommitted work, reset to the latest save, and remove untracked files after confirmation |
-| `DiscardAll(repoPath, confirm)` | Unstage changes, restore tracked files, and remove untracked files after confirmation |
-| `DiscardFile(repoPath, filePath, confirm)` | Discard one file's changes after confirmation |
+| `DiscardFile(repoPath, filePath, confirm)` | Return one file to its saved version, or delete a file that has none, after confirmation |
 
 ### Diffs and file contents
 
